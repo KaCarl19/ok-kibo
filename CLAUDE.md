@@ -8,10 +8,14 @@ ok-kibo：基于 ok-script 的《蓝色星原：旅谣》自动跑图 + 记录�
 - GPT (Codex) = 平级指挥 + 主力实现：`codex exec`，cwd = 本项目，不要 `--ephemeral`。
   - 请求块：`GOAL / FILES(edit|readonly) / CONTEXT / CONSTRAINTS / ACCEPTANCE(cmd + expected) / OUTPUT`
   - 让它按 `CHANGES / RISKS / QUESTIONS / SUGGESTIONS / TESTS` 回复，逐条处理。
-  - 先查额度：`C:/Users/shima/.codex/tools/ai_quota.py`；5h 窗口 ≥ ~80% 或数据过期 → Claude 自己做。
+  - codex.exe 在 Codex 桌面版包里：`(Get-AppxPackage OpenAI.Codex).InstallLocation\app\resources\codex.exe`。
+    调用：`codex.exe exec -C <项目> -s workspace-write -o ai/NN_reply.md - < ai/NN_spec.md`（spec/回复放 `ai/`，已忽略）。
+  - 先查额度：`C:/Users/shima/Desktop/QQbot/scripts/ai_quota.py`（`poll_codex()` 后 `blocked('codex')` 为空才派）；5h 窗口 ≥ ~80% 或数据过期 → Claude 自己做。
+  - 主人 2026-12-08：需要时把实现交给 GPT，Claude 只做审查和统筹。
   - 几行的小改动 Claude 直接做。
 - Gemini = 文本评审/第二意见：只走官方 agy，用全局 helper
-  `C:/Users/shima/Desktop/QQbot/.venv/Scripts/python.exe C:/Users/shima/.codex/tools/ask_gemini.py prompt.md -o reply.md`
+  `C:/Users/shima/Desktop/QQbot/.venv/Scripts/python.exe C:/Users/shima/.codex/tools/ask_gemini.py prompt.md -o reply.md --model gemini-4-carbon-high`
+  - 主人 2026-12-08：Gemini 可以用 Carbon（`gemini-4-carbon-high` / `-medium` / `-low`）。用于设计审查、代码审查（贴代码文本）。
   - 永远不要用 CLIProxyAPI 或任何代理/OAuth 包装（旧号因此被封）。
   - agy 只能看文本，看不了截图；`authentication failed` 不要重试，告诉主人。
 - 分歧时比较理由选更好的，不默认听指挥的。

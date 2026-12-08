@@ -1,4 +1,5 @@
-﻿import math
+﻿from pathlib import Path
+import math
 import unittest
 from unittest.mock import Mock, patch
 
@@ -7,7 +8,15 @@ import numpy as np
 
 from bsm.capture import game_title_fallback, scaled_roi
 from bsm.locator import CENTER, FRAME_SIZE, Fix, Matcher, Tracker, minimap_visible
-from bsm.mapdata import LEVELS, ROOT, SIZE, MapData, cache_paths, read_image, tile_pixel
+from bsm.mapdata import LEVELS, ROOT, SIZE, MapData, cache_paths, read_image as _read_image, tile_pixel
+
+
+def read_image(path):
+    """缺少本地私有样本（samples/ 不进仓库）时跳过，而不是报错。"""
+    path = Path(path)
+    if "samples" in path.parts and not path.exists():
+        raise unittest.SkipTest(f"缺少本地样本 {path.name}")
+    return _read_image(path)
 
 
 class CoordinatesTest(unittest.TestCase):

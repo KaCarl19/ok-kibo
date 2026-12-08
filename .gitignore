@@ -73,3 +73,5 @@ working_images/
 mirrorchyan-cdk.txt
 user_data/
 .venv/
+apmap/maps/susu/
+ai/

@@ -76,7 +76,10 @@ class KiboRouteTask(BaseTask):
             self.log_info("自动跑图会模拟键鼠：请先在任务设置里勾选「我已了解键鼠模拟的封号风险」", notify=True)
             return
         route =Route.load(self.config.get("路线文件"))
-        client = APMapClient(self.config.get("APbetterMap 地址"), self.config.get("APbetterMap 令牌"))
+        from src.kibo.map_service import MapService
+        # 优先用 ok 内置「大地图」页的进程内定位；没开时退回独立地图的 /api/state。
+        client = MapService.running() or APMapClient(self.config.get("APbetterMap 地址"),
+                                                     self.config.get("APbetterMap 令牌"))
         try:
             for lap in range(int(self.config.get("循环次数"))):
                 for index, wp in enumerate(route.waypoints):
