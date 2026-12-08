@@ -10,7 +10,10 @@ import cv2
 import numpy as np
 
 import app
-from ai.scratch.video_sim import HintState
+try:
+    from ai.scratch.video_sim import HintState
+except ModuleNotFoundError:  # ai/ 是本地私有目录，不进仓库
+    raise unittest.SkipTest("缺少本地 ai/scratch 模块")
 from bsm import locator
 from bsm.locator import (CENTER, FOG_LIMIT, FOG_STATE, FRAME_SIZE, RADIUS, SCALES,
                          TRACK_SCORE, Fix, Matcher, Tracker, base_mask, fog_fraction)

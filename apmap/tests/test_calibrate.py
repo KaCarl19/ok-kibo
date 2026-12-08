@@ -11,7 +11,15 @@ import numpy as np
 from bsm.calibrate import calibrate_minimap, crop_roi, detect_minimap, prior_circle, roi_bounds, search_size
 from bsm.capture import Capture, capture_roi
 from bsm import config
-from bsm.mapdata import read_image
+from bsm.mapdata import read_image as _read_image
+
+
+def read_image(path):
+    """缺少本地私有样本（samples/ 不进仓库）时跳过，而不是报错。"""
+    path = Path(path)
+    if "samples" in path.parts and not path.exists():
+        raise unittest.SkipTest(f"缺少本地样本 {path.name}")
+    return _read_image(path)
 
 
 SAMPLES = Path(__file__).resolve().parents[1] / "samples"

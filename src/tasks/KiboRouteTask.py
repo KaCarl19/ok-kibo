@@ -19,6 +19,7 @@ class KiboRouteTask(BaseTask):
         self.name = "自动跑图记录特殊奇波"
         self.description = "需先启动 APbetterMap 并开启手机同步；按路线跑图，发现异色/闪光奇波时记录位置和截图。"
         self.default_config.update({
+            "我已了解键鼠模拟的封号风险": False,
             "路线文件": "",
             "循环次数": 1,
             "发现后": "记录并继续",
@@ -29,6 +30,7 @@ class KiboRouteTask(BaseTask):
             "坐骑键": "t",
         })
         self.config_description.update({
+            "我已了解键鼠模拟的封号风险": "自动跑图会模拟键盘和鼠标，可能违反游戏条款。只用地图功能不需要勾选。",
             "路线文件": "user_data/routes 下的路线 JSON",
             "APbetterMap 令牌": "APbetterMap 手机同步链接里 ?k= 后面那串",
             "转向灵敏度(像素/度)": "鼠标水平移动多少像素等于视角转 1 度，需在游戏里实测",
@@ -70,7 +72,10 @@ class KiboRouteTask(BaseTask):
         return False
 
     def run(self):
-        route = Route.load(self.config.get("路线文件"))
+        if not self.config.get("我已了解键鼠模拟的封号风险"):
+            self.log_info("自动跑图会模拟键鼠：请先在任务设置里勾选「我已了解键鼠模拟的封号风险」", notify=True)
+            return
+        route =Route.load(self.config.get("路线文件"))
         client = APMapClient(self.config.get("APbetterMap 地址"), self.config.get("APbetterMap 令牌"))
         try:
             for lap in range(int(self.config.get("循环次数"))):

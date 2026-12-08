@@ -12,8 +12,10 @@ Design: `docs/DESIGN.md`. This folder is shared with Claude (Claude Code desktop
    - Read "Current state" and the latest entries in `docs/AI_HANDOFF.md` first; add an entry when done (newest first under `## Log`).
 
 ## Constraints
-- Input simulation (keys/mouse for route running) lives ONLY in ok-kibo. Never add input simulation, memory access or injection to APbetterMap.
-- Talk to APbetterMap only through its local LAN API. Don't edit APbetterMap from here; don't read its `data/`, `config.json`, `logs/`, `samples/`, `ai/`.
+- APbetterMap was merged into `apmap/` (git subtree, 2026-12-08); main development is ok-kibo. The old repo KaCarl19/APbetterMap is frozen.
+- Safety layering (hard rule): `apmap/` and every map feature stay read-only screen capture. Input simulation lives only in `src/kibo/camera.py` and the route task, which refuses to run until the user ticks the risk-acknowledgement option.
+- Inside `apmap/` the old APbetterMap rules still apply (Tk calls on the Tk thread, hand focus back on startup, tests never touch owner data).
+- Don't read `apmap/data/`, `apmap/config.json`, `apmap/logs/`, `apmap/samples/`.
 - `C:\Users\shima\Desktop\ok-kibo-ref\ok-ap` is AGPL-3.0: read for reference only, never copy code. Game facts (exe names, window class, keys) are fine.
 - No focus stealing / popups while the owner plays. Console subprocesses use `creationflags=0x08000000` (never on claude/codex/agy launches).
 - Real game frames, records and logs stay local; never paste them into output or commit them.

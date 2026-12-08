@@ -9,9 +9,17 @@ import numpy as np
 
 from bsm.heading import estimate_heading
 from bsm.locator import CENTER, Fix, Matcher, Tracker
-from bsm.mapdata import NATIVE, ROOT, SIZE, MapData, read_image
+from bsm.mapdata import NATIVE, ROOT, SIZE, MapData, read_image as _read_image
 from bsm.poi import FILES, POIIndex, Point, decode, enabled
 from bsm.store import UserStore, beijing_now
+
+
+def read_image(path):
+    """缺少本地私有样本（samples/ 不进仓库）时跳过，而不是报错。"""
+    path = Path(path)
+    if "samples" in path.parts and not path.exists():
+        raise unittest.SkipTest(f"缺少本地样本 {path.name}")
+    return _read_image(path)
 
 
 class PointTests(unittest.TestCase):

@@ -17,14 +17,15 @@ ok-kibo：基于 ok-script 的《蓝色星原：旅谣》自动跑图 + 记录�
 - 分歧时比较理由选更好的，不默认听指挥的。
 
 ## 项目约束（派给 GPT 时放进 CONSTRAINTS）
-- 本项目会模拟键鼠（自动跑图）。这部分只能留在 ok-kibo 里：
-  **绝不能把输入模拟、内存读写、注入加进 APbetterMap**（那边是只读截屏的硬规则）。
-- 与 APbetterMap 只通过它的本机 LAN API（`/api/state` 等，需 token）读数据；改 APbetterMap 本身要主人另外同意，并在那个项目按它自己的 AGENTS.md 做。
+- **APbetterMap 已并入 `apmap/`（git subtree，2026-12-08），主开发在 ok-kibo**；原仓库 KaCarl19/APbetterMap 冻结，发布/改 README 前问主人。
+- **安全分层（硬规则）**：`apmap/` 和所有地图功能只读截屏，绝不加键鼠模拟、内存读写、注入。
+  键鼠模拟只允许出现在 `src/kibo/camera.py` 与跑图任务里，且跑图任务必须由用户勾选「我已了解键鼠模拟的封号风险」才运行。
+- `apmap/` 内部的约束沿用原 APbetterMap 规则：Tk 调用只在 Tk 线程；启动交还焦点；测试不碰主人数据。
+- 不读 `apmap/data/`、`apmap/config.json`、`apmap/logs/`、`apmap/samples/`（个人数据）。
 - 参考项目 `C:\Users\shima\Desktop\ok-kibo-ref\ok-ap`（AGPL-3.0）**只读参考，不复制代码**，避免本项目被 AGPL 传染。
   游戏事实（exe 名、窗口类名、按键）可以用。
 - 不抢焦点、不在主人游戏时弹窗；后台子进程用 `creationflags=0x08000000`（claude/codex/agy 启动除外）。
 - 真实游戏截图、录像、记录只留本地（`user_data/`、`screenshots/` 不提交）。
-- 不读 APbetterMap 的 `data/`、`config.json`、`logs/`、`samples/`、`ai/`。
 - 用户可见文字用中文；时间用北京时间（本机 UTC-10）。
 - 新依赖、下载、安装要主人明确同意（说明文件、来源、大小）。不要用额外点数。
 - 提交/推送/发布只在主人说了才做。
@@ -33,4 +34,5 @@ ok-kibo：基于 ok-script 的《蓝色星原：旅谣》自动跑图 + 记录�
 - 环境：`.venv`（Python 3.12，ok-script 依赖按 `requirements.txt` 锁定）。
 - 调试运行：`.venv/Scripts/python.exe main_debug.py`
 - 测试：`.venv/Scripts/python.exe -m unittest discover -s tests -p "test_*.py"`（纯逻辑测试不需要游戏）
+  地图部分：在 `apmap/` 下 `../.venv/Scripts/python.exe -m unittest discover -s tests -p "test_*.py"`
 - 框架 API 以已安装的 `.venv/Lib/site-packages/ok` 源码为准；`.agents/skills/` 里有 ok-script 官方技能说明。
