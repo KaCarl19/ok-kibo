@@ -99,7 +99,7 @@ def mount_from_text(text):
 
 def detect_flight_keycaps(frame_bgr, height):
     """识别右侧飞行 HUD 的 Space、Ctrl 和四枚单字母键帽。"""
-    band = frame_bgr[-round(.30 * height):, -round(.23 * height):]
+    band = frame_bgr[-round(.50 * height):, -round(.23 * height):]  # 1080p 飞行提示 Space 在离底 0.43h 处
     low = band.min(axis=2)
     high = band.max(axis=2)
     mask = ((low >= 205) & (high - low <= 35)).astype(np.uint8)

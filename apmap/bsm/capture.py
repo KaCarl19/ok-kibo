@@ -553,7 +553,7 @@ class Capture:
 
     def grab_client(self, mount_only=False, *, region=None):
         hwnd, client, _ = self.window_snapshot
-        if not hwnd or not client or foreground() != hwnd:
+        if not hwnd or not client or not self._client_visible(hwnd):
             return None
         left, top, width, height = client
         if mount_only:
@@ -569,6 +569,9 @@ class Capture:
             return self._grab(dict(left=left, top=top, width=width, height=height))
         except ScreenShotError:
             return None
+
+    def _client_visible(self, hwnd):
+        return foreground() == hwnd
 
     def grab(self, now, calibrating=lambda: None, *, defer_recovery=False):
         from mss.exception import ScreenShotError
@@ -620,6 +623,10 @@ class Capture:
                 bounds = info.monitor
                 self.fullscreen = (left, top, left + width, top + height) == (
                     bounds.left, bounds.top, bounds.right, bounds.bottom)
+        return self._grab_client_roi(now, calibrating, defer_recovery, client, monitor, cloud, preference)
+
+    def _grab_client_roi(self, now, calibrating, defer_recovery, client, monitor, cloud, preference):
+        left, top, width, height = client
         key = self.hwnd, width, height, monitor, self.window_dpi(), cloud
         size = f"{width}x{height}"
         if self.client_key is None or key != self.client_key[:6]:
@@ -701,9 +708,63 @@ class Capture:
             return None, "小地图不可见"
         if not roi["width"] or not roi["height"]:
             return pad_roi(np.zeros((0, 0, 3), dtype=np.uint8), padding), None
-        center = w.POINT(roi["left"] + roi["width"]//2, roi["top"] + roi["height"]//2)
-        if ancestor(window_from_point(center), 2) != self.hwnd:
+        if not self._roi_visible(roi):
             return None, "小地图不可见"
         frame = self._grab(roi)
         self.dark_client = CaptureHealth.dark(frame)
         return pad_roi(frame, padding), None
+
+    def _roi_visible(self, roi):
+        center = w.POINT(roi["left"] + roi["width"]//2, roi["top"] + roi["height"]//2)
+        return ancestor(window_from_point(center), 2) == self.hwnd
+
+
+class ExternalFrameCapture(Capture):
+    """每个定位周期读取一张 BGR 整窗图，所有区域均在同一帧内裁剪。"""
+
+    def __init__(self, read_frame, close_source):
+        super().__init__()
+        self.read_frame = read_frame
+        self.close_source = close_source
+        self.frame = None
+        self.hwnd = 1  # 稳定的帧源标识，仅用于定位器的窗口快照
+
+    def grab(self, now, calibrating=lambda: None, *, defer_recovery=False):
+        self.frame = None
+        self.is_foreground = False
+        self._window_snapshot = (None, None, None)
+        self.frame = self.read_frame()
+        if not isinstance(self.frame, np.ndarray) or self.frame.ndim != 3 or self.frame.shape[2] != 3:
+            return None, "抓屏失败"
+        height, width = self.frame.shape[:2]
+        if not width or not height:
+            return None, "抓屏失败"
+        self.is_foreground = True
+        return self._grab_client_roi(now, calibrating, defer_recovery, (0, 0, width, height),
+                                     None, False, None)
+
+    def _grab(self, roi):
+        x, y, width, height = (roi[k] for k in ("left", "top", "width", "height"))
+        return self.frame[max(0, y):max(0, y + height), max(0, x):max(0, x + width)].copy()
+
+    def foreground_now(self):
+        return self.is_foreground
+
+    def _client_visible(self, hwnd):
+        return self.is_foreground
+
+    def window_dpi(self):
+        return None
+
+    def character_keys(self):
+        return None
+
+    def occluded(self, left, top, width, height):
+        return False
+
+    def _roi_visible(self, roi):
+        return True
+
+    def close(self):
+        self.frame = None
+        self.close_source()

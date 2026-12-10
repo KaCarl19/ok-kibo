@@ -7,7 +7,9 @@ import sys
 import cv2
 import numpy as np
 
-from .calibrate import FRAME_SIZE
+from math import hypot, radians, remainder, tau
+from .locator import CENTER, FRAME_SIZE, RADIUS
+from .kibo_screen import RIM_MIN
 
 DETECT_INTERVAL = 0.25
 ALERT_WINDOW = 3
@@ -34,11 +36,22 @@ def detect(frame_bgr, template):
 
 
 def detect_score(frame_bgr, template, *, scaled_templates=None):
+    return detect_location(frame_bgr, template, scaled_templates=scaled_templates)[:2]
+
+
+def icon_to_map(fix_x, fix_y, fix_scale, icon_xy, frame_h):
+    scale = frame_h / FRAME_SIZE[1]
+    dx = icon_xy[0] / scale - CENTER[0]
+    dy = icon_xy[1] / scale - CENTER[1]
+    return fix_x + dx * fix_scale, fix_y + dy * fix_scale, hypot(dx, dy) >= RIM_MIN * RADIUS
+
+
+def detect_location(frame_bgr, template, *, scaled_templates=None):
     frame_h, frame_w = frame_bgr.shape[:2]
     scale = frame_h / FRAME_SIZE[1]
     height, width = (round(size * scale) for size in template.shape[:2])
     if min(height, width) < MIN_TEMPLATE_SIZE or height > frame_h or width > frame_w:
-        return False, 0.0
+        return False, 0.0, None
     size = width, height
     scaled = scaled_templates.get(size) if scaled_templates is not None else None
     if scaled is None:
@@ -56,11 +69,11 @@ def detect_score(frame_bgr, template, *, scaled_templates=None):
         purple = cv2.countNonZero(cv2.inRange(hsv, PURPLE_LOWER, PURPLE_UPPER))
         warm = cv2.countNonZero(cv2.inRange(hsv, WARM_LOWER, WARM_UPPER))
         if purple >= MIN_PURPLE * scale**2 and warm >= MIN_WARM * scale**2:
-            return True, score
+            return True, score, (x + width / 2, y + height / 2)
         # Ignore adjacent offsets of the same rejected peak.
         dx, dy = width // 4, height // 4
         scores[max(0, y-dy):y+dy+1, max(0, x-dx):x+dx+1] = -1
-    return False, best_score
+    return False, best_score, None
 
 
 class SpecialKiboMonitor:
@@ -69,10 +82,18 @@ class SpecialKiboMonitor:
         self.reset()
 
     def reset(self):
+        self.last_ray = None
         self.last_hit = None
         self.alerted = False
 
+    def stable_edge(self, region, angle):
+        previous = self.last_ray
+        self.last_ray = region, angle
+        return (previous is not None and previous[0] == region and
+                abs(remainder(angle-previous[1], tau)) < radians(5))
+
     def interrupt(self):
+        self.last_ray = None
         # An invisible HUD breaks an unconfirmed pair of hits, but does not
         # restart the cooldown for an icon we already announced.
         if not self.alerted:

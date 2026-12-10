@@ -27,6 +27,8 @@ class MapState:
     notice: str | None  # 发现特殊奇波时 APbetterMap 给出的提示
     t: float | None
 
+    mounted: bool | None = None
+
     @property
     def located(self) -> bool:
         return self.fix and self.x is not None and self.y is not None
@@ -45,6 +47,7 @@ def parse_state(payload: dict) -> MapState:
         region=payload.get("region"),
         x=num("x"), y=num("y"), heading=num("heading"), score=num("score"),
         fix=bool(payload.get("fix")), m_per_px=num("m_per_px"),
+        mounted=payload.get("mounted") if isinstance(payload.get("mounted"), bool) else None,
         notice=payload.get("notice") or None, t=num("t"),
     )
 

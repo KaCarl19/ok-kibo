@@ -24,8 +24,8 @@ jobs:
           [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
           git config --global core.autocrlf false
           git config --global core.eol lf
-          git config --global user.email "ok-oldking@users.noreply.github.com"
-          git config --global user.name "ok-oldking"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config --global user.name "github-actions[bot]"
           echo "action_state=yellow" >> $env:GITHUB_ENV
           echo "${{ env.action_state }}"
 
@@ -63,8 +63,7 @@ jobs:
         uses: ok-oldking/partial-sync-repo@master
         with:
           repos: |
-            https://cnb:${{ secrets.CNB_TOKEN }}@cnb.cool/ok-oldking/ok-script-app.git
-            https://ok-oldking:${{ secrets.OK_GH }}@github.com/ok-oldking/ok-script-app-update.git
+            https://KaCarl19:${{ secrets.OK_GH }}@github.com/KaCarl19/ok-kibo-update.git
           sync_list: 'deploy.txt'
           tag: ${{ github.ref_name }}
           gitignore_file: '.update_repo_gitignore'
@@ -95,11 +94,11 @@ jobs:
             ###  更新日志 ${{ steps.sync.outputs.start_tag }} -> ${{ steps.sync.outputs.end_tag }}:
               ${{ steps.sync.outputs.changes_with_asterisk }}          
             ### 下载包说明
-              * [ok-script-app-win32-China-setup-${{ env.APP_VERSION }}.exe](https://github.com/ok-oldking/ok-script-app/releases/download/${{ github.ref_name }}/ok-script-app-win32-China-setup-${{ env.APP_VERSION }}.exe) 完整安装包, 更新使用阿里云+腾讯CNB.
-              * [ok-script-app-win32-Global-setup-${{ env.APP_VERSION }}.exe](https://github.com/ok-oldking/ok-script-app/releases/download/${{ github.ref_name }}/ok-script-app-win32-Global-setup-${{ env.APP_VERSION }}.exe) full package with dependencies, using GitHub and PyPi as update source
-              * ok-script-app-win32-China/Global-${{ env.APP_VERSION }}.7z 便携包 / portable archive: 解压后运行 ok-script-app.cmd, 运行 ok-script-app-updater.cmd 增量更新 (Mirror酱 CD-KEY: ok-script-app-updater.cmd --cdk <CD-KEY>) / unpack, run ok-script-app.cmd, update with ok-script-app-updater.cmd
+              * [ok-kibo-win32-China-setup-${{ env.APP_VERSION }}.exe](https://github.com/KaCarl19/ok-kibo/releases/download/${{ github.ref_name }}/ok-kibo-win32-China-setup-${{ env.APP_VERSION }}.exe) 完整安装包.
+              * [ok-kibo-win32-Global-setup-${{ env.APP_VERSION }}.exe](https://github.com/KaCarl19/ok-kibo/releases/download/${{ github.ref_name }}/ok-kibo-win32-Global-setup-${{ env.APP_VERSION }}.exe) full package with dependencies, using GitHub and PyPi as update source
+              * ok-kibo-win32-China/Global-${{ env.APP_VERSION }}.7z 便携包 / portable archive: 解压后运行 ok-kibo.cmd, 运行 ok-kibo-updater.cmd 增量更新 (Mirror酱 CD-KEY: ok-kibo-updater.cmd --cdk <CD-KEY>) / unpack, run ok-kibo.cmd, update with ok-kibo-updater.cmd
             ### 如果无法下载或下载慢, 可以使用其他下载源
-              * [Mirror酱下载渠道](https://mirrorchyan.com/zh/projects?rid=ok-script-app&source=ok-script-app-release), 国内网页直链, 下载需要购买CD-KEY, 已有Mirror酱CD-KEY可免费下载
+              * [Mirror酱下载渠道](https://mirrorchyan.com/zh/projects?rid=ok-kibo&source=ok-kibo-release), 国内网页直链, 下载需要购买CD-KEY, 已有Mirror酱CD-KEY可免费下载
               * [夸克网盘](https://pan.quark.cn/s/a1052cec4d13), 免费, 但需要注册并下载夸克网盘客户端
           files: pyappify_dist/*
 

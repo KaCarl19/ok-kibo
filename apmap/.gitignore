@@ -1,8 +1,5 @@
-# 第三方素材（不随仓库分发，用 tools/fetch_*.py 自行下载）
-maps/tiles/
-maps/poi/
+# 地图素材 tiles/poi/native 随安装包分发（主人 2026-12-10）；cache 首次启动自动生成，不分发
 maps/cache/
-maps/native/
 # 本地截图样本、AI 协作记录
 samples/
 ai/

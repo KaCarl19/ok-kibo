@@ -11,3 +11,4 @@ README.md
 i18n
 assets
 pyappify.yml
+apmap

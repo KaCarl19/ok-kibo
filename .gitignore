@@ -73,5 +73,19 @@ working_images/
 mirrorchyan-cdk.txt
 user_data/
 .venv/
-apmap/maps/susu/
 ai/
+.venv312/
+.venv_store/
+.convenv/
+dist_review/
+icons/_template_backup/
+
+# 闭源：高度模型（主人 2026-12-10 不开源）
+src/kibo/height_model.py
+tools/height_dataset.py
+tools/height_train.py
+tests/test_height_model.py
+models/height/
+
+# 宣传素材（视频/图片）只留本地
+dist_promo/

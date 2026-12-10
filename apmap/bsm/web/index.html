@@ -38,6 +38,7 @@ header { position:fixed; top:max(10px,env(safe-area-inset-top));
   display:flex; flex-wrap:wrap; align-items:center; gap:4px; padding:6px; touch-action:none }
 header strong { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 header button { flex-shrink:0; padding:0 6px }
+#recognitionLink { color:var(--accent); padding:10px 8px; font-weight:650 }
 #status { flex:1; min-width:calc(4em + 26px); color:var(--muted); font-size:12px; overflow:hidden; text-overflow:ellipsis;
   white-space:nowrap; background:var(--field); border-radius:20px; padding:5px 7px }
 #status::before { content:""; display:inline-block; width:7px; height:7px; margin-right:5px;
@@ -68,21 +69,45 @@ section { position:fixed; bottom:calc(var(--viewport-bottom,0px) + max(10px,env(
 .detail div { flex:1; min-width:0 }
 h1 { font-size:16px; margin:0; overflow-wrap:anywhere }
 p { margin:4px 0 0; color:var(--muted) }
-#done { width:100% }
-#sweepCatches button { display:block; width:100%; text-align:left; margin-top:4px }
+#done, #deleteMark { width:100% }
 #sweepPanel { top:var(--panel-start,70px); bottom:auto; right:max(10px,env(safe-area-inset-right));
   left:auto; margin:0; width:max-content;
   max-width:calc(100% - max(10px,env(safe-area-inset-left)) - max(10px,env(safe-area-inset-right)));
   max-height:min(var(--panel-height,40vh), calc(var(--viewport-height,100vh) -
     var(--panel-start,70px) - max(10px,env(safe-area-inset-bottom))));
   padding:10px; border-radius:10px }
+#routeProgress { order:10; flex-basis:100%; font-size:13px; white-space:normal }
+#preview { position:fixed; inset:0 auto auto 0; width:100%; height:var(--video-h); border:0;
+  background:#10151b; padding:0; border-radius:0; overflow:hidden; color:white }
+#preview img { width:100%; height:100%; object-fit:contain }
+#preview span { position:absolute; bottom:6px; right:6px; background:#111c; padding:4px 8px; border-radius:6px }
+body.withVideo { --video-h:min(56.25vw,44vh); --video-w:0px }
+.withVideo canvas { top:var(--video-h); left:var(--video-w); width:calc(100% - var(--video-w));
+  height:calc(var(--viewport-height,100vh) - var(--video-h)) }
+.withVideo header { top:calc(var(--video-h) + max(10px,env(safe-area-inset-top))) }
+.withVideo header,.withVideo section,.withVideo #offline { left:calc(var(--video-w) + max(10px,env(safe-area-inset-left))) }
+@media (orientation:landscape) {
+  body.withVideo { --video-h:0px; --video-w:45vw }
+  #preview { width:var(--video-w); height:100% }
+}
+#preview[aria-expanded=true] { width:100%; height:100%; z-index:20 }
 </style>
 </head>
 <body>
+<button id="preview" hidden aria-label="放大或收起游戏画面" aria-expanded="false"><img hidden alt="游戏实时画面"><span>等待游戏画面</span></button>
 <canvas id="map" aria-label="地图"></canvas>
 <header>
+  <select id="viewRegion" aria-label="查看区域" hidden><option value="">跟随玩家</option></select>
+  <button id="markSummary" hidden>今日特殊奇波 0 只</button>
   <strong id="region">地图</strong>
+  <a id="recognitionLink" href="/recognition" hidden>识别</a>
   <span id="status" role="status">正在连接</span>
+  <button id="catalogButton" hidden>素素图层</button>
+  <button id="terrainToggle" hidden aria-pressed="false">地形图层</button>
+  <small id="terrainLegend" hidden>地形仅供参考 · 暖色越深地势越高 · 棕线层界 · 紫色岩障</small>
+  <small id="cityLegend" hidden style="color:#ff9297">禁飞区（城区，强制下坐骑）</small>
+  <small id="eventLegend" hidden>橙虚线 翻山航段 · ↑ 提前爬升 · ×1–3 受阻 · ! 被困 · ↗ 传送脱困</small>
+  <span id="routeProgress" role="status" hidden></span>
   <button id="follow" aria-pressed="true">跟随</button>
   <button id="sweepVisibility" aria-label="显示已扫区域" aria-pressed="false">已扫区域</button>
   <button id="sweepButton" aria-expanded="false">刷奇波</button>
@@ -96,7 +121,14 @@ p { margin:4px 0 0; color:var(--muted) }
   <button id="sweepClear">清空今日</button>
   <button id="sweepUndoClear" disabled>撤销清空</button>
   <p id="sweepActionStatus" role="status" hidden></p>
-  <div id="sweepCatches"></div>
+</section>
+<section id="catalog" hidden aria-label="素素图层" style="max-height:45vh">
+  <strong>素素地图 · lsxy.susudesu.com</strong>
+  <div id="categoryFilters"></div>
+  <label><input type="checkbox" id="spawnLocal">奇波刷新区</label>
+  <label><input type="checkbox" id="unseenOnly">今日未扫点</label>
+  <input type="search" id="poiSearch" aria-label="搜索本区域点位" placeholder="搜索本区域名称或类别">
+  <div id="poiResults"></div><button id="morePois" hidden>显示更多</button>
 </section>
 <div id="offline" role="status" hidden>连接已断开</div>
 <section id="sheet" aria-label="点位详情" hidden>
@@ -105,6 +137,7 @@ p { margin:4px 0 0; color:var(--muted) }
     <div><h1 id="name"></h1><p id="details"></p></div>
     <button id="close" aria-label="关闭详情">✕</button>
   </div>
+  <button id="deleteMark" hidden>删除标点</button>
   <button id="done">标记完成</button>
   <p id="actionStatus" role="status" hidden></p>
 </section>
@@ -147,7 +180,7 @@ function layoutPanels() {
   root.style.setProperty("--header-end", headerEnd + "px");
   const start = banner.hidden ? headerEnd : banner.getBoundingClientRect().bottom + 6;
   const sheet = $("sheet");
-  const bottom = sheet.hidden ? canvas.clientHeight - 10 : sheet.getBoundingClientRect().top - 6;
+  const bottom = sheet.hidden ? canvas.getBoundingClientRect().bottom - 10 : sheet.getBoundingClientRect().top - 6;
   root.style.setProperty("--panel-start", start + "px");
   root.style.setProperty("--panel-height", Math.max(0, bottom - start) + "px");
 }
@@ -206,7 +239,13 @@ function follow(value) {
   }
   needsDraw = true;
 }
-$("follow").onclick = () => follow(!following);
+$("follow").onclick = () => {
+  if (!following && $("viewRegion").value) {
+    $("viewRegion").value = "";
+    useState(latestState);
+  }
+  follow(!following);
+};
 function zoomAt(scale, oldX, oldY, x = oldX, y = oldY) {
   const next = Math.max(minZoom(), Math.min(5, zoom * scale));
   center(cx + (oldX - width / 2) / zoom - (x - width / 2) / next,
@@ -423,27 +462,13 @@ async function loadSweep(delay = SWEEP_RETRY_MS) {
       coverageRequest = null;
     }
     sweep = data;
+    if (state.read_only) { localSpawn(); showResults(); return; }
     loadCoverage();
     $("spawnVisibility").setAttribute("aria-pressed", String(!!sweep.show_spawn_range));
     loadSpawnLayer(state.region, sweep.spawn_key);
     const [kc, kt] = sweep.stats.kibo, [bc, bt] = sweep.stats.boss;
     const covered = kc + bc, total = kt + bt;
-    const summary = sweep.catch_summary;
-    const pct = sweep.area_fraction == null ? "—" : Math.round(100 * sweep.area_fraction) + "%";
-    $("sweepStats").textContent = `今日已扫 ${pct}（${state.region_name}）· 点位覆盖 ${covered}/${total} · 每天 04:00（北京时间）清空 · 今日特殊奇波 ${summary.total} · 异色 ${summary.variant} · 星彩 ${summary.star} · 闪光 ${summary.shiny}`;
-    const catches = document.createDocumentFragment();
-    for (const record of sweep.catches) {
-      const button = document.createElement("button");
-      button.textContent = record.time + " · " + (record.name || record.prefix || "闪光");
-      button.onclick = () => {
-        follow(false);
-        center(record.x, record.y);
-        zoom = Math.max(zoom, .4);
-      };
-      catches.appendChild(button);
-    }
-    $("sweepCatches").textContent = "";
-    $("sweepCatches").appendChild(catches);
+    $("sweepStats").textContent = `点位覆盖 ${covered}/${total}`;
     $("sweepUndoClear").disabled = !sweep.can_undo_clear || sweepBusy;
     $("sweepRecord").setAttribute("aria-pressed", String(sweep.enabled));
     $("sweepVisibility").setAttribute("aria-pressed", String(sweep.visible));
@@ -628,24 +653,46 @@ function drawSweep() {
     ctx.fill();
   }
 }
-function drawCatches() {
-  if (!sweep) return;
-  ctx.save();
-  try {
-    ctx.fillStyle = sweep.catch_color || "#FFD978";
-    for (const record of sweep.catches) {
-      const [x, y] = screen(record.x, record.y);
-      ctx.beginPath();
-      ctx.moveTo(x, y - 7); ctx.lineTo(x + 7, y);
-      ctx.lineTo(x, y + 7); ctx.lineTo(x - 7, y);
-      ctx.closePath(); ctx.fill();
-    }
-  } finally {
-    ctx.restore();
-  }
-}
-
+let latestState, markIndex = 0;
+$("viewRegion").onchange = () => {
+  follow(!$("viewRegion").value);
+  if (latestState) useState(latestState);
+};
+$("markSummary").onclick = () => {
+  const marks = latestState?.all_marks || [];
+  if (!marks.length) return;
+  const mark = marks[markIndex++ % marks.length];
+  $("viewRegion").value = mark.region;
+  follow(false);
+  useState(latestState);
+  center(mark.x, mark.y);
+  zoom = Math.max(zoom, .4);
+  needsDraw = true;
+};
 function useState(next) {
+  $("recognitionLink").hidden = !next.live_debug;
+  if (next.live_frame && $("preview").hidden) {
+    $("preview").hidden = false;
+    document.body.classList.add("withVideo");
+    layoutPanels();
+    pollPreview();
+  }
+  latestState = next;
+  if (next.regions) {
+    const box = $("viewRegion");
+    box.hidden = $("markSummary").hidden = false;
+    for (const [key, name] of Object.entries(next.regions)) {
+      if (![...box.options].some(option => option.value === key)) box.add(new Option(name,key));
+    }
+    $("markSummary").textContent = "今日特殊奇波 " + next.all_marks.length + " 只";
+    const region = box.value;
+    if (region && region !== next.region) {
+      next = {...next, region, region_name:next.regions[region], fix:false, trail:[], route:[],
+        events:[], mountains:[], scans:[], running:false, progress:next.pause_notice || "", target_index:null, m_per_px:next.scales[region],
+        state:"查看区域", notice:null, special_kibo:next.all_marks.filter(m => m.region === region),
+        map_ready:next.available_maps.includes(region)};
+    }
+  }
   if (!next.region) return;
   const regionChanged = next.region !== state.region;
   if (regionChanged) {
@@ -655,11 +702,13 @@ function useState(next) {
     firstFix = true;
     selected = null;
     pois = [];
+    hits = [];
     nearbyPois = false;
     clearTimeout(poiPanTimer);
     poiPanTimer = null;
     showMapNotices();
     categories = {};
+    showCategories(); showResults();
     poiVersion = -1;
     if (coverageController) coverageController.abort();
     clearTimeout(coverageTimer);
@@ -670,7 +719,6 @@ function useState(next) {
     resetSweepClear();
     $("sweepStats").textContent = "正在加载…";
     $("sweepActionStatus").hidden = true;
-    $("sweepCatches").textContent = "";
   }
   const now = performance.now();
   const previous = next.fix && player && !regionChanged ? markerAt(now) : null;
@@ -679,6 +727,12 @@ function useState(next) {
     from:previous || {x:next.x, y:next.y, heading:next.heading}
   } : null;
   state = next;
+  syncSpans();
+  if (state.read_only) {
+    for (const id of ["sweepButton","sweepVisibility","sweepRecord","spawnVisibility","sweepClear","sweepUndoClear"]) {
+      $(id).hidden = true;
+    }
+  }
   loadRegions();
   if (firstFix && state.fix) {
     if (following) follow(true);
@@ -686,8 +740,12 @@ function useState(next) {
   }
   $("region").textContent = state.region_name;
   $("status").textContent = state.notice || state.state;
+  $("terrainToggle").hidden = $("eventLegend").hidden = !state.read_only;
+  $("routeProgress").textContent = state.progress || "";
+  $("routeProgress").hidden = !state.progress;
   $("status").dataset.level = state.state === "已定位" ? "ok" :
     /^(搜索中|跟踪中)/.test(state.state) ? "wait" : "off";
+  $("catalogButton").hidden = !state.read_only;
   if (regionChanged) { loadPois(); loadSweep(); }
   updateSheet();
   needsDraw = true;
@@ -860,6 +918,55 @@ function showMapNotices(payload) {
   label.textContent = notices.join(" · ");
   label.hidden = !notices.length;
 }
+const localFilters = new Map(), catalogs = new Map();
+let resultLimit = 40;
+function showResults() {
+  if ($("catalog").hidden) return;
+  const query = $("poiSearch").value.trim().toLowerCase();
+  const unseen = new Set(sweep?.unseen || []);
+  const list = $("poiResults");
+  list.replaceChildren();
+  let count = 0;
+  for (const p of pois) {
+    if ($("unseenOnly").checked && !unseen.has(p.id)) continue;
+    if (![p.name,p.category,p.sub].some(t => t?.toLowerCase().includes(query))) continue;
+    if (++count > resultLimit) break;
+    const button = document.createElement("button");
+    button.textContent = p.name + " · " + Math.round(p.x) + ", " + Math.round(p.y);
+    button.onclick = () => {
+      localFilters.set(p.category,true);
+      follow(false); center(p.x,p.y); zoom = Math.max(.75,zoom);
+      $("catalog").hidden = true; select(p.id);
+    };
+    list.append(button);
+  }
+  $("morePois").hidden = count <= resultLimit;
+  if (!count) list.textContent = "没有匹配点位";
+}
+function showCategories() {
+  const box = $("categoryFilters");
+  box.replaceChildren();
+  for (const [name,meta] of Object.entries(categories)) {
+    const label = document.createElement("label"), input = document.createElement("input");
+    input.type = "checkbox";
+    input.checked = localFilters.get(name) ?? meta.on;
+    input.onchange = () => { localFilters.set(name,input.checked); needsDraw = true; };
+    label.append(input, name); box.append(label);
+  }
+}
+$("catalogButton").onclick = () => {
+  $("catalog").hidden = !$("catalog").hidden;
+  if (!$("catalog").hidden) { select(null); showCategories(); showResults(); }
+};
+$("poiSearch").oninput = $("unseenOnly").onchange = () => { resultLimit = 40; showResults(); };
+$("morePois").onclick = () => { resultLimit += 40; showResults(); };
+function localSpawn() {
+  if (!sweep) return;
+  sweep.spawn_key = $("spawnLocal").checked ? "susu" : null;
+  loadSpawnLayer(state.region,sweep.spawn_key);
+  needsDraw = true;
+}
+$("spawnLocal").onchange = localSpawn;
 async function loadPois() {
   const region = state.region;
   if (!region || expired || !activePage) return;
@@ -867,8 +974,13 @@ async function loadPois() {
   const request = ++poiRequest;
   try {
     const centerKey = poiCenterKey();
-    const payload = await jsonRequest("/api/pois?region=" + encodeURIComponent(region) +
-      "&x=" + Math.round(cx) + "&y=" + Math.round(cy));
+    let pending = state.read_only && catalogs.get(region);
+    if (!pending) {
+      pending = jsonRequest("/api/pois?region=" + encodeURIComponent(region) +
+        "&x=" + Math.round(cx) + "&y=" + Math.round(cy));
+      if (state.read_only) catalogs.set(region, pending);
+    }
+    const payload = await pending;
     if (request !== poiRequest || region !== state.region) return;
     poiVersion = payload.version;
     poiCenter = centerKey;
@@ -876,10 +988,12 @@ async function loadPois() {
     showMapNotices(payload);
     pois = payload.points;
     categories = payload.categories;
-    if (selected && !pois.some(p => p.id === selected)) selected = null;
+    if (state.read_only) { showCategories(); showResults(); }
+    if (selected && !selectedMark() && !pois.some(p => p.id === selected)) selected = null;
     updateSheet();
     needsDraw = true;
   } catch {
+    catalogs.delete(region);
     if (request === poiRequest && stream && stream.readyState === EventSource.OPEN) {
       poiTimer = setTimeout(() => {
         if (request === poiRequest && stream) loadPois();
@@ -890,23 +1004,55 @@ async function loadPois() {
 const UNKNOWN_CATEGORY = {icon:"done", group:"", color:"#586577"};
 function category(p) { return categories[p.category] || UNKNOWN_CATEGORY; }
 function iconPath(p) {
+  if (p.icon) return "/icons/susu?id=" + encodeURIComponent(p.icon);
   const meta = category(p);
   const key = p.done ? (state.game_icons && meta.game_icon ? meta.icon + "-done" : "done") : meta.icon;
   return "/icons/" + key + ".png?v=" + state.icons;
 }
+function selectedMark() {
+  return (state.special_kibo || []).find(m => m.id === selected);
+}
+$("deleteMark").onclick = async () => {
+  const mark = selectedMark();
+  if (!mark || !confirm("删除这个标点？今天这个位置附近不会再记录")) return;
+  try {
+    await request("/api/kibo_mark", response => {
+      if (response.status !== 204) throw Error();
+    }, {method:"POST", headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({id:mark.id, action:"delete"})});
+    if (selected === mark.id) select(null);
+  } catch {
+    if (selected === mark.id) {
+      $("actionStatus").textContent = "删除失败，请重试";
+      $("actionStatus").hidden = false;
+    }
+  }
+};
 function updateSheet() {
   const wasHidden = $("sheet").hidden;
   const point = selected && pois.find(p => p.id === selected);
-  $("sheet").hidden = !point;
+  const mark = selectedMark();
+  $("sheet").hidden = !point && !mark;
+  $("deleteMark").hidden = !mark;
+  $("pin").hidden = !!mark;
   if (wasHidden !== $("sheet").hidden) layoutPanels();
+  if (mark) {
+    $("done").hidden = true;
+    $("name").textContent = "特殊奇波";
+    const first = new Date(mark.first * 1000).toLocaleTimeString("zh-CN",
+      {timeZone:"Asia/Shanghai", hour:"2-digit", minute:"2-digit", hour12:false});
+    $("details").textContent = "首次发现 " + first + "（北京时间） · 看到 " + mark.hits + " 次"
+      + " · " + (mark.source || "小地图") + " · 约 " + Math.round(mark.radius ?? (mark.edge ? 55 : 8)) + " 米";
+    return;
+  }
   if (!point) return;
   const path = iconPath(point);
   if ($("pin").getAttribute("src") !== path) $("pin").src = path;
   $("name").textContent = point.name;
   const distance = state.fix && state.m_per_px ?
     Math.round(Math.hypot(point.x - state.x, point.y - state.y) * state.m_per_px) : null;
-  $("details").textContent = point.category + (distance == null ? "" : " · " + distance + " 米");
-  $("done").hidden = category(point).group === "custom";
+  $("details").textContent = point.category + (state.read_only ? (" · 坐标 " + Math.round(point.x) + ", " + Math.round(point.y) + (point.sub ? " · "+point.sub : "") + (point.prereq ? " · "+point.prereq : "")) : "") + (distance == null ? "" : " · " + distance + " 米");
+  $("done").hidden = state.read_only || category(point).group === "custom";
   $("done").textContent = point.done ? "取消完成" : "标记完成";
   $("done").disabled = pendingAction !== null;
 }
@@ -1092,7 +1238,8 @@ function drawPins() {
   hits = [];
   function draw(p) {
     const meta = category(p);
-    if (zoom < .25 && p.id !== selected && !LANDMARKS.has(meta.group)) return;
+    if (state.read_only && !(localFilters.get(p.category) ?? meta.on)) return;
+    if (!state.read_only && zoom < .25 && p.id !== selected && !LANDMARKS.has(meta.group)) return;
     const gx = p.x * zoom, gy = p.y * zoom;
     const x = gx + left, y = gy + top;
     const cell = Math.floor(gx / spacing) + ":" + Math.floor(gy / spacing);
@@ -1107,7 +1254,7 @@ function drawPins() {
     if (entry && entry.image) {
       icons.delete(path);
       icons.set(path, entry);
-      const size = Math.max(22, entry.image.naturalWidth);
+      const size = state.read_only ? 28 : Math.max(22, entry.image.naturalWidth);
       ctx.drawImage(entry.image, x - size / 2, y - size / 2, size, size);
     }
     else {
@@ -1128,6 +1275,104 @@ function drawPins() {
     if (hits.length >= 400) break;
   }
   trimImages(icons, ICON_LIMIT);
+}
+const terrainImages = new Map();
+let spanKey = "", mountainSpans = [], spanRetry = 0;
+function syncSpans() {
+  const key = state.route?.length && state.read_only
+    ? "/api/route_spans?region="+encodeURIComponent(state.region)+"&v="+state.route_revision : "";
+  if (key === spanKey || (key && performance.now() < spanRetry)) return;
+  spanKey = key;
+  mountainSpans = [];
+  if (key) jsonRequest(key).then(spans => {
+    if (key === spanKey) { mountainSpans = spans; needsDraw = true; }
+  }).catch(() => {
+    if (key === spanKey) { spanKey = ""; spanRetry = performance.now()+1500; }
+  });
+}
+let terrainVisible = false;
+$("terrainToggle").onclick = () => {
+  terrainVisible = !terrainVisible;
+  $("terrainToggle").setAttribute("aria-pressed", String(terrainVisible));
+  $("terrainLegend").hidden = !terrainVisible;
+  needsDraw = true;
+};
+function drawTerrain() {
+  if (!terrainVisible || !state.read_only) return;
+  const url = "/api/terrain?region=" + encodeURIComponent(state.region);
+  const entry = terrainImages.get(url);
+  if (entry?.image) ctx.drawImage(entry.image, ...screen(0,0), entry.image.width*4*zoom, entry.image.height*4*zoom);
+  else if (imageNeedsLoad(entry)) loadImage(terrainImages,url);
+}
+function drawLiveMap(marker) {
+  ctx.save();
+  const route = state.route || [];
+  ctx.strokeStyle = "#7de4fd";
+  ctx.lineWidth = 2;
+  for (let i=1; i<route.length; i++) {
+    ctx.strokeStyle = i < state.target_index ? "#68818a" : "#7de4fd";
+    ctx.beginPath(); ctx.moveTo(...screen(...route[i-1])); ctx.lineTo(...screen(...route[i])); ctx.stroke();
+  }
+  ctx.strokeStyle = "#ff9a35";
+  ctx.lineWidth = 3;
+  ctx.setLineDash([5,3]);
+  let lastPeak;
+  ctx.fillStyle = "#ff9a35";
+  for (const [a,b] of mountainSpans) {
+    ctx.beginPath(); ctx.moveTo(...screen(...a)); ctx.lineTo(...screen(...b)); ctx.stroke();
+    const [x,y] = screen(...b);
+    if (!lastPeak || Math.abs(x-lastPeak[0])+Math.abs(y-lastPeak[1]) > 84) {
+      ctx.fillText("▲",x+3,y-2); lastPeak = [x,y];
+    }
+  }
+  ctx.setLineDash([]);
+  ctx.font = "bold 17px sans-serif";
+  for (const [kind,x,y] of state.region_events?.[state.region] || []) {
+    const [px,py] = screen(x,y);
+    // 新增的事件类型（窄缝、画面预判、落地等）没有符号时会画出「undefined」：只画认识的，其余跳过。Claude 2026-12-08
+    const mark = ({terrain:"↑",L1:"×1",L2:"×2",L3:"×3",stuck:"!",escape:"↗",narrow:"窄",wall_ahead:"◇",landed:"⇩"})[kind];
+    if (!mark) continue;
+    ctx.fillStyle = kind === "terrain" ? "#ffbd52" : kind === "landed" ? "#7fd0ff" : "#ff5058";
+    ctx.fillText(mark,px+(kind==="escape"?18:5),py-4);
+  }
+  function circle(x,y,r,fill) {
+    ctx.beginPath(); ctx.arc(...screen(x,y), r, 0, 2*Math.PI);
+    if (fill) ctx.fill();
+    ctx.stroke();
+  }
+  const target = route[state.target_index];
+  ctx.fillStyle = "#ffc650";
+  if (target) circle(...target, 6, true);
+  const radius = state.scan_radius_px * zoom;
+  ctx.strokeStyle = "#69dfd9";
+  ctx.fillStyle = "rgba(60,210,205,.1)";
+  if (marker && state.running) circle(marker.x,marker.y,radius,true);
+  const age = state.t - state.last_scan_t;
+  const last = state.scans?.at(-1);
+  if (state.running && last && age >= 0 && age < 2) {
+    ctx.globalAlpha = 1 - age / 2;
+    ctx.lineWidth = 3;
+    circle(last[0],last[1],radius * age / 2,false);
+  }
+  ctx.restore();
+}
+
+function drawSpecialMarks() {
+  ctx.save();
+  ctx.font = "bold 22px sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = "#ce8aff";
+  for (const mark of state.special_kibo || []) {
+    ctx.globalAlpha = mark.edge ? .65 : 1;
+    const r = (mark.radius ?? (mark.edge ? 55 : 8)) * zoom / state.m_per_px;
+    if (Number.isFinite(r)) {
+      ctx.beginPath(); ctx.arc(...screen(mark.x,mark.y), r, 0, Math.PI*2);
+      ctx.strokeStyle = "#c382ff"; ctx.stroke();
+    }
+    ctx.fillText(mark.edge ? "☆" : "★", ...screen(mark.x, mark.y));
+  }
+  ctx.restore();
 }
 function drawPlayer(marker) {
   const trail = state.trail || [];
@@ -1195,13 +1440,31 @@ function frame(now) {
       }
       trimTiles();
       drawSpawnLayer();
+      drawTerrain();
       drawRegions();
-      drawSweep();
-      drawPresets();
-      drawPersonalRoutes();
+      const zones = state.no_go?.[state.region] || [];
+      $("cityLegend").hidden = zones.length === 0;
+      ctx.save();
+      for (const zone of zones) {
+        ctx.beginPath();
+        zone.polygon.forEach(([x,y],i) => {
+          if (i) ctx.lineTo(...screen(x,y)); else ctx.moveTo(...screen(x,y));
+        });
+        ctx.closePath();
+        ctx.fillStyle = ctx.strokeStyle = "rgba(220,42,52,.28)";
+        ctx.fill();
+        ctx.lineJoin = "round";
+        ctx.lineWidth = 2*zone.margin_m*zoom/state.m_per_px;
+        if (zone.margin_m > 0) ctx.stroke();
+      }
+      ctx.restore();
+      if (!state.read_only) drawSweep();
+      if (!state.read_only) drawPresets();
+      if (!state.read_only) drawPersonalRoutes();
       drawPins();
-      drawCatches();
+      if (state.read_only || state.scan_radius_px) drawLiveMap(marker);
       drawPlayer(marker);
+      drawSpecialMarks();
     } finally {
       ctx.restore();
     }
@@ -1209,7 +1472,10 @@ function frame(now) {
   }
 }
 
-function pointer(event) { return {x:event.clientX, y:event.clientY}; }
+function pointer(event) {
+  const bounds = canvas.getBoundingClientRect();
+  return {x:event.clientX - bounds.left, y:event.clientY - bounds.top};
+}
 function pair(a, b) {
   return {x:(a.x + b.x) / 2, y:(a.y + b.y) / 2, span:Math.hypot(a.x - b.x, a.y - b.y)};
 }
@@ -1260,6 +1526,12 @@ canvas.addEventListener("pointerup", event => {
     const d = Math.hypot(hit.x - x, hit.y - y);
     if (d < distance) { nearest = hit.id; distance = d; }
   }
+  let markDistance = 18;
+  for (const mark of state.special_kibo || []) {
+    const [mx,my] = screen(mark.x, mark.y);
+    const d = Math.hypot(mx-x, my-y);
+    if (d <= markDistance) { nearest = mark.id; markDistance = d; }
+  }
   tap = {x, y, now, timer:setTimeout(() => {
     tap = null;
     select(nearest);
@@ -1279,10 +1551,45 @@ canvas.addEventListener("wheel", event => {
   event.preventDefault();
   cancelTap();
   const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? height : 1);
-  zoomAt(Math.exp(Math.max(-1, Math.min(1, -delta * .002))), event.clientX, event.clientY);
+  const pos = pointer(event);
+  zoomAt(Math.exp(Math.max(-1, Math.min(1, -delta * .002))), pos.x, pos.y);
 }, {passive:false});
 connect();
 frameId = requestAnimationFrame(frame);
+const preview = $("preview"), previewImage = preview.querySelector("img");
+let previewBusy = false, previewStamp = 0, previewUrl, previewSince;
+preview.onclick = () => preview.setAttribute("aria-expanded", preview.getAttribute("aria-expanded") !== "true");
+function updatePreviewBadge() {
+  previewSince ??= performance.now();
+  const seconds = (performance.now() - previewSince) / 1000;
+  preview.querySelector("span").textContent = seconds > 5 ? "画面未更新" :
+    previewStamp ? Math.floor(seconds) + " 秒前" : "等待游戏画面";
+}
+async function pollPreview() {
+  if (preview.hidden || document.visibilityState !== "visible" || expired) return;
+  updatePreviewBadge();
+  if (previewBusy) return;
+  previewBusy = true;
+  try {
+    await request("/api/frame.jpg", async response => {
+      if (response.status !== 200) return;
+      const stamp = Number(response.headers.get("X-Frame-Time"));
+      if (stamp === previewStamp) return;
+      const url = URL.createObjectURL(await response.blob());
+      previewImage.src = url;
+      previewImage.hidden = false;
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+      previewUrl = url;
+      previewStamp = stamp;
+      const age = Math.max(0, Date.parse(response.headers.get("Date")) - stamp * 1000);
+      previewSince = performance.now() - age;
+      updatePreviewBadge();
+    }, {cache:"no-store"});
+  } catch { /* 保留最近画面，角标继续计时。 */ }
+  finally { previewBusy = false; }
+}
+setInterval(pollPreview, 1000);
+document.addEventListener("visibilitychange", pollPreview);
 </script>
 </body>
 </html>

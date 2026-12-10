@@ -12,16 +12,16 @@ on:
 jobs:
   mirrorchyan:
     runs-on: macos-latest
-    if: ${{ github.repository_owner == 'ok-oldking' }}
+    if: ${{ github.repository_owner == 'KaCarl19' }}
 
     steps:
       - id: uploading
         uses: MirrorChyan/release-note-action@v1
         with:
-          mirrorchyan_rid: ok-script-app
+          mirrorchyan_rid: ok-kibo
           version_name: ${{ inputs.tag }}
 
-          owner: ok-oldking
-          repo: ok-script-app
+          owner: KaCarl19
+          repo: ok-kibo
           github_token: ${{ secrets.GITHUB_TOKEN }}
           upload_token: ${{ secrets.MirrorChyanUploadToken }}

@@ -1,0 +1,63 @@
+ok-kibo License
+===============
+
+Copyright (c) 2026 KaCarl19
+
+This project is licensed under the Apache License, Version 2.0, as modified by
+the Commons Clause License Condition v1.0 and the additional terms below.
+
+- Apache License 2.0: https://www.apache.org/licenses/LICENSE-2.0
+- Commons Clause License Condition v1.0: https://commonsclause.com/
+
+If the Apache License 2.0 conflicts with the Commons Clause or the additional
+terms below, the Commons Clause and the additional terms control.
+
+Commons Clause License Condition v1.0
+-------------------------------------
+
+The Software is provided to you by the Licensor under the License, as defined
+below, subject to the following condition.
+
+Without limiting other conditions in the License, the grant of rights under the
+License will not include, and the License does not grant to you, the right to
+Sell the Software.
+
+For purposes of the foregoing, "Sell" means practicing any or all of the rights
+granted to you under the License to provide to third parties, for a fee or other
+consideration (including without limitation fees for hosting or consulting/
+support services related to the Software), a product or service whose value
+derives, entirely or substantially, from the functionality of the Software.
+Any license notice or attribution required by the License must also include
+this Commons Clause License Condition notice.
+
+Software: ok-kibo
+License: Apache License 2.0
+Licensor: KaCarl19
+
+Additional Terms
+----------------
+
+1. ok-kibo is free software. Voluntary sponsorship of the author (for example
+   through GitHub Sponsors or 爱发电) does not purchase the Software or any
+   feature of it, and is not a "Sale" of the Software.
+
+2. You may fork and improve ok-kibo and keep your fork open source and free.
+   You may not rename or lightly modify ok-kibo and sell or market it as a
+   competing product.
+
+3. You may not use ok-kibo for cheating services sold to others, account
+   trading, unauthorized access, malware, fraud, or any other illegal activity.
+   Automated input carries a risk of action against your game account; you use
+   that feature at your own risk.
+
+4. Scope. This license covers the source code and original assets published in
+   this repository. It does not cover:
+   - third-party map tiles, point-of-interest data and game imagery shipped for
+     the map feature, which remain the property of their respective owners;
+   - the game 《蓝色星原：旅谣》 and its trademarks and assets;
+   - closed-source components distributed separately (such as the height
+     model), which are not part of this repository.
+
+5. ok-kibo is built on ok-script (https://github.com/ok-oldking/ok-script),
+   licensed separately under its own terms. See the ok-script License for the
+   conditions that apply to that framework.

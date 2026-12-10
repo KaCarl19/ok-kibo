@@ -3,6 +3,10 @@ import os
 import numpy as np
 from ok import ConfigOption
 
+from src.ui import ok_patches
+
+ok_patches.apply()
+
 version = "dev"
 #不需要修改version, Github Action打包会自动修改
 
@@ -83,6 +87,9 @@ config = {
         'force_no_hdr': False, #True=当用户开启AutoHDR时候禁止使用
         'require_bg': False # 跑图需要前台输入
     },
+    # 子会话：游戏在本机嵌套远程桌面会话里跑，截图和键鼠都在子会话内完成，不占用主人的鼠标键盘。
+    # 截图方式选 ChildSession 才生效；登录密码由玩家自己在「子会话」页输入（存 Windows 凭据管理器）。
+    'child_session': {'resolution': (1920, 1080)},
     'adb': {  # 模拟器或Android设备请填写此设置, mumu模拟器使用原生截图和input,速度极快. 其他模拟器和真机使用adb,截图速度较慢
         # optional, if set, will start the pacakge and ensure installed
         #'packages': ['com.abc.efg1', 'com.abc.efg1']
@@ -98,16 +105,31 @@ config = {
         'min_size': (1280, 720), #支持的最低游戏分辨率
         'resize_to': [(2560, 1440), (1920, 1080), (1600, 900), (1280, 720)], #可选, 如果非16:9自动缩放为 resize_to
     },
-    'links': { # 关于里显示的链接, 可选
+    'links': { # 关于里显示的链接；交流群待主人提供后再加。赞助走 GitHub Sponsors（主人 2026-12-10 开通）
             'default': {
-                'github': 'https://github.com/ok-oldking/ok-script-app',
-                'discord': 'https://discord.gg/vVyCatEBgA',
-                'share': 'Download from https://github.com/ok-oldking/ok-script-app',
-                'qq_group':'https://qm.qq.com/q/3Gq4VLvQe',
-                'qq_channel': 'https://pd.qq.com/s/djmm6l44y',
-                'faq': 'https://github.com/ok-oldking/ok-script-app'
-            }
+                'github': 'https://github.com/KaCarl19/ok-kibo',
+                'share': '下载 ok-kibo：https://github.com/KaCarl19/ok-kibo',
+                'faq': 'https://github.com/KaCarl19/ok-kibo',
+                'sponsor': 'https://github.com/sponsors/KaCarl19',
+            },
+            'zh_CN': {  # 简体中文界面：赞助走爱发电（微信/支付宝），其他语言走 GitHub Sponsors
+                'github': 'https://github.com/KaCarl19/ok-kibo',
+                'share': '下载 ok-kibo：https://github.com/KaCarl19/ok-kibo',
+                'faq': 'https://github.com/KaCarl19/ok-kibo',
+                'sponsor': 'https://ifdian.net/a/kacarl',
+            },
         },
+    # 「关于」页正文（ok 显示在「免责声明」一栏，支持简单 HTML）。赞助内容主人 2026-12-10 要求放进软件。
+    'about': (
+        '<p><b>ok-kibo 完全免费、开源。</b>地图功能只读取屏幕截图；跑图功能使用键鼠模拟，'
+        '需自行勾选「我已了解键鼠模拟的封号风险」后才会运行，风险自负。本软件不触碰任何付费内容。</p>'
+        '<p><b>支持作者</b>：如果 ok-kibo 帮到了你，欢迎赞助支持后续开发——'
+        '国内 <a href="https://ifdian.net/a/kacarl">爱发电</a>，'
+        '海外 <a href="https://github.com/sponsors/KaCarl19">GitHub Sponsors</a>。'
+        '赞助者每月可参与新功能投票，决定下一个做什么。赞助不购买任何功能，软件对所有人免费。</p>'
+        '<p>本软件基于 <a href="https://github.com/ok-oldking/ok-script">ok-script</a> 开发；'
+        '以 Apache-2.0 + Commons Clause 发布，禁止出售本软件。</p>'
+    ),
     'screenshots_folder': "screenshots", #截图存放目录, 每次重新启动会清空目录
     'gui_title': 'ok-kibo',  #窗口名
     'template_matching': { # 可选, 如使用OpenCV的模板匹配
@@ -118,10 +140,10 @@ config = {
     },
     'version': version, #版本
     'my_app': ['src.globals', 'Globals'], #可选. 全局单例对象, 可以存放加载的模型, 使用og.my_app调用
-    'custom_tabs': [['src.ui.MapTab', 'MapTab']],  # ok 内置大地图页
+    'custom_tabs': [['src.ui.MapTab', 'MapTab'], ['src.ui.ChildAppsTab', 'ChildAppsTab']],
     'onetime_tasks': [  # 用户点击触发的任务
-        ["src.tasks.MapTask", "MapTask"],
         ["src.tasks.KiboRouteTask", "KiboRouteTask"],
+        ["src.tasks.AIControlTask", "AIControlTask"],
         ["ok", "DiagnosisTask"],
     ],
 }

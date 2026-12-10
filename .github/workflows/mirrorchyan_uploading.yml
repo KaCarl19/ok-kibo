@@ -10,20 +10,20 @@ on:
 jobs:
   mirrorchyan:
     runs-on: macos-latest
-    if: ${{ github.repository_owner == 'ok-oldking' }}
+    if: ${{ github.repository_owner == 'KaCarl19' }}
 
     steps:
       - uses: MirrorChyan/uploading-action@v1
         with:
           filetype: latest-release
-          filename: "ok-script-app-win32-China-full-*.zip" # update package; MirrorChyan derives incremental zips from it
-          mirrorchyan_rid: ok-script-app
+          filename: "ok-kibo-win32-China-full-*.zip" # update package; MirrorChyan derives incremental zips from it
+          mirrorchyan_rid: ok-kibo
           tag: ${{ inputs.tag }}
 
           os: ${{ matrix.os }}
           arch: ${{ matrix.arch }}
 
-          owner: ok-oldking
-          repo: ok-script-app
+          owner: KaCarl19
+          repo: ok-kibo
           github_token: ${{ secrets.GITHUB_TOKEN }}
           upload_token: ${{ secrets.MirrorChyanUploadToken }}

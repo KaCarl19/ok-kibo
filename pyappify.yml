@@ -1,9 +1,9 @@
-name: "ok-script-app"
+name: "ok-kibo"
 uac: true
 icon: "icons/icon.png"
 profiles:
   - name: "China"
-    git_url: "https://cnb.cool/ok-oldking/ok-script-app.git"
+    git_url: "https://github.com/KaCarl19/ok-kibo-update.git"  # 作者无法用 cnb.cool（需中国实名）；国内主要靠 Mirror酱 更新包
     admin: true
     main_script: "main.py"
     requires_python: "3.12"
@@ -14,17 +14,17 @@ profiles:
     update: # update packages (package_update in build.yml): MirrorChyan first, needs the user's CDK to download
       sources:
         - type: mirrorchyan
-          rid: "ok-script-app"
+          rid: "ok-kibo"
         - type: github
-          repo: "ok-oldking/ok-script-app"
+          repo: "KaCarl19/ok-kibo"
     # PYTHONPATH: "your/default/path" # Optional, will be "" if missing
 
   - name: "Global"
-    git_url: "https://github.com/ok-oldking/ok-script-app-update.git"
+    git_url: "https://github.com/KaCarl19/ok-kibo-update.git"  # 精简更新库，由 build.yml 同步
     main_script: "main.py"
     requirements: "requirements.txt"
     pip_args: "--no-deps"
     update: # update packages from GitHub releases
       sources:
         - type: github
-          repo: "ok-oldking/ok-script-app"
+          repo: "KaCarl19/ok-kibo"

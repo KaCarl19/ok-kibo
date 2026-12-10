@@ -233,8 +233,11 @@ class LocalHTTPServer(ThreadingHTTPServer):
 
 
 class LanServer:
-    def __init__(self, maps_getter=lambda: {}, token_path=ROOT / "data" / "lan.json"):
+    def __init__(self, maps_getter=lambda: {}, token_path=ROOT / "data" / "lan.json", kibo_mark_action=None):
+        self.kibo_mark_action = kibo_mark_action
         self.maps_getter = maps_getter
+        self.live_frame = None
+        self.debug_state = self.debug_image = None
         self.token_path = Path(token_path)
         self._actions = SimpleQueue()
         self.lock = Lock()
@@ -268,6 +271,7 @@ class LanServer:
         if not page.is_file():
             page = ROOT / "bsm" / "web" / "index.html"
         self.page = page.read_bytes()
+        self.debug_page = page.with_name("recognition.html").read_bytes() if self.debug_state else None
         self.token = load_token(self.token_path)
         self.stopped = Event()
         self.failed = False
@@ -490,12 +494,14 @@ class Handler(BaseHTTPRequestHandler):
         logging.debug("手机同步 %s %s", self.command, code)
 
     def reply(self, code, body=b"", mime="text/plain; charset=utf-8", cache="no-store", cookie=None,
-              etag=None, events_full=False):
+              etag=None, events_full=False, frame_time=None):
         self.send_response(code)
         self.send_header("Content-Type", mime)
         if code not in (204, 304):
             self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", cache)
+        if frame_time is not None:
+            self.send_header("X-Frame-Time", str(frame_time))
         if etag:
             self.send_header("ETag", etag)
         if events_full:
@@ -552,6 +558,22 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/":
             self.reply(200, self.lan.page, "text/html; charset=utf-8",
                        cookie=self.lan.token if query_ok else None)
+        elif path == "/recognition" and self.lan.debug_page:
+            self.reply(200, self.lan.debug_page, "text/html; charset=utf-8",
+                       cookie=self.lan.token if query_ok else None)
+        elif path == "/api/debug/state":
+            self.reply(200, json_bytes(self.lan.debug_state() if self.lan.debug_state else {"running": False}),
+                       "application/json")
+        elif path in ("/api/debug/frame.jpg", "/api/debug/map.jpg"):
+            kind = "frame" if path.endswith("/frame.jpg") else "map"
+            data = self.lan.debug_image(kind) if self.lan.debug_image else None
+            self.reply(200 if data else 204, data or b"", "image/jpeg")
+        elif path == "/api/frame.jpg":
+            frame = self.lan.live_frame() if self.lan.live_frame else None
+            if frame is None:
+                self.reply(204)
+            else:
+                self.reply(200, frame[0], "image/jpeg", frame_time=frame[1])
         elif path == "/api/state":
             with self.lan.lock:
                 state = self.lan.state
@@ -582,7 +604,35 @@ class Handler(BaseHTTPRequestHandler):
                     center = x, y
             except ValueError:
                 pass
-            self.reply(200, json_bytes(self.lan.poi_payload(region, center)), "application/json")
+            catalog = getattr(self.lan, "susu_catalog", {})
+            payload = catalog[region] if region in catalog else self.lan.poi_payload(region, center)
+            self.reply(200, json_bytes(payload), "application/json")
+        elif path == "/icons/susu":
+            file = getattr(self.lan, "susu_icons", {}).get(query.get("id", [""])[0])
+            if file and file.is_file():
+                self.reply(200, file.read_bytes(), "image/webp", "private, max-age=86400")
+            else:
+                self.reply(404)
+        elif path == "/api/route_spans":
+            region = query.get("region", [""])[0]
+            provider = getattr(self.lan, "route_spans", None)
+            snap = provider(region) if provider and region in REGIONS else None
+            if snap is None or str(snap["route_revision"]) != query.get("v", [""])[0]:
+                self.reply(404)
+                return
+            self.reply(200, json_bytes(snap["mountains"]), "application/json")
+        elif path == "/api/terrain":
+            region = query.get("region", [""])[0]
+            provider = getattr(self.lan, "terrain_png", None)
+            image = provider(region) if provider and region in REGIONS else None
+            self.reply(200 if image else 204, image or b"", "image/png", "private, max-age=3600")
+        elif path == "/api/spawn" and hasattr(self.lan, "susu_spawn"):
+            region = query.get("region", [""])[0]
+            theme = query.get("theme", ["dark"])[0]
+            if region in REGIONS and theme in ("light", "dark"):
+                self.reply(200, self.lan.susu_spawn(region, theme), "image/png", "private, max-age=86400")
+            else:
+                self.reply(404)
         elif path == "/api/spawn":
             with self.lan.lock:
                 region = query.get("region", [self.lan.state.get("region")])[0]
@@ -655,7 +705,11 @@ class Handler(BaseHTTPRequestHandler):
         auth = self.authorize()
         if auth is None:
             return
-        if auth[0] not in ("/api/done", "/api/sweep"):
+        mark_action = auth[0] == "/api/kibo_mark" and self.lan.kibo_mark_action is not None
+        if getattr(self.lan, "read_only", False) and not mark_action:
+            self.reply(403, "实时地图只读".encode())
+            return
+        if not mark_action and auth[0] not in ("/api/done", "/api/sweep"):
             self.reply(404)
             return
         lengths = self.headers.get_all("Content-Length", [])
@@ -669,6 +723,17 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.headers.get_content_type() != "application/json":
             self.reply(415)
+            return
+        if mark_action:
+            try:
+                data = json.loads(self.rfile.read(int(length)))
+                if (not isinstance(data, dict) or set(data) != {"id", "action"}
+                        or data["action"] != "delete" or not isinstance(data["id"], str) or not data["id"]):
+                    raise ValueError()
+            except (ValueError, RecursionError):
+                self.reply(400)
+                return
+            self.reply(204 if self.lan.kibo_mark_action(data["id"]) else 404)
             return
         if auth[0] == "/api/sweep":
             try:

@@ -31,7 +31,8 @@ def move_mouse_relative(dx: int, dy: int = 0) -> None:
         return
     inp = _INPUT(type=INPUT_MOUSE)
     inp.mi = _MOUSEINPUT(dx, dy, 0, MOUSEEVENTF_MOVE, 0, None)
-    ctypes.windll.user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(_INPUT))
+    if ctypes.windll.user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(_INPUT)) != 1:
+        raise RuntimeError("Windows 未接收鼠标输入，请检查游戏和助手的权限")
 
 
 def turn_steps(turn_deg: float, px_per_deg: float, max_step: int = 120) -> list[int]:

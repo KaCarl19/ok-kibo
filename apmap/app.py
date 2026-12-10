@@ -1,16 +1,17 @@
 """蓝原更好的地图（APbetterMap）入口。"""
 import argparse
-import uuid
 from collections import OrderedDict, deque
 from concurrent.futures import Future
 from contextlib import ExitStack
 import logging
+import math
 from pathlib import Path
 from queue import Empty, SimpleQueue
 import sys
 from tempfile import TemporaryFile
 from threading import Event, Lock, Thread, current_thread
 from time import perf_counter, sleep
+from typing import NamedTuple
 
 import cv2
 import numpy as np
@@ -21,8 +22,8 @@ from bsm.capture import Capture, configure_process
 from bsm.calibrate import prior_circle, prior_distance
 from bsm.config import load, setup_logging
 from bsm.heading import estimate_heading
-from bsm.kibo_catch import CatchMonitor, WinOcr, analyze_catch_frame
-from bsm import special_kibo
+from bsm.kibo_catch import WinOcr
+from bsm import special_kibo, kibo_screen
 from bsm.automark import (AutoMarkMonitor, EXP_INTERVAL, FIX_MAX_AGE, TOAST_INTERVAL, classify_toasts,
                          exp_popup_region, has_exp_badge, has_pickup_text, pickup_region,
                          pickup_text_band, read_exp)
@@ -73,6 +74,12 @@ def available_region(region, levels):
     return region if region is not None and region in levels else None
 
 
+class TrackingSelection(NamedTuple):
+    generation: int
+    region: str | None
+    route_only: bool = False
+
+
 class SearchExecutor:
     """Run one search at a time without joining stuck native code at process exit."""
 
@@ -107,7 +114,9 @@ class SearchExecutor:
 
 
 class LiveWorker:
-    def __init__(self, hz, region):
+    def __init__(self, hz, region, *, capture_factory=None, include_pois=True):
+        self.include_pois = include_pois
+        self.capture_factory = capture_factory
         self.events = LiveEvents()
         self.selection = SimpleQueue()
         self.stop = Event()
@@ -131,7 +140,8 @@ class LiveWorker:
         self.diagnostic_snapshot = None
         self.game_window = None
         self.region = region
-        self.tracking_selection = 0, region
+        self.recovery_region = None  # 跑图冷启动时，仅在第一次全局搜索优先查落地区域
+        self.tracking_selection = TrackingSelection(0, region)
         self.tracking_maps = None
         self.sampling_errors = {"自动标记": deque(), "刷奇波识别": deque()}
         self.sampling_logged = set()
@@ -243,6 +253,8 @@ class LiveWorker:
             return False, None
 
     def publish_pois(self, regions):
+        if not self.include_pois:
+            return
         points = {}
         for region in regions:
             if not (ROOT / "maps" / "poi" / FILES[region]).is_file():
@@ -276,7 +288,7 @@ class LiveWorker:
             if region not in maps:
                 continue
             self.events.put(("maps", dict(maps)))
-            if (ROOT / "maps" / "poi" / FILES[region]).is_file():
+            if self.include_pois and (ROOT / "maps" / "poi" / FILES[region]).is_file():
                 try:
                     points[region] = POIIndex.load(region)
                 except (OSError, ValueError, KeyError):
@@ -335,8 +347,8 @@ class LiveWorker:
             failures = deque()
             while not self.stop.is_set():
                 try:
-                    matcher = Matcher(self.tracking_maps)
-                    capture = Capture()
+                    matcher = Matcher(self.tracking_maps, cancelled=self.stop.is_set)
+                    capture = (self.capture_factory or Capture)()
                     try:
                         self.track(capture, matcher)
                     finally:
@@ -394,7 +406,7 @@ class LiveWorker:
             self._track(capture, matcher, executor, replace_executor)
 
     def _track(self, capture, matcher, executor, replace_executor):
-        generation, region = self.tracking_selection
+        generation, region, route_only = self.tracking_selection
         tracker = None
         epoch = 0
         outcomes = deque(maxlen=20)
@@ -419,6 +431,7 @@ class LiveWorker:
         kibo_monitor = special_kibo.SpecialKiboMonitor()
         kibo_template = None
         kibo_scaled = {}
+        next_screen_probe = 0
         next_kibo_sample = 0
         kibo_enabled = None
         capture_health = capture_api.CaptureHealth()
@@ -426,14 +439,15 @@ class LiveWorker:
             refreshed = self.reload_requested()
             if refreshed:
                 self.tracking_maps = refreshed
-                matcher = Matcher(refreshed)
+                matcher = Matcher(refreshed, cancelled=self.stop.is_set)
                 tracker = None
                 epoch += 1
             start = perf_counter()
             try:
                 while True:
-                    generation, region = self.selection.get_nowait()
-                    self.tracking_selection = generation, region
+                    self.tracking_selection = TrackingSelection(*self.selection.get_nowait())
+                    generation, region, route_only = self.tracking_selection
+                    kibo_monitor.last_ray = None
                     tracker = None
                     epoch += 1
             except Empty:
@@ -442,6 +456,9 @@ class LiveWorker:
             if region is not None and effective is None and missing_selection != generation:
                 self.events.put(("region_unavailable", (generation, region)))
                 missing_selection = generation
+            missing_route = route_only and effective is None
+            if route_only:
+                effective = region
             if tracker is None:
                 tracker = Tracker(matcher, effective)
             if pending and not pending[0].done():
@@ -522,6 +539,7 @@ class LiveWorker:
                 capture.is_foreground is True, snapshot[0],
                 dark_client=getattr(capture, "dark_client", False) is True)
             if capture.circle != previous_circle or capture.client_key != previous_key:
+                kibo_monitor.last_ray = None
                 tracker = Tracker(matcher, effective)
                 epoch += 1
                 last_frame = None
@@ -552,7 +570,36 @@ class LiveWorker:
                 try:
                     if kibo_template is None:
                         kibo_template = special_kibo.load_template()
-                    hit, score = special_kibo.detect_score(frame, kibo_template, scaled_templates=kibo_scaled)
+                    if fix is not None and state == "已定位" and not tracker.provisional and not calibrating:
+                        hit, score, icon = special_kibo.detect_location(frame, kibo_template, scaled_templates=kibo_scaled)
+                        candidate = icon if hit else kibo_screen.rim_candidate(frame, kibo_template)
+                        reading = None
+                        if candidate is not None and start >= next_screen_probe:
+                            next_screen_probe = start + .5
+                            try:
+                                reading = kibo_screen.marker(capture.grab_client(), kibo_template, sweep.ocr.recognize, capture.circle)
+                            except (ValueError, OSError, cv2.error):
+                                pass
+                        if candidate is not None:
+                            single = not hit
+                            x, y, edge = special_kibo.icon_to_map(fix.x, fix.y, fix.scale, candidate, frame.shape[0])
+                            edge = single or edge or kibo_screen.clamped(frame, candidate)
+                            angle = math.atan2(x-fix.x, fix.y-y)
+                            result = kibo_screen.estimate(fix, (x,y,edge), estimate_heading(frame), reading,
+                                                          single_channel=single)
+                            stable = edge and kibo_monitor.stable_edge(fix.region, angle)
+                            hit = result is not None and (not edge or stable)
+                            if not edge or (single and reading and result is None):
+                                kibo_monitor.last_ray = None
+                            if hit:
+                                x,y,edge,source,radius = result
+                                ray = (fix.x, fix.y, angle) if edge else None
+                                self.events.put(("special_kibo_seen", (fix.region,x,y,edge,score,source,radius,ray)))
+                        else:
+                            kibo_monitor.last_ray = None
+                    else:
+                        kibo_monitor.last_ray = None
+                        hit, score = special_kibo.detect_score(frame, kibo_template, scaled_templates=kibo_scaled)
                     alerted = kibo_monitor.update(hit, start)
                     kibo_sample = start, bool(hit), round(float(score), 3), alerted
                     if alerted:
@@ -600,12 +647,16 @@ class LiveWorker:
             can_search = (not retiring_searches or
                           (len(retiring_searches) == 1 and start >= retiring_searches[0][1]))
             if (tracker.matchable and (not fix or tracker.provisional)
-                    and pending is None and can_search and tracker.search_due(start)):
+                    and pending is None and can_search and not missing_route and tracker.search_due(start)):
                 scope = tracker.search_region
+                recovery_probe = self.recovery_region in matcher.levels and scope in (None, self.recovery_region)
+                if recovery_probe and scope is None:
+                    scope = self.recovery_region
+                self.recovery_region = None
                 wide = ((tracker.provisional or start - capture.last_good >= 10)
                         and start >= next_wide and not (tracker.candidate or tracker.temporal))
                 scales = SCALES
-                if wide:
+                if wide or recovery_probe:
                     next_wide = start + 9
                     scales = WIDE_SCALES
                 elif tracker.candidate and tracker.candidate[0].scale not in SCALES:
@@ -705,7 +756,6 @@ class SweepSampler:
         self.capture, self.events = capture, events
         self.reset_request = None
         self.mount = MountMonitor()
-        self.catch = CatchMonitor()
         self.ocr = WinOcr()
         self.context = None
         self.auto_context = None
@@ -787,12 +837,10 @@ class SweepSampler:
     def reset(self, keep_mount=False):
         """keep_mount：只是游戏暂时失去焦点（比如点了地图软件切页签）时保留骑乘状态，不回到步行。"""
         self.active = False
-        self.anchor = None
-        self.next_mount = self.next_catch = 0
+        self.next_mount = 0
         if not keep_mount:
             self.mount.reset()
             self.mount_reported = None
-        self.catch.reset()
 
     def sample_mount(self, now, client, generation):
         """游戏在前台且已定位时识别步行 / 骑乘；不需要开着「扫图」。结果变化时单独发给界面。"""
@@ -861,32 +909,10 @@ class SweepSampler:
             return
         self.active = True
         if fix is not None:
-            self.catch.observe_absent()
-            self.anchor = now, fix
             if recording:
                 self.coverage_generation = generation
                 self.events.put(("sweep_fix", (generation, fix, self.mount.state.mounted, now)))
             return
-        if self.ocr.unavailable or not self.anchor or now < self.next_catch:
-            return
-        anchor_time, anchor = self.anchor
-        # 结算会隐藏小地图，只使用进入结算前的近期位置。
-        if now - anchor_time > 30:
-            return
-        self.next_catch = now + .6
-        frame = self.capture.grab_client()
-        if frame is None:
-            return
-        result = analyze_catch_frame(frame, self.ocr.recognize, enhance=True)
-        action = self.catch.evaluate(result, now)
-        if action is None:
-            return
-        if action[0] == "new":
-            catch_id = uuid.uuid4().hex[:12]
-            self.catch.bind_id(catch_id)
-        else:
-            catch_id = action[1]
-        self.events.put(("sweep_catch", (generation, anchor, catch_id, action[0], result, frame)))
 
 
 def search_outcome(vote, elapsed, scope, outcome):

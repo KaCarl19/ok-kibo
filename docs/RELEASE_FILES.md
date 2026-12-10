@@ -1,0 +1,254 @@
+# 1.0 提交文件清单（北京 12-10 12:50）
+
+## 修改
+- 改 .github/workflows/build.yml
+- 改 .github/workflows/mirrorchyan_release_note.yml
+- 改 .github/workflows/mirrorchyan_uploading.yml
+- 改 .gitignore
+- 改 .update_repo_gitignore
+- 改 CLAUDE.md
+- 改 README.md
+- 改 apmap/.gitignore
+- 改 apmap/app.py
+- 改 apmap/bsm/capture.py
+- 改 apmap/bsm/lan.py
+- 改 apmap/bsm/locator.py
+- 改 apmap/bsm/mount.py
+- 改 apmap/bsm/special_kibo.py
+- 改 apmap/bsm/web/index.html
+- 改 apmap/tests/test_app_worker.py
+- 改 apmap/tests/test_round48.py
+- 改 deploy.txt
+- 改 docs/AI_HANDOFF.md
+- 改 docs/DESIGN.md
+- 改 icons/icon.ico
+- 改 icons/icon.png
+- 改 pyappify.yml
+- 改 src/config.py
+- 改 src/kibo/apmap_client.py
+- 改 src/kibo/camera.py
+- 改 src/kibo/map_service.py
+- 改 src/kibo/records.py
+- 改 src/kibo/route.py
+- 改 src/tasks/KiboRouteTask.py
+- 删 src/tasks/MapTask.py
+- 改 src/ui/MapTab.py
+- 改 tests/test_kibo_logic.py
+
+## 新增
+- .github/FUNDING.yml
+- LICENSE
+- apmap/bsm/kibo_screen.py
+- apmap/bsm/web/recognition.html
+- apmap/maps/
+- assets/ui/
+- docs/AI_CONTROL.md
+- docs/RELEASE_FILES.md
+- docs/RELEASE_TODO.md
+- docs/RELIABILITY_PLAN.md
+- docs/REVIEW.md
+- docs/RUN_ISSUES.md
+- src/kibo/ai_control.py
+- src/kibo/boundary.py
+- src/kibo/camera_agent.py
+- src/kibo/camera_check.py
+- src/kibo/child_apps.py
+- src/kibo/coverage.py
+- src/kibo/descent_stall.py
+- src/kibo/game_launcher.py
+- src/kibo/kibo_marks.py
+- src/kibo/live_debug.py
+- src/kibo/live_web.py
+- src/kibo/minimap_cloud.py
+- src/kibo/mounts.py
+- src/kibo/no_go.py
+- src/kibo/obstacles.py
+- src/kibo/planner.py
+- src/kibo/route_optimizer.py
+- src/kibo/route_sim.py
+- src/kibo/run_recorder.py
+- src/kibo/run_stats.py
+- src/kibo/run_summary.py
+- src/kibo/scan.py
+- src/kibo/screen_marker.py
+- src/kibo/stuck_points.py
+- src/kibo/sweep_store.py
+- src/kibo/teleport.py
+- src/kibo/terrain.py
+- src/kibo/terrain_hint.py
+- src/kibo/visual_height.py
+- src/kibo/wall_sense.py
+- src/tasks/AIControlTask.py
+- src/ui/ChildAppsTab.py
+- src/ui/mascot.py
+- src/ui/ok_patches.py
+- tests/test_ai_control.py
+- tests/test_auto_locate.py
+- tests/test_boss_bar.py
+- tests/test_boundary.py
+- tests/test_camera_agent.py
+- tests/test_camera_labels.py
+- tests/test_child_apps.py
+- tests/test_child_capture.py
+- tests/test_city_routes.py
+- tests/test_climb_calib.py
+- tests/test_climb_pair.py
+- tests/test_coverage_bound.py
+- tests/test_cruise.py
+- tests/test_cruise_bias.py
+- tests/test_descent_stall.py
+- tests/test_eval_terrain_height.py
+- tests/test_game_launcher.py
+- tests/test_ground_backfill.py
+- tests/test_hard_obstacles.py
+- tests/test_kibo_marks.py
+- tests/test_landed_takeoff.py
+- tests/test_level_camera.py
+- tests/test_live_debug.py
+- tests/test_live_web.py
+- tests/test_map_tab_ui.py
+- tests/test_mounts.py
+- tests/test_ok_patches.py
+- tests/test_planner.py
+- tests/test_planner_recordings.py
+- tests/test_recall_kibo.py
+- tests/test_reliability_stage1.py
+- tests/test_resilience.py
+- tests/test_resolution_scaling.py
+- tests/test_route_optimizer.py
+- tests/test_route_sim.py
+- tests/test_route_v4.py
+- tests/test_route_v5.py
+- tests/test_route_v6.py
+- tests/test_route_v7.py
+- tests/test_run_recorder.py
+- tests/test_run_summary.py
+- tests/test_scan.py
+- tests/test_screen_flight.py
+- tests/test_security_boundary.py
+- tests/test_stuck_points.py
+- tests/test_sweep_store.py
+- tests/test_synth.py
+- tests/test_teleport.py
+- tests/test_terrain.py
+- tests/test_terrain_flight.py
+- tests/test_terrain_hint.py
+- tests/test_transfer_shortcuts.py
+- tests/test_ui_mascot.py
+- tests/test_video_edl.py
+- tests/test_video_promo_v2.py
+- tests/test_visual_height.py
+- tests/test_vmg_taboo.py
+- tests/test_wall_sense.py
+- tools/analyze_climb.py
+- tools/analyze_runs.py
+- tools/bridge.py
+- tools/build_review_zip.py
+- tools/calib_fly.py
+- tools/clean_kibo_records.py
+- tools/collision_report.py
+- tools/compare_terrain_routes.py
+- tools/convert_depth_metric.py
+- tools/eval_cruise.py
+- tools/eval_cruise_bias.py
+- tools/eval_depth_height.py
+- tools/eval_height_86.py
+- tools/eval_resolution.py
+- tools/eval_terrain_height.py
+- tools/eval_visual_height.py
+- tools/eval_wall_sense.py
+- tools/exp_climb.py
+- tools/kibo_ctl.py
+- tools/live_debug_replay.py
+- tools/mcp_cfg_calib.py
+- tools/mcp_cfg_f10.py
+- tools/mcp_cfg_final.py
+- tools/mcp_cfg_final_rd.py
+- tools/mcp_cfg_final_s5.py
+- tools/mcp_cfg_final5.py
+- tools/mcp_cfg_final_fls.py
+- tools/mcp_cfg_fls21.py
+- tools/mcp_cfg_fls_next.py
+- tools/mcp_cfg_fls_vmg.py
+- tools/mcp_cfg_fls_vmg4.py
+- tools/mcp_cfg_full.py
+- tools/mcp_cfg_full8.py
+- tools/mcp_cfg_look.py
+- tools/mcp_cfg_mount1.py
+- tools/mcp_cfg_mount7.py
+- tools/mcp_cfg_nocalib.py
+- tools/mcp_cfg_pair.py
+- tools/mcp_cfg_pair15.py
+- tools/mcp_cfg_pair_1000.py
+- tools/mcp_cfg_pair_900.py
+- tools/mcp_cfg_pair_950.py
+- tools/mcp_cfg_start1.py
+- tools/mcp_cfg_start5.py
+- tools/mcp_cfg_start6.py
+- tools/mcp_cfg_start7.py
+- tools/mcp_cfg_stop.py
+- tools/mcp_cfg_terrain.py
+- tools/mcp_cfg_terrain5.py
+- tools/mcp_cfg_v2.py
+- tools/mcp_cfg_v3.py
+- tools/mcp_cfg_v3b.py
+- tools/mcp_cfg_v3c.py
+- tools/mcp_cfg_v3d.py
+- tools/mcp_cfg_v4.py
+- tools/mcp_cfg_v4b.py
+- tools/mcp_cfg_v4c.py
+- tools/mcp_cfg_v4d.py
+- tools/mcp_cfg_v5.py
+- tools/mcp_cfg_v5b.py
+- tools/mcp_cfg_v5c.py
+- tools/mcp_cfg_v5d.py
+- tools/mcp_cfg_v6.py
+- tools/mcp_cfg_v7.py
+- tools/mcp_cfg_v7b.py
+- tools/mcp_cfg_v7c.py
+- tools/mcp_cfg_v7d.py
+- tools/mcp_cfg_v7e.py
+- tools/mcp_cfg_v7f.py
+- tools/mcp_cfg_v7g.py
+- tools/mcp_cfg_v8.py
+- tools/mcp_cfg_v8b.py
+- tools/mcp_cfg_v8c.py
+- tools/mcp_cfg_v8d.py
+- tools/mcp_cfg_v8e.py
+- tools/mcp_cfg_v8x.py
+- tools/mcp_cfg_v9.py
+- tools/mcp_cfg_v9both.py
+- tools/mcp_cfg_v9both11.py
+- tools/mcp_cfg_v9both21.py
+- tools/mcp_cfg_v9both5.py
+- tools/mcp_cfg_v9f21.py
+- tools/mcp_cfg_v9f5.py
+- tools/mcp_cfg_v9x5.py
+- tools/mcp_cfg_x15.py
+- tools/mcp_cfg_x15b.py
+- tools/mcp_cfg_xysg13.py
+- tools/mcp_delete_dup_mark.py
+- tools/mcp_start_ai.py
+- tools/mcp_start_route.py
+- tools/ok_mcp.py
+- tools/optimize_region.py
+- tools/plan_full.py
+- tools/preset_to_route.py
+- tools/replay_coverage_bound.py
+- tools/replay_terrain_flight.py
+- tools/replay_trust.py
+- tools/restart_ok.ps1
+- tools/run_report.py
+- tools/shrink.py
+- tools/terrain_live.py
+- tools/terrain_score_draft.py
+- tools/validate_terrain.py
+- tools/validate_terrain_hint.py
+- tools/video/
+
+## 不提交（已忽略）
+- src/kibo/height_model.py（高度模型，不开源）
+- user_data/、screenshots/、logs/（本机记录、截图、录像）
+- ai/（AI 协作草稿）
+- dist_promo/（宣传视频与图片，58 MB）
+- apmap/data、apmap/config.json、apmap/logs、apmap/samples（个人数据）

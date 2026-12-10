@@ -89,8 +89,9 @@ class Fix:
 
 
 class Matcher:
-    def __init__(self, maps, kind="gray"):
+    def __init__(self, maps, kind="gray", *, cancelled=lambda: False):
         self.kind = kind
+        self.cancelled = cancelled
         self.levels = {
             region: {d: (features(bgr, kind), cov, x, y)
                      for d, (bgr, cov, x, y) in data.levels.items()}
@@ -176,11 +177,15 @@ class Matcher:
         for scale in scales:
             template = self.template(frame, scale, 8, self.kind, clean=clean)
             for name in regions:
+                if self.cancelled():
+                    return None
                 hits.extend(self.peaks(name, 8, scale, template, count=3))
         refined = []
         for hit in self.distinct(hits, 6):
             ratios = (.94, 1, 1.06) if refine_scale else (1,)
             for ratio in ratios:
+                if self.cancelled():
+                    return None
                 scale = hit.scale * ratio
                 tpl = self.template(frame, scale, 2, self.kind, clean=clean)
                 refined.extend(self.peaks(hit.region, 2, scale, tpl, (hit.x, hit.y, 24)))

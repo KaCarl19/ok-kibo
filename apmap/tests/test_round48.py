@@ -29,7 +29,7 @@ class Round48Tests(unittest.TestCase):
         self.assertEqual(first[:2], [("frame", 199), ("roi", 199)])
         self.assertEqual([value for _, value in first[2:] + rest], list(range(71)))
 
-    def test_t2_foreground_loss_breaks_coverage_and_discards_catch_anchor(self):
+    def test_t2_foreground_loss_breaks_coverage_and_stops_sampling(self):
         source = Mock(is_foreground=True)
         sampler = app.SweepSampler(source, SimpleQueue())
         snapshot = (1, (0, 0, 1280, 720), (0, 0, 120, 120))
@@ -37,7 +37,7 @@ class Round48Tests(unittest.TestCase):
             sampler.sample(1, snapshot, object(), 7)
         source.is_foreground = False
         sampler.sample(1.1, snapshot, object(), 7)
-        self.assertIsNone(sampler.anchor)
+        self.assertFalse(sampler.active)
         self.assertEqual(sampler.events.get()[0], "sweep_fix")
         self.assertEqual(sampler.events.get(), ("sweep_break", 7))
         self.assertTrue(sampler.events.empty())

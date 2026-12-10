@@ -1,5 +1,7 @@
+from concurrent.futures import Future
 from itertools import count
 from queue import SimpleQueue
+from threading import Event
 import unittest
 from unittest.mock import Mock, patch
 
@@ -12,6 +14,78 @@ from bsm.mount import MountState
 
 
 class WorkerTests(unittest.TestCase):
+    def test_route_search_discards_foreign_vote_and_stays_on_requested_map(self):
+        for target_available in (True, False):
+            with self.subTest(target_available=target_available):
+                worker = app.LiveWorker(5, "fls")
+                worker.special_kibo_enabled = False
+                worker.stop = Mock()
+                worker.stop.is_set.side_effect = [False] * 8 + [True]
+                capture = Mock(circle=None, client_key=None, circle_source="prior", last_good=0,
+                               is_foreground=True, window_snapshot=(1, None, None))
+                capture.grab.return_value = object(), None
+                old_vote = Fix("fls", 100, 200, 1.74, .9, .2)
+                def search(fn, matcher, frame, region, *args):
+                    result = Future()
+                    if region == "fls":
+                        worker.selection.put((1, "xysg", True))
+                    result.set_result((old_vote if region == "fls" else None, 10))
+                    return result
+                executor = Mock()
+                executor.submit.side_effect = search
+                levels = {"fls": None, "xysg": None} if target_available else {"fls": None}
+                matcher = Mock(levels=levels)
+                with (patch.object(app, "perf_counter", side_effect=count(step=.55)),
+                      patch("bsm.locator.minimap_visible", return_value=True),
+                      patch.object(app, "SweepSampler")):
+                    worker.track(capture, matcher, executor)
+                scopes = [call.args[3] for call in executor.submit.call_args_list]
+                self.assertEqual(scopes[0], "fls")
+                if target_available:
+                    self.assertGreaterEqual(len(scopes), 3)
+                    self.assertEqual(set(scopes[1:]), {"xysg"})
+                else:
+                    self.assertEqual(scopes, ["fls"])
+                    self.assertIn(("region_unavailable", (1, "xysg")), list(worker.drain()))
+                matcher.local.assert_not_called()
+
+    def test_retired_matcher_discards_inflight_vote_before_searching_another_region(self):
+        from bsm import locator
+        stop = Event()
+        matcher = locator.Matcher({}, cancelled=stop.is_set)
+        matcher.levels = {"fls": {}, "xysg": {}}
+        def retire(*args, **kwargs):
+            stop.set()
+            return [Fix("fls", 100, 200, 1.74, .9, .2)]
+
+        frame = np.zeros((290, 310, 3), np.uint8)
+        with patch.object(matcher, "peaks", side_effect=retire) as peaks:
+            self.assertIsNone(matcher.global_search(frame, locator.WIDE_SCALES))
+        self.assertEqual(peaks.call_count, 1)
+
+    def test_cold_search_tries_landing_region_then_returns_to_auto(self):
+        from bsm import locator
+        worker = app.LiveWorker(5, None)
+        worker.special_kibo_enabled = False
+        worker.recovery_region = "fls"
+        worker.stop = Mock()
+        worker.stop.is_set.side_effect = [False, False, False, True]
+        capture = Mock(circle=None, client_key=None, circle_source="prior", last_good=0,
+                       is_foreground=True, window_snapshot=(1, None, None))
+        capture.grab.return_value = object(), None
+        result = Future()
+        result.set_result((None, 50))
+        executor = Mock()
+        executor.submit.return_value = result
+        matcher = Mock(levels={"fls": None, "xysg": None})
+        with (patch.object(app, "perf_counter", side_effect=count(step=.55)),
+              patch.object(locator, "minimap_visible", return_value=True),
+              patch.object(app, "SweepSampler")):
+            worker.track(capture, matcher, executor)
+        searches = [call.args[3:5] for call in executor.submit.call_args_list]
+        self.assertEqual(searches[:2], [("fls", app.WIDE_SCALES), (None, app.SCALES)])
+        self.assertFalse(worker.diagnostic_snapshot[3]["tracking"]["located"])
+
     def test_optional_sampling_pauses_without_stopping_frames(self):
         worker = app.LiveWorker(5, None)
         worker.stop = Mock()
@@ -74,7 +148,7 @@ class WorkerTests(unittest.TestCase):
         loading = [payload for kind, payload in events if kind == "loading"]
         self.assertTrue(loading and loading[0].startswith(("正在读取地图", "正在生成地图缓存")))
         self.assertIsNone(loading[-1])  # 加载结束时收起加载卡片
-        matcher.assert_called_once_with({"xysg": data.return_value})
+        matcher.assert_called_once_with({"xysg": data.return_value}, cancelled=worker.stop.is_set)
         worker.track.assert_called_once()
 
     def test_unavailable_game_polls_at_one_hz(self):
@@ -98,7 +172,7 @@ class WorkerTests(unittest.TestCase):
         self.assertTrue(set(pois) <= {"xysg", "fls"})
 
 
-    def test_sweep_samples_mount_and_records_one_result_at_last_fix(self):
+    def test_sweep_samples_mount_without_capturing_results(self):
         capture = Mock()
         capture.character_keys.side_effect = [(frozenset(), False)] * 3 + [None]
         frame = np.zeros((720, 1280, 3), np.uint8)
@@ -108,23 +182,13 @@ class WorkerTests(unittest.TestCase):
         sampler.read_pc_mount = mount = Mock(return_value=MountState(True))
         snapshot = (101, (0, 0, 1280, 720), (20, 10, 160, 160))
         fix = Fix("xysg", 100, 200, .9, 1, .2)
-        special = CatchFrame(True, True, prefix="星彩", shiny=True)
-        with (
-              patch.object(app, "analyze_catch_frame", return_value=special) as analyze):
-            sampler.sample(1, snapshot, fix, 2)
-            sampler.sample(1.1, snapshot, fix, 2)
-            sampler.sample(2, snapshot, None, 2)
-            sampler.sample(2.1, snapshot, None, 2)
-            sampler.sample(2.7, snapshot, None, 2)
-            sampler.sample(3, snapshot, None, 2)
+        for now, position in [(1,fix),(1.1,fix),(2,None),(2.1,None),(2.7,None),(3,None)]:
+            sampler.sample(now, snapshot, position, 2)
+        capture.grab_client.assert_not_called()
         mount.assert_called_once_with((1280, 720))
-        self.assertEqual(analyze.call_count, 2)
         self.assertEqual(sampler.events.get_nowait(), ("mount_state", (2, True)))
         self.assertEqual(sampler.events.get_nowait(), ("sweep_fix", (2, fix, True, 1)))
         self.assertEqual(sampler.events.get_nowait(), ("sweep_fix", (2, fix, True, 1.1)))
-        name, (generation, anchor, _, action, result, screenshot) = sampler.events.get_nowait()
-        self.assertEqual((name, generation, anchor, action, result), ("sweep_catch", 2, fix, "new", special))
-        self.assertIs(screenshot, frame)
         self.assertTrue(sampler.events.empty())
         self.assertFalse(sampler.active)
 
