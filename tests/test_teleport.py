@@ -250,7 +250,8 @@ class TransferSafetyTests(unittest.TestCase):
     def test_detail_then_distant_pin_zooms_and_registers_again(self):
         self.task.log_debug = self.task._still = Mock()
         self.task.scroll_relative = Mock()
-        frames = iter([self.panel, self.panel, self.map_frame, self.map_frame,
+        # 第一帧给开地图前的「轮盘还开着吗」检查
+        frames = iter([self.map_frame, self.panel, self.panel, self.map_frame, self.map_frame,
                        self.map_frame, self.panel])
         self.task.next_frame.side_effect = lambda: next(frames, None)
         self.register.side_effect = [(1, (2000, 1750), .8), (.5, (2000, 2000), .8)]

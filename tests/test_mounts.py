@@ -38,6 +38,29 @@ class MountTests(unittest.TestCase):
         self.state = Mock(return_value=SimpleNamespace(located=True, mounted=True, m_per_px=1,
                                                       x=1., y=2., region="test"))
 
+    def wheel_world(self, sticky=False):
+        """轮盘只在按住 T 时可见；sticky=True 时松开 T 后仍停留打开，点头像或 Esc 才关（子会话实测）。"""
+        task, blank = self.task, np.zeros_like(self.frame)
+        world = SimpleNamespace(held=False, open=False)
+
+        def child_call(cmd, **kwargs):
+            if cmd == "key_down" and kwargs.get("key") == "t":
+                world.held = True
+            elif cmd == "key_up" and kwargs.get("key") == "t":
+                world.held, world.open = False, sticky
+            elif cmd == "click" and not world.held:
+                world.open = False
+            return {}
+
+        def send_key(key, *args, **kwargs):
+            if key == "esc":
+                world.open = False
+
+        task._child.call.side_effect = child_call
+        task.send_key = Mock(side_effect=send_key)
+        task.next_frame = Mock(side_effect=lambda: self.frame if world.held or world.open else blank)
+        return world
+
     def write_wheel(self):
         (self.root / "wheel.json").write_text(json.dumps(dict(screen=[480, 270], slots=self.layout, image="wheel_20261210_0300.png")), "utf-8")
         (self.root / "wheel_20261210_0300.png").write_bytes(cv2.imencode(".png", self.frame)[1].tobytes())
@@ -88,6 +111,7 @@ class MountTests(unittest.TestCase):
 
     def test_move_then_click_after_failed_hud_uses_only_verified_tile(self):
         task = self.task
+        self.wheel_world()
         task._wheel_hud = Mock(side_effect=["步行", None, "步行", "空中"])
         cfg = m.effective(task.config, {m.UP: 11.})
         self.assertEqual(task._switch_mount(self.state, self.wheel, self.slot, cfg), "空中")
@@ -101,6 +125,7 @@ class MountTests(unittest.TestCase):
     def test_hud_failure_retries_then_stops_without_installing_profile(self):
         task = self.task
         task.config[m.METHOD] = m.CLICK
+        self.wheel_world()
         task._wheel_hud = Mock(side_effect=["步行", None, "步行", "陆行"])
         with self.assertRaisesRegex(RuntimeError, "两次未确认"):
             task._switch_mount(self.state, self.wheel, self.slot, m.DEFAULTS)
@@ -109,11 +134,51 @@ class MountTests(unittest.TestCase):
 
     def test_click_rechecks_wheel_that_stays_open_after_release(self):
         task = self.task
-        task._wheel_hud = Mock(side_effect=["步行", None, None, "地面"])
+        self.wheel_world(sticky=True)
+        # 轮盘开着时不再先判断步行（右侧提示仍是步行，会再按 T 把轮盘关掉），直接点头像
+        task._wheel_hud = Mock(side_effect=["步行", None, "地面"])
         self.assertEqual(task._switch_mount(self.state, self.wheel, self.slot, m.DEFAULTS), "地面")
         self.assertEqual(task._child.call.call_args_list, [
             call("key_down", key="t"), call("move_relative", dx=0, dy=-62), call("key_up", key="t"),
             call("click", x=.5, y=.27)])
+
+    def test_click_again_after_release_when_wheel_stays_open(self):
+        """子会话实测：按住 T 时点头像不生效；松开后轮盘停留打开，再点一次才选中。"""
+        task = self.task
+        task.config[m.METHOD] = m.CLICK
+        self.wheel_world(sticky=True)
+        task._wheel_hud = Mock(side_effect=["步行", "空中"])
+        self.assertEqual(task._switch_mount(self.state, self.wheel, self.slot, m.DEFAULTS), "空中")
+        self.assertEqual(task._child.call.call_args_list, [
+            call("key_down", key="t"), call("click", x=.5, y=.27), call("key_up", key="t"),
+            call("click", x=.5, y=.27)])
+
+    def test_click_waits_for_slow_wheel(self):
+        """子会话里按下 T 约 1.3–1.9 秒后轮盘才展开稳定：前几帧认不出也要继续等，认出后才点。"""
+        task = self.task
+        blank = np.zeros_like(self.frame)
+        task.next_frame = Mock(side_effect=[blank] * 6 + [self.frame] * 4)
+        self.assertTrue(task._wheel_action(self.wheel, self.slot, m.CLICK))
+        self.assertIn(call("click", x=.5, y=.27), task._child.call.call_args_list)
+        self.assertEqual(task.next_frame.call_count, 7)
+
+    def test_wheel_open_needs_two_badges(self):
+        self.assertFalse(m.wheel_open(np.zeros_like(self.frame)))
+        self.assertFalse(m.wheel_open(None))
+
+    def test_failed_switch_closes_wheel_left_open(self):
+        """换坐骑失败后轮盘停留打开会挡住地图键：放弃前按 Esc 关掉。"""
+        task = self.task
+        task.config[m.METHOD] = m.CLICK
+        world = self.wheel_world(sticky=True)
+        task._child.call.side_effect = (lambda cmd, **kw: world.__dict__.update(
+            held=cmd == "key_down" or (world.held and cmd != "key_up"),
+            open=world.open or cmd == "key_up") or {})  # 点头像也关不掉
+        task._wheel_hud = Mock(side_effect=["步行", None, None])
+        with self.assertRaisesRegex(RuntimeError, "两次未确认"):
+            task._switch_mount(self.state, self.wheel, self.slot, m.DEFAULTS)
+        task.send_key.assert_any_call("esc")
+        self.assertFalse(world.open)
 
     def test_fresh_hud_retry_accepts_only_positive_flight_cues(self):
         task = self.task

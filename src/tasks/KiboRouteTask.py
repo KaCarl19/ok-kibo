@@ -38,6 +38,7 @@ SENSITIVITY = "转向灵敏度(像素/度)"
 
 FAR_TRANSFER_M = 3000  # 1500 米时 fls 第 14 段第 8 点脱困找不到传送点只能跳过（2026-12-09），飞 3 公里约 3 分钟也比跳点好
 BOSS_AVOID_M = 60  # 首领周围禁飞半径（米）
+WHEEL_HOLD = 3.6  # 长按 T 开轮盘最长按住多久（秒）；子会话里轮盘 1.3–1.9 秒才展开稳定
 AUTO_PLAN = "自动规划未扫奇波"
 FULL_MAP = "整图全覆盖"
 FULL_REGIONS = {"新芽山谷": "xysg", "弗利斯城邦": "fls"}
@@ -1196,12 +1197,20 @@ class KiboRouteTask(AIControlMixin, BaseTask):
         try:
             self.send_key_down("t")
             # 主桌面也有松键期限，截帧阻塞或失焦不能一直按住 T。
-            deadline = time.monotonic() + 1.9
-            timer = Timer(1.95, self._force_release, args=("t",))
+            deadline = time.monotonic() + WHEEL_HOLD
+            timer = Timer(WHEEL_HOLD + .05, self._force_release, args=("t",))
             timer.start()
-            self.sleep(1.)
-            frame = self.next_frame()
-            if not mounts.matches_wheel(frame, reference, slots, slot):
+            self.sleep(.6)
+            # 子会话里轮盘约 1.3 秒才展开、1.9 秒头像才稳定（2026-12-10 逐帧实测，原来固定等 1 秒总是认不出）：
+            # 轮询到认出目标头像为止。
+            for _ in range(20):
+                frame = self.next_frame()
+                if mounts.matches_wheel(frame, reference, slots, slot):
+                    break
+                if self._tap_interrupted is not None or time.monotonic() + .3 >= deadline:
+                    return False
+                self.sleep(.15)
+            else:
                 return False
             self._require_front()
             if self._tap_interrupted is not None or time.monotonic() >= deadline:
@@ -1234,12 +1243,20 @@ class KiboRouteTask(AIControlMixin, BaseTask):
         self._hold_forward(False)
         for method in mounts.methods(self.config.get(mounts.METHOD, mounts.AUTO)):
             selected = False
-            walking = self._wheel_walk(state)
-            if not walking:
+            # 轮盘开着时右侧仍显示步行提示，会被当成「步行」再按 T（反而把轮盘关掉）：先看轮盘是不是已经开着。
+            already_open = method == mounts.CLICK and mounts.matches_wheel(self.next_frame(), wheel[1], wheel[0], slot)
+            walking = False if already_open else self._wheel_walk(state)
+            if not walking and not already_open:
                 self.log_info(f"坐骑格「{slot.direction}」（{method}）：未确认步行状态")
             if walking:
                 self.log_info(f"选择坐骑格「{slot.direction}」（{method}）")
                 selected = self._wheel_action(wheel, slot, method)
+                if selected and method == mounts.CLICK:
+                    # 子会话实测（2026-12-10）：按住 T 时点头像不生效，松开后轮盘停留打开，这时再点才选中。
+                    self.sleep(.35)
+                    if mounts.matches_wheel(self.next_frame(), wheel[1], wheel[0], slot):
+                        self._require_front()
+                        self.click(slot.x, slot.y)
             elif method == mounts.CLICK:
                 # 部分轮盘可能松 T 后仍然打开，此时不会有步行 HUD，也不用再长按 T。
                 frame = self.next_frame()
@@ -1275,23 +1292,36 @@ class KiboRouteTask(AIControlMixin, BaseTask):
                     self._mount_params = params
                     return hint
             self.log_info(f"未确认坐骑格「{slot.direction}」的选择或飞行提示")
+        self._close_open_wheel(wheel, slot)
         raise mounts.Unconfirmed(f"坐骑格「{slot.direction}」两次未确认，停止任务")
+
+    def _close_open_wheel(self, wheel, slot):
+        """换坐骑失败后轮盘可能停留打开，挡住地图键（实跑：之后每次传送都「未确认地图标题」）。开着就按 Esc 关掉。"""
+        for _ in range(2):
+            frame = self.next_frame()
+            if not (mounts.matches_wheel(frame, wheel[1], wheel[0], slot) or mounts.wheel_open(frame)):
+                return
+            self._require_front()
+            self.send_key("esc")
+            self.sleep(.5)
+        self.log_info("骑乘轮盘关不掉，请手动关闭后再开跑")
 
     def _inspect_mount_wheel(self, state):
         if not self._wheel_walk(state):
             raise RuntimeError("未确认步行状态，请收起坐骑并关闭其他界面")
         self._require_front()
         self._tap_interrupted = None
-        timer = Timer(2.6, self._force_release, args=("t",))
-        frame, label = None, None
+        timer = Timer(WHEEL_HOLD + .7, self._force_release, args=("t",))
+        frame, label, previous, stable = None, None, None, 0
         try:
             self.send_key_down("t")
             timer.start()
-            self.sleep(.8)
-            # 轮盘展开有动画，中心闪光会盖住「编辑轮盘」（2026-12-10 新号实测）：按住期间最多读三次。Claude
-            for attempt in range(3):
+            self.sleep(.6)
+            # 轮盘展开有动画，中心闪光会盖住「编辑轮盘」（2026-12-10 新号实测）。子会话里按下 T 后约 1.3 秒才开始展开、
+            # 1.9 秒左右头像才稳定（2026-12-10 逐帧实测）：一直读到徽章和头像跟上一帧一致、并认出「编辑轮盘」为止。Claude
+            for attempt in range(16):
                 if attempt:
-                    self.sleep(.4)
+                    self.sleep(.2)
                 frame = self.next_frame()
                 if self._tap_interrupted is not None or not timer.is_alive():
                     raise RuntimeError("读取轮盘被打断，请重新开跑")
@@ -1299,6 +1329,14 @@ class KiboRouteTask(AIControlMixin, BaseTask):
                 if frame is None or not frame.size:
                     continue
                 frame = frame.copy()
+                icons = mounts.live_slots(frame)[1]
+                same = previous is not None and set(icons) == set(previous) and all(
+                    mounts.icon_distance(icons[d], previous[d]) <= .02 for d in icons)
+                stable = stable + 1 if same else 0
+                previous = icons
+                # 连续三帧一样才算展开完（只比两帧时曾截在动画中途，只认出 3 个格，「右上」被当成没有飞行坐骑）
+                if stable < 2:
+                    continue
                 boxes = self.ocr(0., 0., 1., 1., frame=frame) or ()
                 label = next((b for b in boxes if "编辑轮盘" in "".join(b.name.split())), None)
                 if label is not None:
@@ -1316,7 +1354,7 @@ class KiboRouteTask(AIControlMixin, BaseTask):
         slots, icons = mounts.live_slots(frame)
         reference = mounts.WheelReference.capture(frame, icons, label)
         current = self.next_frame()
-        if current is not None and reference.visible(current):
+        if current is not None and (reference.visible(current) or mounts.wheel_open(current)):
             self._require_front()
             self.send_key("esc")
             self.sleep(.4)
@@ -1634,8 +1672,8 @@ class KiboRouteTask(AIControlMixin, BaseTask):
                     self._unknown_air = getattr(self, "_unknown_air", 0) + 1
                     if self._unknown_air >= 2:
                         self._unknown_air = 0
-                        raise RuntimeError("当前坐骑暂不支持（只能飞、无法落地的坐骑会在后续版本适配）："
-                                           "请在骑乘轮盘里换成能跑能飞的坐骑后再开跑")
+                        raise RuntimeError("认不出当前坐骑的骑乘状态（右下提示是飞行中，但定位模块没认出骑乘）："
+                                           "请在骑乘轮盘里换一只坐骑再开跑，并把截图反馈给作者")
                 return self._mount_failed(MOUNT_FAILED)
             self._unknown_air = 0
             self._mount_fail_streak = 0
@@ -1681,7 +1719,7 @@ class KiboRouteTask(AIControlMixin, BaseTask):
         if self._mount_fail_streak >= self.MOUNT_FAIL_LIMIT:
             self._mount_fail_streak = 0
             raise RuntimeError(f"连续 {self.MOUNT_FAIL_LIMIT} 次召唤坐骑都没成功：请确认「骑乘方式」与游戏设置一致，"
-                               "轮盘里装的是能跑能飞的坐骑，再开跑")
+                               "轮盘里装的是能飞的坐骑，再开跑")
         return result
 
     def _kibo_summoned(self):
@@ -3401,6 +3439,13 @@ class KiboRouteTask(AIControlMixin, BaseTask):
             return True
         atlas = MapData(route.region)
         self._require_front()
+        # 骑乘轮盘停留打开时按 M 打不开地图（2026-12-10 实跑：之后每次传送都「未确认地图标题」）：先关掉。
+        for _ in range(2):
+            if not mounts.wheel_open(self.next_frame()):
+                break
+            self.log_info("骑乘轮盘还开着，先按 Esc 关掉再开地图")
+            self.send_key("esc")
+            self.sleep(.5)
         started = time.monotonic()
         self.send_key("m")
         map_open = True
@@ -3807,6 +3852,7 @@ class KiboRouteTask(AIControlMixin, BaseTask):
         self._skipped = []
         self._run_summary = None
         self._segment_failed = None
+        self._mount_fail_streak = self._unknown_air = 0  # 上一轮失败的计数不能带进新一轮（实跑：一次召唤就报「连续 5 次」）
         ledgers = {}
         self._transfer_pending = False
         self._took_over = False
