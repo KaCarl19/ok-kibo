@@ -18,6 +18,19 @@ class GameLauncherTests(unittest.TestCase):
         self.assertEqual([(state, target and target.name) for state, target in actual],
                          [("等待", None), ("点击", "×"), ("点击", "点击进入"), ("就绪", None)])
 
+    def test_title_start_journey_is_clicked(self):
+        # 2026-12-10 1.0.4 实测：标题画面按钮是「开始旅程」，OCR 带装饰点
+        for word in ("开始旅程", "·开始旅程", "开始旅程·"):
+            state, box = decision(boxes("游戏著作权人：上海积咪网络科技有限公司", word), False)
+            self.assertEqual((state, box.name), ("点击", word))
+
+    def test_title_screen_without_button_text_clicks_button_spot(self):
+        # 2026-12-10 实测：OCR 只读到版本号和版权行，读不到发光的「开始旅程」
+        state, box = decision(boxes("AppVer:1.0.0.30", "游戏著作权人：上海积咪网络科技有限公司", "适龄提示"), False)
+        self.assertEqual((state, box.name, box.base), ("点击", "开始旅程", (1920, 1080)))
+        self.assertEqual(decision(boxes("AppVer:1.0.0.30"), False), ("未知", None))
+        self.assertEqual(decision(boxes("AppVer:1.0.0.30", "适龄提示", "购买"), False), ("遇到氪金画面", None))
+
     def test_paid_overrides_world_and_entry(self):
         for word in ("充值", "购买", "月卡", "商城", "抽取", "祈愿", "礼包", "¥6", "6元"):
             self.assertEqual(decision(boxes(word, "点击进入"), True), ("遇到氪金画面", None))
@@ -133,6 +146,23 @@ class LauncherTests(unittest.TestCase):
         click = Mock()
         prepare(manager, 29, Mock(), lambda frame: decision(*next(sequence)), click, sleep=lambda _: None)
         self.assertEqual([call.args for call in click.call_args_list], [(.25, .4), (.25, .4)])
+
+    def test_game_behind_launcher_is_brought_to_front_before_click(self):
+        # 2026-12-10 实测：启动器拉起游戏后游戏不在子会话前台，标题画面一直不点
+        manager = Mock()
+        agent = manager.child_session_client.return_value
+        infos = iter([dict(exists=True, session=29, foreground=False, hwnd=5)]
+                     + [dict(exists=True, session=29, foreground=True, hwnd=5)] * 3)
+        agent.call.side_effect = lambda cmd, **_: next(infos)
+        agent.frame.return_value = SimpleNamespace(shape=(1080, 1920, 3))
+        title = boxes("AppVer:1.0.0.30", "游戏著作权人：上海积咪网络科技有限公司")
+        sequence = iter([(title, False), (title, False), ([], True)])
+        click, notes = Mock(), []
+        prepare(manager, 29, Mock(), lambda frame: decision(*next(sequence)), click,
+                sleep=lambda _: None, notify=notes.append)
+        agent.try_call.assert_any_call("front")
+        click.assert_called_once()
+        self.assertIn("在标题画面点「开始旅程」", notes)
 
     def test_protected_screen_saves_once_and_stops(self):
         from src.kibo.game_launcher import LaunchPaused
