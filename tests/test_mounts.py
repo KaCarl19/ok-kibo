@@ -291,9 +291,12 @@ class MountTests(unittest.TestCase):
     def test_auto_unknown_or_land_reports_no_flight(self):
         self.auto_fixture()
         self.task._switch_mount.side_effect = [None, m.Unconfirmed(), "陆行"]
-        with self.assertRaisesRegex(RuntimeError,"轮盘里没有可用的飞行坐骑标定"):
-            self.task._prepare_mounts(self.state,self.root)
+        # 首次安装的玩家：自动选坐骑失败不停跑，改用当前坐骑并说明原因（2026-12-10）
+        self.task.log_info = Mock()
+        self.assertFalse(self.task._prepare_mounts(self.state,self.root))
+        self.assertIn("轮盘里没有可用的飞行坐骑标定", self.task.log_info.call_args.args[0])
         self.assertEqual(len(m.read_params(self.root)),1)
+        self.assertIsNone(self.task._mount_params)
 
     def test_trial_site_checks_location_combat_terrain_and_obstacles(self):
         sample = self.state()
@@ -324,13 +327,14 @@ class MountTests(unittest.TestCase):
         self.auto_fixture()
         self.task._mount_trial_site.return_value = False
         with self.assertRaisesRegex(RuntimeError,"推迟"):
-            self.task._prepare_mounts(self.state,self.root)
+            self.task._auto_mount(self.state,self.root)
         self.task._switch_mount.assert_not_called()
         self.task._mount_trial_site.side_effect = [True,True,False]
         self.task._switch_mount.return_value = "地面"
         self.task._collect_mount = Mock(return_value={"calibration":{"fit":{"ratio":1}}})
-        with self.assertRaisesRegex(RuntimeError,"丢弃"):
-            self.task._prepare_mounts(self.state,self.root)
+        self.task.log_info = Mock()
+        self.assertFalse(self.task._prepare_mounts(self.state,self.root))
+        self.assertIn("丢弃", self.task.log_info.call_args.args[0])
         self.assertEqual(m.read_params(self.root),{})
         self.assertIsNone(self.task._mount_params)
         self.task._child.call.assert_called_with("release_all")
