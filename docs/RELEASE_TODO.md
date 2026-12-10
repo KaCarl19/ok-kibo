@@ -7,6 +7,12 @@
 - [ ] （晚点）赞助：Ko-fi / GitHub Sponsors 等链接；如有二维码图片放到 `assets/sponsor/`。
 - [ ] （晚点）交流群（QQ 群 / Discord）链接，没有就不显示。
 
+## 1.0.1 计划（主人 2026-12-10 定）
+- [ ] 接入 Mirror酱。v1.0.0 Release 带安装包后，由主人联系官方（项目接入 QQ）拿 rid 和上传密钥；
+      密钥填到仓库 Secrets `MirrorChyanUploadToken`（不发给 Claude）。Claude 把 pyappify.yml 与两个 mirrorchyan workflow 里的
+      占位 rid `ok-kibo` 换成官方分配值（以官方接入 PR 为准），发 1.0.1 后手动运行 mirrorchyan_release 上传。
+- [ ] 修复或移除模板带来的 Docs workflow（docs/ 里链接了未提交的 ai/ 草稿，mkdocs strict 失败）。
+
 ## Claude 拿到信息后改
 - [x] `src/config.py` `links`：已换成本项目 GitHub，删掉模板作者的 Discord / QQ；`sponsor`、交流群待补。
 - [x] 国内 git 镜像：不用 cnb.cool / Gitee（都要中国实名，主人 2026-12-10）。国内玩家更新主要走 Mirror酱 更新包，GitHub 兜底；git 源与海外同为 ok-kibo-update。

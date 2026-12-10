@@ -6,6 +6,11 @@ on:
     tags:
       - 'v*'
 
+# 默认 GITHUB_TOKEN 只读，建 Release 和触发其他 workflow 需要写权限（v1.0.0 首次打包因此 403）
+permissions:
+  contents: write
+  actions: write
+
 jobs:
   build:
 
@@ -96,14 +101,14 @@ jobs:
             ### 下载包说明
               * [ok-kibo-win32-China-setup-${{ env.APP_VERSION }}.exe](https://github.com/KaCarl19/ok-kibo/releases/download/${{ github.ref_name }}/ok-kibo-win32-China-setup-${{ env.APP_VERSION }}.exe) 完整安装包.
               * [ok-kibo-win32-Global-setup-${{ env.APP_VERSION }}.exe](https://github.com/KaCarl19/ok-kibo/releases/download/${{ github.ref_name }}/ok-kibo-win32-Global-setup-${{ env.APP_VERSION }}.exe) full package with dependencies, using GitHub and PyPi as update source
-              * ok-kibo-win32-China/Global-${{ env.APP_VERSION }}.7z 便携包 / portable archive: 解压后运行 ok-kibo.cmd, 运行 ok-kibo-updater.cmd 增量更新 (Mirror酱 CD-KEY: ok-kibo-updater.cmd --cdk <CD-KEY>) / unpack, run ok-kibo.cmd, update with ok-kibo-updater.cmd
-            ### 如果无法下载或下载慢, 可以使用其他下载源
-              * [Mirror酱下载渠道](https://mirrorchyan.com/zh/projects?rid=ok-kibo&source=ok-kibo-release), 国内网页直链, 下载需要购买CD-KEY, 已有Mirror酱CD-KEY可免费下载
-              * [夸克网盘](https://pan.quark.cn/s/a1052cec4d13), 免费, 但需要注册并下载夸克网盘客户端
+              * ok-kibo-win32-China/Global-${{ env.APP_VERSION }}.7z 便携包 / portable archive: 解压后运行 ok-kibo.cmd, 运行 ok-kibo-updater.cmd 增量更新 / unpack, run ok-kibo.cmd, update with ok-kibo-updater.cmd
+            ### 使用要求与风险说明
+              见 [README](https://github.com/KaCarl19/ok-kibo#10-使用要求)。自动跑图会模拟键鼠，可能违反游戏规则并导致账号受限，请自行权衡。
           files: pyappify_dist/*
 
       - name: Trigger MirrorChyanUploading
-        if: startsWith(github.ref, 'refs/tags/')
+        # Mirror酱 1.0.1 接入：拿到 rid 和上传密钥后在仓库 Variables 设 MIRRORCHYAN_ENABLED=true
+        if: startsWith(github.ref, 'refs/tags/') && vars.MIRRORCHYAN_ENABLED == 'true'
         shell: bash
         run: |
           gh workflow run --repo $GITHUB_REPOSITORY mirrorchyan_uploading.yml -f tag=${{ github.ref_name }}
