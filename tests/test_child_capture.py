@@ -57,6 +57,7 @@ class ChildCaptureTests(unittest.TestCase):
                 make_capture = Mock(side_effect=lambda: Mock(calibration={"old": [1, 2, 3]},
                                                               manual={"chosen": [4, 5, 6]}))
                 with (patch("src.kibo.map_service.uses_child_session", return_value=child),
+                      patch("bsm.capture.HAS_MSS", True),
                       patch("src.kibo.map_service.child_capture" if child else "apmap_app.Capture", make_capture),
                       patch.object(app.LiveWorker, "start"), patch.object(mapdata, "clear_tiles") as clear,
                       patch("src.kibo.map_service.time.monotonic") as clock):

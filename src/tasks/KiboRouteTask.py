@@ -497,7 +497,8 @@ class KiboRouteTask(AIControlMixin, BaseTask):
 
             def inspect(frame):
                 boxes = read_text(frame)
-                world = self._world_hud(frame) and detect_minimap(frame) is not None
+                world = detect_minimap(frame) is not None and (
+                    self._world_hud(frame) or launch.world_text([b.name for b in boxes]))
                 return launch.decision(boxes, world, self.config.get(launch.PAID),
                                        self.config.get(launch.MONTHLY) is True)
 
@@ -522,7 +523,7 @@ class KiboRouteTask(AIControlMixin, BaseTask):
                     agent.call("click", x=x, y=y)
 
                 launch.prepare(manager, session, check, inspect, click, read_text=read_text,
-                               press_launcher=press_launcher)
+                               press_launcher=press_launcher, notify=self.log_info)
             except launch.LaunchPaused as error:
                 self.info_set("游戏准备", str(error))
                 self.log_info(f"游戏准备暂停：{error}")
@@ -1617,13 +1618,22 @@ class KiboRouteTask(AIControlMixin, BaseTask):
             if self._cannot_mount_here():
                 return self._mount_failed(MOUNT_DENIED)
             self.sleep(.6)
+            # 骑乘状态来自定位线程，比画面慢半拍（测试安装 2026-12-10：0.9 秒时还没更新，整段被误判跳过）：最多再等 3 秒。
+            for _ in range(6):
+                if self._mounted() is True:
+                    break
+                self.sleep(.5)
             if self._mounted() is not True:
                 # 小地图认不出这只坐骑、但右下提示已是飞行中：只能飞的坐骑暂不支持（主人 2026-12-10），
-                # 不能当成窄缝反复「下马→召唤」（新号实测无限循环）。Claude
+                # 不能当成窄缝反复「下马→召唤」（新号实测无限循环）。连续两次都这样才下结论。Claude
                 if self._wheel_hud() == "空中":
-                    raise RuntimeError("当前坐骑暂不支持（只能飞、无法落地的坐骑会在后续版本适配）："
-                                       "请在骑乘轮盘里换成能跑能飞的坐骑后再开跑")
+                    self._unknown_air = getattr(self, "_unknown_air", 0) + 1
+                    if self._unknown_air >= 2:
+                        self._unknown_air = 0
+                        raise RuntimeError("当前坐骑暂不支持（只能飞、无法落地的坐骑会在后续版本适配）："
+                                           "请在骑乘轮盘里换成能跑能飞的坐骑后再开跑")
                 return self._mount_failed(MOUNT_FAILED)
+            self._unknown_air = 0
             self._mount_fail_streak = 0
             if self._mounted() is True:
                 # 刚从地面召唤出来就是「空中」提示 = 只能飞的坐骑（贴地也不出现「起飞」）。
@@ -3709,6 +3719,11 @@ class KiboRouteTask(AIControlMixin, BaseTask):
         for key, (old, new) in self.STABLE_DEFAULTS.items():
             if key in self.config and self.config.get(key) == old:
                 self.config[key] = new
+                changed.append(key)
+        # 调试实验开关现在收在「显示高级设置」里；之前误开的会让跑图一开始就停（测试安装实测「低头测高」），统一关掉一次。
+        for key in list(self.config.keys()):
+            if key.endswith("(调试)") and self.config.get(key) is True:
+                self.config[key] = False
                 changed.append(key)
         mark.parent.mkdir(parents=True, exist_ok=True)
         mark.write_text("ok", encoding="utf-8")

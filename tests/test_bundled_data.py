@@ -127,12 +127,14 @@ class MigrateDefaultsTests(unittest.TestCase):
     def test_old_defaults_move_once_and_player_choices_stay(self):
         from src.tasks.KiboRouteTask import KiboRouteTask
         task = KiboRouteTask.__new__(KiboRouteTask)
-        task.config = {"巡航离地高度(米)": 40., "视角放平(像素)": 1200, "地势提示(试验)": False}
+        task.config = {"巡航离地高度(米)": 40., "视角放平(像素)": 1200, "地势提示(试验)": False,
+                       "低头测高实验(调试)": True}
         task.log_info = mock.Mock()
         with tempfile.TemporaryDirectory() as tmp:
             mark = Path(tmp, "mark")
-            self.assertEqual(task._migrate_defaults(mark), ["巡航离地高度(米)", "地势提示(试验)"])
-            self.assertEqual(task.config, {"巡航离地高度(米)": 50., "视角放平(像素)": 1200, "地势提示(试验)": True})
+            self.assertEqual(task._migrate_defaults(mark), ["巡航离地高度(米)", "地势提示(试验)", "低头测高实验(调试)"])
+            self.assertEqual(task.config, {"巡航离地高度(米)": 50., "视角放平(像素)": 1200, "地势提示(试验)": True,
+                                           "低头测高实验(调试)": False})
             task.config["地势提示(试验)"] = False  # 玩家之后自己关掉
             self.assertEqual(task._migrate_defaults(mark), [])
             self.assertFalse(task.config["地势提示(试验)"])

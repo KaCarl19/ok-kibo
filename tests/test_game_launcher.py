@@ -160,3 +160,68 @@ class OkAutoStartTests(unittest.TestCase):
             launcher.parent.mkdir()
             launcher.write_text("")
             self.assertEqual(Path(launcher_for(str(game))), launcher)
+
+
+class InstalledGameTests(unittest.TestCase):
+    """新装的 ok 没有设备路径：从卸载信息找官方启动器版游戏（2026-12-10 实测）。"""
+
+    def layout(self, tmp):
+        from pathlib import Path
+        root = Path(tmp)
+        official = root / "AzurPromilia"
+        (official / "1.0.2.2").mkdir(parents=True)
+        (official / "1.0.2.2" / "launcher.exe").write_text("")
+        (official / "AzurPromilia_Game").mkdir()
+        (official / "AzurPromilia_Game" / "AzurPromilia.exe").write_text("")
+        wegame = root / "rail_apps" / "蓝色星原：旅谣(2002738)"
+        wegame.mkdir(parents=True)
+        (wegame / "AzurPromilia.exe").write_text("")
+        rows_official = ("蓝色星原：旅谣", str(official), str(official / "1.0.2.2" / "launcher.exe"),
+                         f'"{official / "1.0.2.2" / "uninstall.exe"}" source=3')
+        rows_wegame = ("蓝色星原：旅谣", "", "", str(wegame / "蓝色星原：旅谣卸载.exe"))
+        return official, wegame, rows_official, rows_wegame
+
+    def test_official_first_and_wegame_only_asks_player(self):
+        import tempfile
+        from types import SimpleNamespace
+        from src.kibo import game_launcher as g
+        with tempfile.TemporaryDirectory() as tmp:
+            official, wegame, ro, rw = self.layout(tmp)
+            found = g.installed_games(lambda: [rw, ("别的软件", "", "", ""), ro])
+            self.assertEqual(found[0], (official / "AzurPromilia_Game" / "AzurPromilia.exe", True))
+            self.assertEqual(found[1][1], False)
+            manager = SimpleNamespace(device_dict={}, config={"pc_full_path": ""})
+            self.assertEqual(g.game_path(manager, lambda: found), found[0][0])
+            with self.assertRaisesRegex(g.LaunchPaused, "WeGame"):
+                g.game_path(manager, lambda: found[1:])
+            with self.assertRaisesRegex(g.LaunchPaused, "没找到游戏"):
+                g.game_path(manager, lambda: [])
+
+
+class WorldTextTests(unittest.TestCase):
+    """跟随的奇波挡住技能栏时，用大世界界面文字判断就绪（2026-12-10 测试安装卡 3 分钟）。"""
+
+    def test_world_hud_words(self):
+        from src.kibo.game_launcher import world_text
+        # 测试安装实测的识别结果（Esc 被读成 Eso）
+        self.assertTrue(world_text(["Eso", "箱", "编队", "敬请期待", "骑乘", "T", "开启骑乘轮盘长按", "星结奇波", "G"]))
+        self.assertFalse(world_text(["Esc", "设置", "返回登录"]))        # Esc 菜单
+        self.assertFalse(world_text(["冒险地图", "世界地图", "编队"]))   # 地图界面
+        self.assertFalse(world_text(["点击进入"]))
+
+    def test_prepare_tells_player_while_waiting(self):
+        from unittest import mock
+        from types import SimpleNamespace
+        from src.kibo import game_launcher as g
+        import numpy as np
+        agent = mock.Mock()
+        agent.call.return_value = {"session": 1, "exists": True, "foreground": True, "hwnd": 1}
+        agent.frame.return_value = np.zeros((90, 160, 3), np.uint8)
+        manager = SimpleNamespace(child_session_client=lambda: agent)
+        notes = []
+        clock = iter(range(0, 4000, 6))
+        with mock.patch.object(g.time, "monotonic", lambda: next(clock)), mock.patch.object(g, "save_shot"):
+            with self.assertRaises(g.LaunchPaused):
+                g.prepare(manager, 1, lambda: None, lambda frame: ("未知", None), mock.Mock(),
+                          sleep=lambda s: None, notify=notes.append)
+        self.assertTrue(notes and "大世界" in notes[0])
