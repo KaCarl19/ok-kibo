@@ -1,15 +1,7 @@
 name: Docs
 
+# 模板自带的文档站。docs/ 里是内部开发笔记（链接到不提交的 ai/ 草稿），不自动发布，需要时手动触发。
 on:
-  push:
-    branches:
-      - master
-      - main
-    paths:
-      - "docs/**"
-      - "mkdocs.yml"
-      - "requirements-docs.txt"
-      - ".github/workflows/docs.yml"
   workflow_dispatch:
 
 permissions:

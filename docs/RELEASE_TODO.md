@@ -10,7 +10,7 @@
 ## 1.0.1 计划（主人 2026-12-10 定）
 - [x] Mirror酱：2026-12-10 主人联系官方，对方答复项目还在初期，希望有一定维护周期或用户量后再找他们。暂缓，之后再申请。
 - [ ] pyappify.yml China 配置去掉占位的 mirrorchyan 更新源（rid 未分配，避免国内用户检查更新时先失败一次），只留 GitHub。
-- [ ] 修复或移除模板带来的 Docs workflow（docs/ 里链接了未提交的 ai/ 草稿，mkdocs strict 失败）。
+- [x] 修复或移除模板带来的 Docs workflow（已改为只手动触发）（docs/ 里链接了未提交的 ai/ 草稿，mkdocs strict 失败）。
 
 ## Claude 拿到信息后改
 - [x] `src/config.py` `links`：已换成本项目 GitHub，删掉模板作者的 Discord / QQ；`sponsor`、交流群待补。

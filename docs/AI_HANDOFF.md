@@ -383,3 +383,25 @@ Entry format:
 ## 2026-12-08 13:00 Claude
 - GPT 34 障碍掩膜返工：fls 掩膜 8.31%、51.9 分钟；xysg 0.92%、35.2 分钟；掩膜内目标 0、穿越 0、覆盖不减；200 测试通过。staging 仍为 READY.hold_claude，等主人看预览。
 - 起飞兜底加后退离墙；升降速度比校准 ≈1（见 RUN_ISSUES）。
+
+## 2026-12-10 北京 22:50 · Claude：1.0.0 / 1.0.1 发布
+- 2K 主桌面录像 27.5 分钟（user_data/video/raw/，本地）。GPT 86 高度修正实跑后，起飞画面确认（误判跳点）关闭：route.py `TAKEOFF_VERIFY = False`；起飞恢复一次按够（分段短按会惯性超高）。验证 18 分钟：有效触地偏差中位约 18 米，跳 1 点。
+- 大地图按钮不再显示「疑似未显示」数量。
+- 发布：KaCarl19/ok-kibo v1.0.0（首次 403：build.yml 补 permissions）、v1.0.1（certifi 根证书兜底、不扫模拟器、去 Mirror酱 占位、网盘链接）。
+- Mirror酱 官方暂缓（项目太新）；国内用夸克/百度网盘（README 与发布说明已写）。
+- 待办：右下格与 6 只「只能飞」坐骑适配；巡航偏差 EMA 来回摆（估算 82 米）；Docs workflow 失败（链接了未提交的 ai/）；41 秒宣传片用实机素材剪；AI 操控通道演示片段未录。
+
+## 2026-12-10 晚（北京时间）Claude：B站两期视频已发布
+
+- 主人已在 B站发布 1.0 发布视频（41 秒）和使用教程（1 分 55 秒），文案在 `dist_promo/B站投稿文案_1.0.md`（本地，不提交）。
+- 下载链接走 B站「关注后私信发送『下载』」自动回复；软件本身不加关注限制，GitHub 照常公开。
+- 新增视频脚本（未提交）：`tools/video/launch_real.py`、`tutorial.py`、`cover.py`、`tut_ui.py`（在子会话里开第二个 ok-kibo 界面自动截图，不占主桌面）。
+- 子会话里残留两个 tut_ui 的 pythonw 进程（无窗口，非管理员杀不掉），子会话关闭时会一起结束。
+
+## 2026-12-10 晚 Claude：修安装包「两图都跑」找不到 plan_full.py
+- 玩家反馈：安装版选「两图都跑」报找不到 plan_full.py。原因：deploy.txt 不含 tools/，安装包也没有 user_data/routes。
+- 修复：实测整图路线复制到 `assets/routes/full/`（xysg 15 段、fls 22 段，随 assets 发布）；`_full_segments` 没有本地路线时先复制随包路线，没有 tools 时给中文错误；`RouteOptimizer.start` 没有 tools/plan_full.py 时不优化。
+- 测试：test_route_optimizer 新增「安装版不优化」「两张整图都有随包路线」；全套 438 通过；按 deploy.txt 复制出的安装目录（无 tools、无 user_data）实测加载 15/22 段。
+- **assets/routes/ 还没 git add**，发布 1.0.2 前必须提交，否则修复无效。
+- 已装玩家补救包：dist_promo/补救包_整图路线.zip（user_data/routes 37 个文件 + 使用说明）。
+- 新号（只能飞坐骑）：逐只标定用旧号存档轮盘，8 格全部「未确认」；自动模式现场扫轮盘后循环一只没试就报「轮盘里没有可用的飞行坐骑标定」。待查 profile_order/旧号 params.json 匹配，以及启动器启动流程（spec 87）。
