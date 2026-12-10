@@ -52,3 +52,13 @@ class NumberBoxPatchTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DesktopShortcutDefaultTests(unittest.TestCase):
+    def test_new_installs_do_not_create_desktop_shortcut(self):
+        from ok.util import GlobalConfig as G
+        from src.ui import ok_patches
+        ok_patches.no_desktop_shortcut_by_default()
+        self.assertFalse(G._shortcut_options_default[G.CREATE_DESKTOP_SHORTCUT])
+        self.assertFalse(G._basic_options_default[G.CREATE_DESKTOP_SHORTCUT])
+        self.assertTrue(G._shortcut_options_default[G.CREATE_START_MENU_SHORTCUT])
