@@ -313,7 +313,7 @@ class MountTests(unittest.TestCase):
         self.assertEqual(self.task._mount_params[m.UP],10.)
 
     def test_auto_skips_fly_only_slots(self):
-        """只有橙色（只能飞）的格子不试骑；只剩它们时改用当前坐骑并说明原因。"""
+        """有能跑能飞的格子时不试只能飞的；只剩只能飞的格子时改用它们；一只飞行坐骑都没有时说明原因。"""
         frame, (slots, icons) = self.auto_fixture()
         fly_only = {d: m.Slot(s.direction, s.x, s.y, True, d == "下") for d, s in slots.items()}
         reference = self.task._inspect_mount_wheel.return_value[1]
@@ -322,13 +322,20 @@ class MountTests(unittest.TestCase):
         self.task._collect_mount = Mock(return_value={"calibration": {"fit": {"ratio": 1}}})
         self.task._prepare_mounts(self.state, self.root)
         self.assertEqual([c.args[2].direction for c in self.task._switch_mount.call_args_list], ["下"])
-        none = {d: m.Slot(s.direction, s.x, s.y, True, False) for d, s in slots.items()}
+        air = {d: m.Slot(s.direction, s.x, s.y, True, False) for d, s in slots.items()}
+        self.task._inspect_mount_wheel.return_value = (air, reference)
+        self.task._switch_mount.reset_mock()
+        self.task.log_info = Mock()
+        self.task._prepare_mounts(self.state, self.root)
+        self.task._switch_mount.assert_called()
+        self.assertTrue(any("改用只能飞" in c.args[0] for c in self.task.log_info.call_args_list))
+        none = {d: m.Slot(s.direction, s.x, s.y, False, False) for d, s in slots.items()}
         self.task._inspect_mount_wheel.return_value = (none, reference)
         self.task._switch_mount.reset_mock()
         self.task.log_info = Mock()
         self.assertFalse(self.task._prepare_mounts(self.state, self.root))
         self.task._switch_mount.assert_not_called()
-        self.assertIn("绿色（陆地）和橙色（飞行）", self.task.log_info.call_args.args[0])
+        self.assertIn("没有飞行坐骑", self.task.log_info.call_args.args[0])
 
     def test_auto_unknown_or_land_reports_no_flight(self):
         self.auto_fixture()

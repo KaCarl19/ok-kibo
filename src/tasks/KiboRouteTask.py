@@ -1347,11 +1347,16 @@ class KiboRouteTask(AIControlMixin, BaseTask):
         slots, reference = wheel
         icons = reference.icons
         saved = mounts.read_params(root)
-        ground = {d for d, slot in slots.items() if slot.ground}
+        ground = {d for d, slot in slots.items() if slot.ground and slot.orange}
+        air = {d for d, slot in slots.items() if slot.orange and not slot.ground}
         self.log_info("轮盘里能跑能飞（绿+橙图标）的坐骑格：" + ("、".join(d for d in mounts.DIRECTIONS if d in ground) or "无"))
-        if not ground:
-            raise RuntimeError("轮盘里没有同时带绿色（陆地）和橙色（飞行）图标的坐骑，请放一只进轮盘")
-        for _, direction, key in mounts.profile_order(icons, saved, ground):
+        if not ground and air:
+            # 只能飞的坐骑也能跑（速度读数判断贴地，2026-12-10）；能跑能飞的优先，因为更稳。
+            self.log_info("改用只能飞（只有橙色图标）的坐骑格：" + "、".join(d for d in mounts.DIRECTIONS if d in air))
+        allowed = ground or air
+        if not allowed:
+            raise RuntimeError("轮盘里没有飞行坐骑（右上角带橙色图标），请放一只进轮盘")
+        for _, direction, key in mounts.profile_order(icons, saved, allowed):
             slot = slots[direction]
             row = saved.get(key, {})
             cfg = mounts.effective(self.config, row)
@@ -1498,12 +1503,11 @@ class KiboRouteTask(AIControlMixin, BaseTask):
         slots, _ = wheel
         if direction not in slots or not slots[direction].orange:
             raise ValueError(f"轮盘「{direction}」格没有飞行坐骑")
-        if not slots[direction].ground:
-            raise ValueError(f"轮盘「{direction}」格的坐骑只能飞（没有绿色陆地图标），暂不支持")
         saved = mounts.read_params(root)
         params = mounts.effective(self.config, saved.get(direction, {}))
         hint = self._switch_mount(state, wheel, slots[direction], params)
-        self._fly_only = bool(saved.get(direction, {}).get("只能飞", getattr(self, "_fly_only", False) is True))
+        self._fly_only = bool(saved.get(direction, {}).get("只能飞", not slots[direction].ground
+                                                          or getattr(self, "_fly_only", False) is True))
         if hint == "空中":
             self._level_camera()
         return False
@@ -1915,10 +1919,13 @@ class KiboRouteTask(AIControlMixin, BaseTask):
             self.log_info(f"开始按需点地下探（本段第 {probe.attempts} 次{'，水面' if on_water else ''}）")
         result = "下探中止"
         self._probe_hud_ok = None  # 每次下探重新确认
-        stall = None
+        stall = gauge = None
         if getattr(self, "_fly_only", False) is True:
             from src.kibo.descent_stall import DescentStall
+            from src.kibo.speed_gauge import SpeedStop
             stall = DescentStall(static_ok=stationary)
+            # 坐骑速度读数归零比画面位移更直接（只能飞坐骑贴地不出「起飞」提示）。Claude 2026-12-10
+            gauge = SpeedStop(static_ok=stationary)
         abort_why = ""
         why = ""
         held = 0.
@@ -2053,6 +2060,9 @@ class KiboRouteTask(AIControlMixin, BaseTask):
                         if turn:
                             nav.turn(turn)
                     landed = self._landed()
+                    if gauge is not None and landed is not True and gauge.update(frame, time.monotonic()):
+                        landed = True  # 只能飞的坐骑：按住下降键时速度读数归零 = 贴地
+                        self.log_info("速度读数归零，判定已贴地（只能飞的坐骑）")
                     if stall is not None and landed is not True and stall.update(frame, time.monotonic()):
                         landed = True  # 只能飞的坐骑：画面两侧背景停止下移 = 贴地
                         self.log_info("画面停止下降，判定已贴地（只能飞的坐骑）")
@@ -2105,6 +2115,8 @@ class KiboRouteTask(AIControlMixin, BaseTask):
             self.log_info(f"{result}{f'（{abort_why}）' if abort_why else ''}，按住下降键 {held:.1f} 秒")
             if stall is not None:
                 self.log_info("贴地检测位移序列 " + " ".join(f"{t}:{d}" for t, d in stall.trace[-60:]))
+            if gauge is not None:
+                self.log_info("速度读数位数序列 " + " ".join(f"{t}:{d}" for t, d in gauge.trace[-60:]))
         return result, held, sample
 
     def _calibration_takeoff(self, state, sample):

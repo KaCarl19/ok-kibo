@@ -191,7 +191,7 @@ def profile_key(icon):
 
 
 def profile_order(icons, saved, ground=None):
-    """ground：带绿色陆地徽章的方向；给了就跳过只能飞（只有橙色）的格子，1.0 不支持只能飞的坐骑。"""
+    """ground：允许的方向（一般是带绿色陆地徽章的格；没有时调用方传只能飞的格）；不在里面的跳过。"""
     result = []
     for slot, icon in icons.items():
         if ground is not None and slot not in ground:
