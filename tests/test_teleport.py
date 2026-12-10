@@ -396,3 +396,28 @@ class MapTitleTest(unittest.TestCase):
             task = Mock()
             task.ocr.return_value = [SimpleNamespace(name=t) for t in texts]
             self.assertEqual(visible(task, frame), expected, texts)
+
+
+class DragOriginTests(unittest.TestCase):
+    """玩家反馈 2026-12-10：拖地图起点压在 BOSS 图标上会原地无限重复，失败的起点要换掉。"""
+
+    def test_avoids_failed_origins(self):
+        import numpy as np
+        from src.kibo.teleport import drag_origin
+        frame = np.zeros((1080, 1920, 3), np.uint8)
+        first = drag_origin(frame, .2, .1)
+        second = drag_origin(frame, .2, .1, [first])
+        self.assertTrue(abs(second[0] - first[0]) >= .06 or abs(second[1] - first[1]) >= .06)
+        third = drag_origin(frame, .2, .1, [first, second])
+        for bad in (first, second):
+            self.assertTrue(abs(third[0] - bad[0]) >= .06 or abs(third[1] - bad[1]) >= .06)
+        # 起点和终点都在地图可拖动区域内
+        for x, y in (second, third):
+            self.assertTrue(.1 <= x <= .64 and .1 <= x + .2 <= .64 and .12 <= y <= .9)
+
+    def test_falls_back_when_everything_excluded(self):
+        import numpy as np
+        from src.kibo.teleport import drag_origin
+        frame = np.zeros((1080, 1920, 3), np.uint8)
+        everything = [(x / 20, y / 20) for x in range(21) for y in range(21)]
+        self.assertEqual(drag_origin(frame, .2, .1, everything), drag_origin(frame, .2, .1))

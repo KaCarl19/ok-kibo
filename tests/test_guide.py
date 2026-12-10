@@ -30,6 +30,12 @@ class GuideTests(unittest.TestCase):
         self.assertEqual([ok for ok, _ in rows], [False, False, False, False])
         self.assertIn("巡航离地高度", rows[3][1])
 
+    def test_windowed_size_close_to_16_9_is_ok(self):
+        task = types.SimpleNamespace(config={RISK: True, **stable_config()})
+        rows = checks(task, self.manager(w=1920, h=1051))
+        self.assertTrue(rows[0][0])
+        self.assertIn("1920×1051", rows[0][1])
+
     def test_no_game_window(self):
         rows = checks(None, self.manager(exists=False))
         self.assertFalse(rows[0][0])

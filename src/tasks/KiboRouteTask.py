@@ -3410,6 +3410,7 @@ class KiboRouteTask(AIControlMixin, BaseTask):
             cleared_panel = False
             best_gap, stalls, drags = None, 0, 0
             zoom_clicks = 0
+            bad_origins, last_origin, last_center = [], None, None
             while True:
                 match = None
                 captured = False
@@ -3428,6 +3429,10 @@ class KiboRouteTask(AIControlMixin, BaseTask):
                         self.send_key("esc")
                         self.sleep(.5)
                         cleared_panel = True
+                        if last_origin is not None and last_origin not in bad_origins:
+                            # 刚拖完就弹出详情面板 = 起点压在图标上（如 BOSS），下次换地方按
+                            bad_origins.append(last_origin)
+                            self.log_info("拖地图时点到了图标，换个位置再拖")
                         continue
                     cleared_panel = False
                     if approx:
@@ -3444,6 +3449,10 @@ class KiboRouteTask(AIControlMixin, BaseTask):
                         continue
                     raise RuntimeError("冒险地图配准失败")
                 scale, center, _ = match
+                if (last_origin is not None and last_center is not None and last_origin not in bad_origins
+                        and dist(center, last_center) * scale < .03 * w):
+                    bad_origins.append(last_origin)  # 上次拖动地图基本没动：这个起点不好用
+                last_center = center
                 sx, sy = world_to_screen(target, center, scale, (w, h))
                 x, y = sx / w, sy / h
                 if .08 <= x <= .665 and .08 <= y <= .92:
@@ -3466,6 +3475,7 @@ class KiboRouteTask(AIControlMixin, BaseTask):
                         self.sleep(.6)
                         zoom_clicks += 1
                         scales, approx, best_gap, stalls = None, center, None, 0
+                        last_origin = None  # 缩放后中心不变是正常的，不算拖动失败
                         continue
                     if stalls >= 4:
                         self._still(f"teleport_stuck_{drags:02d}", frame)
@@ -3485,8 +3495,10 @@ class KiboRouteTask(AIControlMixin, BaseTask):
                     self.scroll_relative(.45, .5, -1)
                     self.sleep(.6)
                     scales, approx, zoomed = None, center, True
+                    last_origin = None  # 缩放后中心不变是正常的，不算拖动失败
                     continue
-                ox, oy = drag_origin(frame, dx, dy)
+                ox, oy = drag_origin(frame, dx, dy, bad_origins)
+                last_origin = (ox, oy)
                 self.swipe_relative(ox, oy, ox+dx, oy+dy, settle_time=.5 + .5 * stalls)
                 drags += 1
                 approx = center[0] - dx*w/scale, center[1] - dy*h/scale
