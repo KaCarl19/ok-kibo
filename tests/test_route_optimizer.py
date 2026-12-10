@@ -40,6 +40,8 @@ class OptimizerTests(unittest.TestCase):
     def test_busy_job_blocks_apply_and_duplicate_start(self):
         with tempfile.TemporaryDirectory() as root:
             started = []
+            (Path(root) / "tools").mkdir()
+            (Path(root) / "tools" / "plan_full.py").write_text("")
             opt = RouteOptimizer(Path(root), popen=lambda *a, **k: started.append(a) or FakeJob(done=False))
             self.assertTrue(opt.start("xysg"))
             self.assertFalse(opt.start("xysg"))
@@ -50,6 +52,14 @@ class OptimizerTests(unittest.TestCase):
             (staging / "READY").write_text("ok")
             self.assertFalse(opt.apply("xysg"))
             self.assertEqual(len(started), 1)
+
+
+    def test_installed_package_without_tools_never_optimizes(self):
+        with tempfile.TemporaryDirectory() as root:
+            started = []
+            opt = RouteOptimizer(Path(root), popen=lambda *a, **k: started.append(a) or FakeJob(done=False))
+            self.assertFalse(opt.start("xysg"))
+            self.assertEqual(started, [])
 
 
 class RunFullTests(unittest.TestCase):
@@ -95,3 +105,22 @@ class RunFullTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BundledRoutesTests(unittest.TestCase):
+    def test_every_full_map_has_bundled_routes(self):
+        """安装包不带 tools/plan_full.py：两张整图都必须随包带实测路线（玩家反馈 2026-12-10）。"""
+        import json
+        from src.kibo.route import Route
+        root = Path(__file__).resolve().parents[1]
+        deploy = (root / "deploy.txt").read_text(encoding="utf-8").split()
+        self.assertIn("assets", deploy)
+        self.assertNotIn("tools", deploy)
+        from src.tasks.KiboRouteTask import FULL_REGIONS
+        for region in set(FULL_REGIONS.values()):
+            files = sorted((root / "assets/routes/full").glob(f"full-{region}-*.json"))
+            self.assertTrue(files, region)
+            for f in files:
+                route = Route.load(f)
+                self.assertEqual(route.region, region)
+                self.assertTrue(route.waypoints)
