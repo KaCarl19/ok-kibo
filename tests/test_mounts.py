@@ -30,7 +30,7 @@ class MountTests(unittest.TestCase):
         cv2.ellipse(self.frame, (240, 130), (42, 42), 0, -105, -75, (220, 220, 220), -1)
         task.next_frame = Mock(return_value=self.frame)
         self.layout = [
-            dict(dir="上", x=.50, y=.27, badges=["橙"]), dict(dir="右", x=.62, y=.48, badges=["绿"]),
+            dict(dir="上", x=.50, y=.27, badges=["绿", "橙"]), dict(dir="右", x=.62, y=.48, badges=["绿"]),
             dict(dir="右下", x=.59, y=.63, badges=["橙"])]
         self.write_wheel()
         self.wheel = m.load_wheel(self.root)
@@ -161,6 +161,29 @@ class MountTests(unittest.TestCase):
         self.assertNotEqual(task.config[m.LEVEL], cfg[m.LEVEL])
         self.assertEqual(m.read_params(self.root)["上"][m.SUMMON], 2.2)
 
+    def test_installed_copy_without_wheel_json_reads_live_wheel(self):
+        """安装版没有 user_data/mounts/wheel.json：指定坐骑格时改为按住 T 读当前轮盘（2026-12-10 实测报错）。"""
+        task = self.task
+        task.config.update({m.USE: "上", "我已了解键鼠模拟的封号风险": True})
+        import tempfile
+        with tempfile.TemporaryDirectory() as empty:
+            empty = Path(empty)
+            task._inspect_mount_wheel = Mock(return_value=self.wheel)
+            task._switch_mount = Mock(return_value="地面")
+            self.assertFalse(task._prepare_mounts(self.state, empty))
+            task._inspect_mount_wheel.assert_called_once()
+            self.assertEqual(task._switch_mount.call_args[0][2].direction, "上")
+
+    def test_specified_slot_failure_falls_back_to_current_mount(self):
+        task = self.task
+        task.config.update({m.USE: "上", "我已了解键鼠模拟的封号风险": True})
+        task.log_info = Mock()
+        import tempfile
+        with tempfile.TemporaryDirectory() as empty:
+            task._inspect_mount_wheel = Mock(side_effect=RuntimeError("未确认骑乘轮盘"))
+            self.assertFalse(task._prepare_mounts(self.state, Path(empty)))
+        self.assertIn("本轮直接用当前坐骑", task.log_info.call_args[0][0])
+
     def test_batch_data_and_failed_slot_preserves_old_params(self):
         task = self.task
         task.config.update({m.BATCH: True, "我已了解键鼠模拟的封号风险": True})
@@ -196,6 +219,7 @@ class MountTests(unittest.TestCase):
         for x, y in ((960,292),(1198,518),(960,745)):
             frame[y-30:y+30,x-30:x+30] = rng.integers(0,255,(60,60,3),dtype=np.uint8)
             cv2.circle(frame,(x+54,y-45),8,(0,160,255),2)
+            frame[y-75:y-65, x+48:x+60] = (60,200,40)  # 绿色陆地徽章（在橙色上方）
         self.task.config["我已了解键鼠模拟的封号风险"] = True
         wheel = m.live_slots(frame)
         self.assertEqual(list(wheel[0]), ["上","右","下"])
@@ -287,6 +311,24 @@ class MountTests(unittest.TestCase):
         self.assertEqual(saved[m.profile_key(icons["下"])]["能力"],"只能飞")
         self.assertTrue(self.task._fly_only)
         self.assertEqual(self.task._mount_params[m.UP],10.)
+
+    def test_auto_skips_fly_only_slots(self):
+        """只有橙色（只能飞）的格子不试骑；只剩它们时改用当前坐骑并说明原因。"""
+        frame, (slots, icons) = self.auto_fixture()
+        fly_only = {d: m.Slot(s.direction, s.x, s.y, True, d == "下") for d, s in slots.items()}
+        reference = self.task._inspect_mount_wheel.return_value[1]
+        self.task._inspect_mount_wheel.return_value = (fly_only, reference)
+        self.task._switch_mount.return_value = "地面"
+        self.task._collect_mount = Mock(return_value={"calibration": {"fit": {"ratio": 1}}})
+        self.task._prepare_mounts(self.state, self.root)
+        self.assertEqual([c.args[2].direction for c in self.task._switch_mount.call_args_list], ["下"])
+        none = {d: m.Slot(s.direction, s.x, s.y, True, False) for d, s in slots.items()}
+        self.task._inspect_mount_wheel.return_value = (none, reference)
+        self.task._switch_mount.reset_mock()
+        self.task.log_info = Mock()
+        self.assertFalse(self.task._prepare_mounts(self.state, self.root))
+        self.task._switch_mount.assert_not_called()
+        self.assertIn("绿色（陆地）和橙色（飞行）", self.task.log_info.call_args.args[0])
 
     def test_auto_unknown_or_land_reports_no_flight(self):
         self.auto_fixture()
@@ -384,3 +426,26 @@ class MountTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GroundBadgeTests(unittest.TestCase):
+    """主人 2026-12-10：要用的坐骑右上角同时有绿色（陆地）和橙色（飞行）图标。"""
+
+    SHOT = Path(__file__).resolve().parents[1] / "user_data/mounts/wheel_20261210_0300.png"
+
+    def frame(self, size):
+        # 游戏截图只留本地（不提交）；没有就跳过。
+        import cv2
+        if not self.SHOT.is_file():
+            self.skipTest("本机没有开发号轮盘截图")
+        return cv2.resize(cv2.imread(str(self.SHOT)), size)
+
+    def test_only_green_and_orange_slots_count_as_ground(self):
+        for size in ((1280, 720), (1920, 1080), (2560, 1440)):
+            slots, _ = m.live_slots(self.frame(size))
+            self.assertEqual(sorted(d for d, s in slots.items() if s.ground), sorted(["上", "右下"]), size)
+
+    def test_profile_order_skips_fly_only(self):
+        icons = {d: "00" * 32 * 32 * 3 for d in ("上", "右上", "右下")}
+        order = [d for _, d, _ in m.profile_order(icons, {}, {"上", "右下"})]
+        self.assertEqual(sorted(order), sorted(["上", "右下"]))
