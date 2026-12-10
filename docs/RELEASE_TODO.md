@@ -8,9 +8,8 @@
 - [ ] （晚点）交流群（QQ 群 / Discord）链接，没有就不显示。
 
 ## 1.0.1 计划（主人 2026-12-10 定）
-- [ ] 接入 Mirror酱。v1.0.0 Release 带安装包后，由主人联系官方（项目接入 QQ）拿 rid 和上传密钥；
-      密钥填到仓库 Secrets `MirrorChyanUploadToken`（不发给 Claude）。Claude 把 pyappify.yml 与两个 mirrorchyan workflow 里的
-      占位 rid `ok-kibo` 换成官方分配值（以官方接入 PR 为准），发 1.0.1 后手动运行 mirrorchyan_release 上传。
+- [x] Mirror酱：2026-12-10 主人联系官方，对方答复项目还在初期，希望有一定维护周期或用户量后再找他们。暂缓，之后再申请。
+- [ ] pyappify.yml China 配置去掉占位的 mirrorchyan 更新源（rid 未分配，避免国内用户检查更新时先失败一次），只留 GitHub。
 - [ ] 修复或移除模板带来的 Docs workflow（docs/ 里链接了未提交的 ai/ 草稿，mkdocs strict 失败）。
 
 ## Claude 拿到信息后改
