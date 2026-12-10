@@ -104,7 +104,7 @@ jobs:
               * ok-kibo-win32-China/Global-${{ env.APP_VERSION }}.7z 便携包 / portable archive: 解压后运行 ok-kibo.cmd, 运行 ok-kibo-updater.cmd 增量更新 / unpack, run ok-kibo.cmd, update with ok-kibo-updater.cmd
             ### 国内下载慢可以用网盘
               * [夸克网盘](https://pan.quark.cn/s/7aa0ce7d0f54)
-              * [百度网盘](https://pan.baidu.com/s/1LCJNwng94Ytl1XJ7hpvmtw?pwd=xiwq) 提取码 xiwq
+              * [百度网盘](https://pan.baidu.com/s/1tpqgMSrLvlp39xEDYxCauA?pwd=kbb4) 提取码 kbb4
               * 只认这两个链接和本页，其他来源的安装包可能被改过
             ### 使用要求与风险说明
               见 [README](https://github.com/KaCarl19/ok-kibo#10-使用要求)。自动跑图会模拟键鼠，可能违反游戏规则并导致账号受限，请自行权衡。
