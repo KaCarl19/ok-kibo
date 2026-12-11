@@ -23,7 +23,11 @@ from src.kibo.live_debug import RouteDebug, hint_boxes, live
 from src.kibo.apmap_client import DEFAULT_URL, APMapClient
 from src.kibo.scan import ScanCycler
 from statistics import median
-from src.kibo.route import (fit_climb, fit_climb_pair, TouchProbe, FlightHeight, FORWARD_CLIMB_GAIN, MOUNT_DENIED,
+from src.kibo.route import (LEVEL_M, SCAN_REACH_M, PROBE_RETURN_CAP_M, HIT_MARGIN_M,
+                            TELEPORT_CAP_M, TELEPORT_LOOKAHEAD_M, TELEPORT_ROCK_M, TELEPORT_SPOT_RADIUS_M,
+                            PROBE_RETURN_MARGIN_M)
+from src.kibo.stuck_points import STATIC_FLIGHT_SPOTS, load_avoid
+from src.kibo.route import (fit_climb, fit_climb_pair, TouchProbe, FlightHeight, MOUNT_DENIED,
                             MOUNT_FAILED, Waypoint, flight_zone, flight_zones)
 from src.kibo.wall_sense import WallSense, thumbnail
 from src.tasks.AIControlTask import AIControlMixin
@@ -34,6 +38,17 @@ from src.kibo.terrain import approved as approved_terrain
 from src.kibo.route import Navigator, Route, TransferRemainder, angle_diff, bearing, calibrate_turn, cruise_turn, route_transfer
 
 SENSITIVITY = "转向灵敏度(像素/度)"
+
+
+TAKEOFF_REVERIFY_S = 8
+TAKEOFF_SPOT_M = 15
+TAKEOFF_TRAP_M = 40
+
+
+def _same_takeoff_spot(a, b, scale, radius):
+    if a[0] != b[0]:
+        return False
+    return None in (*a[1:], *b[1:]) or dist(a[1:], b[1:]) * scale <= radius
 
 
 FAR_TRANSFER_M = 3000  # 1500 米时 fls 第 14 段第 8 点脱困找不到传送点只能跳过（2026-12-09），飞 3 公里约 3 分钟也比跳点好
@@ -169,6 +184,20 @@ def over_water(region, x, y, radius_px=120, share=.2):
     return bool(patch.size) and patch.mean() >= share
 
 
+def _arrival_floor(flight, sample, waypoints, log):
+    xy = (sample.x, sample.y)
+    grid = approved_terrain(sample.region)
+    path = [xy, *((wp.x, wp.y) for wp in waypoints)]
+    rock, rise = grid.max_rise(path, TELEPORT_LOOKAHEAD_M, sample.m_per_px) if grid else (True, 0)
+    spots = list(STATIC_FLIGHT_SPOTS.get(sample.region, ()))
+    spots.extend((x, y) for x, y, _ in load_avoid(Path("user_data/stuck_points.json"), sample.region))
+    near = any(dist(xy, p) * sample.m_per_px <= TELEPORT_SPOT_RADIUS_M for p in spots)
+    desired = flight.target + LEVEL_M * rise + TELEPORT_ROCK_M * rock
+    floor = min(TELEPORT_CAP_M, desired + HIT_MARGIN_M * (near or flight.retry_transfer))
+    log(f"传送起飞：前方升层 {rise}，岩障 {bool(rock)}，目标 {desired:.0f} 米，保底 {floor:.0f} 米")
+    return floor
+
+
 PROBE_AVOID_FILE = Path(__file__).resolve().parents[2] / "user_data" / "probe_avoid.json"
 PROBE_AVOID_M = 25.
 
@@ -208,6 +237,39 @@ MAP_ZOOM_OUT = (.392, .933)  # 冒险地图底部缩放条左端「−」按钮�
 WATER_PROBE = True  # 水面上也下探，按满时长当落到水面
 PROBE_HOVER = True  # 下探时松开前进，原地垂直下降
 PROBE_MAX_SECONDS = 22.  # 2026-12-08 19:58：保活后确实在降，但峡谷 11 秒仍未到底
+
+
+def _transfer_data(task, region, scale_m):
+    from src.kibo import susu
+    data = susu.load()
+    if not isinstance(getattr(data, "points", None), (list, tuple)):
+        return data, data
+    panel_bad = {k for k, n in vars(task).get("_panel_fail", {}).items() if n >= 2}
+    if panel_bad:
+        data = SimpleNamespace(points=[p for p in data.points if (p.region, round(p.x), round(p.y)) not in panel_bad])
+    bad = vars(task).get("_takeoff_bad", set())
+    traps = [t for t in vars(task).get("_takeoff_traps", []) if t[0] == region]
+    if not bad and not traps:
+        return data, data
+    points = [p for p in data.points if getattr(p, "sub", None) == "sceneBorderTransfer"
+              or (p.region, round(p.x), round(p.y)) not in bad
+              and not any(_same_takeoff_spot((p.region, p.x, p.y), t, scale_m, TAKEOFF_TRAP_M) for t in traps)]
+    return (SimpleNamespace(points=points) if len(points) < len(data.points) else data), data
+
+def _select_transfer(task, region, start, scale_m, *, allow_far=True, **kwargs):
+    filtered, original = _transfer_data(task, region, scale_m)
+    for data in ([filtered] if filtered is original else [filtered, original]):
+        if data is original and filtered is not original:
+            task.log_info("起飞受困点已排除后无可用传送点，仍用最近点")
+        point = route_transfer(data, region, start.x, start.y, **kwargs)
+        if point is not None:
+            return point, False
+        if allow_far:
+            options = dict(kwargs, max_m=FAR_TRANSFER_M, next_legal=True)
+            point = route_transfer(data, region, start.x, start.y, **options)
+            if point is not None:
+                return point, True
+    return None, False
 
 
 class KiboRouteTask(AIControlMixin, BaseTask):
@@ -885,19 +947,19 @@ class KiboRouteTask(AIControlMixin, BaseTask):
         self._walk(nav, approach, 1, visit, lambda *_: progress(), True)
 
     def _transfer_remainder(self, nav, route, start, visit, progress, state, stopped):
-        from src.kibo import susu
         from src.kibo.planner import flight_edge_check
         from src.kibo.teleport import METERS_PER_PIXEL
-        data = susu.load()
-        allowed = flight_edge_check(route.region, METERS_PER_PIXEL[route.region])
+        scale = METERS_PER_PIXEL[route.region]
+        allowed = flight_edge_check(route.region, scale)
         self.log_info("连续受阻，剩余航点改为从附近传送点进场")
         for index in range(start, len(route.waypoints)):
             point = route.waypoints[index]
-            if not route_transfer(data, route.region, point.x, point.y, allowed=allowed):
+            if _select_transfer(self, route.region, point, scale, allow_far=False, allowed=allowed)[0] is None:
                 self._record_gap(index, "附近没有可达传送点")
                 continue
             part = replace(route, waypoints=[point])
-            self._transfer(part, state, force=True)
+            if self._transfer(part, state, force=True) and isinstance(vars(self).get("_flight"), FlightHeight):
+                self._flight.retry_transfer = True
             self._coverage_break()
             self._reset_wall()
             nav.initial_denial = state().mounted is not True and self._mount() in (MOUNT_DENIED, MOUNT_FAILED)
@@ -1352,6 +1414,7 @@ class KiboRouteTask(AIControlMixin, BaseTask):
         if label is None:
             raise RuntimeError("未确认骑乘轮盘，请检查界面和分辨率")
         slots, icons = mounts.live_slots(frame)
+        self._still("wheel", frame)
         reference = mounts.WheelReference.capture(frame, icons, label)
         current = self.next_frame()
         if current is not None and (reference.visible(current) or mounts.wheel_open(current)):
@@ -1383,6 +1446,14 @@ class KiboRouteTask(AIControlMixin, BaseTask):
     def _auto_mount(self, state, root):
         wheel = self._inspect_mount_wheel(state)
         slots, reference = wheel
+        if not any(slot.ground and slot.orange for slot in slots.values()):
+            # 同一轮盘有时整格认不出（2026-12-10 H: 实跑：上、右下两格能跑能飞，冷启动后两次只认出右下或一个没认出），
+            # 再开一次轮盘复核，合并两次结果。Claude
+            self.sleep(.6)
+            again, second = self._inspect_mount_wheel(state)
+            if sum(s.orange for s in again.values()) > sum(s.orange for s in slots.values()):
+                slots, reference = again, second
+                wheel = slots, reference
         icons = reference.icons
         saved = mounts.read_params(root)
         ground = {d for d, slot in slots.items() if slot.ground and slot.orange}
@@ -1790,6 +1861,7 @@ class KiboRouteTask(AIControlMixin, BaseTask):
             return False
         self._taking_off = True
         resume = False
+        retry_immediately = False
         summon_climb = 0.
         try:
             flight = getattr(self, "_flight", None)
@@ -1801,6 +1873,8 @@ class KiboRouteTask(AIControlMixin, BaseTask):
             if landed is False and not getattr(flight, "awaiting_takeoff", False):
                 self._landed_tries = 0
                 return False
+            spot = (getattr(sample, "region", None), getattr(sample, "x", None), getattr(sample, "y", None))
+            scale = getattr(sample, "m_per_px", None) or 1.
             if landed:
                 if flight is not None:
                     flight.awaiting_takeoff = True
@@ -1809,9 +1883,37 @@ class KiboRouteTask(AIControlMixin, BaseTask):
                 ground_scan = getattr(self, "_ground_scan", None)
                 if ground_scan:
                     ground_scan(sample)
-                self._landed_tries = getattr(self, "_landed_tries", 0) + 1
-                max_double_taps = 1 if transfer else 2
-                if getattr(self, "_ground_mount_only", False) is True or self._landed_tries > max_double_taps:
+                record = vars(self).get("_takeoff_fail")
+                if record is None or not _same_takeoff_spot(spot, record[1:4], scale, TAKEOFF_SPOT_M):
+                    record = self._takeoff_fail = [0, *spot, transfer]
+                claim = vars(self).pop("_takeoff_claim", None)
+                if claim:
+                    if now - claim[0] > TAKEOFF_REVERIFY_S:
+                        record = self._takeoff_fail = [0, *spot, transfer]
+                    elif _same_takeoff_spot(spot, claim[1:], scale, TAKEOFF_SPOT_M):
+                        self.log_info("起飞后又落回原地，按跳跃算")
+                record[0] += 1
+                count = self._landed_tries = record[0]
+                summon_at = 2 if record[4] else 3
+                if count >= summon_at + 3:
+                    if flight is not None:
+                        flight.takeoff_blocked = True
+                    if None not in spot:
+                        vars(self).setdefault("_takeoff_traps", []).append(spot)
+                        landing = vars(self).get("_last_landing")
+                        point = vars(self).get("_last_transfer")
+                        if landing and None not in landing and point and _same_takeoff_spot(spot, landing, scale, TAKEOFF_TRAP_M):
+                            vars(self).setdefault("_takeoff_bad", set()).add(point)
+                    self._takeoff_fail = None
+                    self.log_info("此处无法起飞，换传送点")
+                    return False
+                if count == summon_at + 1:
+                    if flight is not None:
+                        flight.takeoff_escape = True
+                    retry_immediately = True
+                    self.log_info("起飞失败，先退出再起飞")
+                    return False
+                if getattr(self, "_ground_mount_only", False) is True or count == summon_at:
                     self._last_takeoff_method = "召唤"
                     self._landed_tries = 0
                     self.log_info("地面起飞未成功，重新召唤飞行坐骑")
@@ -1839,6 +1941,7 @@ class KiboRouteTask(AIControlMixin, BaseTask):
                     self._transfer_takeoff = transfer
                 if self._landed() is not False or self._mounted() is not True:
                     return False
+            self._takeoff_claim = (time.monotonic(), *spot)
             self._landed_tries = 0
             if flight is not None:
                 flight.awaiting_takeoff = False
@@ -1858,7 +1961,7 @@ class KiboRouteTask(AIControlMixin, BaseTask):
             self._level_camera()
             return True
         finally:
-            self._landed_check = time.monotonic() + 1.5
+            self._landed_check = 0 if retry_immediately else time.monotonic() + 1.5
             self._taking_off = False
             if resume:
                 self._hold_forward(True)
@@ -1902,11 +2005,18 @@ class KiboRouteTask(AIControlMixin, BaseTask):
             flight.ground_time = time.monotonic()
             flight.grounded += 1
             flight.height = 0.
+            flight.floor_pending = min(PROBE_RETURN_CAP_M, held * flight.down)
+            flight.floor_xy = origin
             grid = approved_terrain(route.region)
-            flight.record_ground_level(True, grid.point(sample.x, sample.y)[0] if grid else 255)
+            level = grid.point(sample.x, sample.y)[0] if grid else 255
+            flight.record_ground_level(True, level)
+            self.log_info(f"下探到水面：层级 {level}，前方升层 {flight.last_rise}，目标 {flight.desired:.0f} 米，"
+                          f"估算 {initial:.0f} 米，下降行程 {held * flight.down:.0f} 米，待升 {flight.floor_pending:.0f} 米")
             self._probe_ground_recorded = True
             nav.takeoff_pending = True
         elif result == "下探已触地":
+            flight.floor_xy = origin
+            flight.floor_pending = min(PROBE_RETURN_CAP_M, max(flight.target, visual or 0.))
             if held:
                 lag = float(_flight_settings(self).get("_probe_lag", 1.3))
                 truth = max(0., (float(held) - lag) * float(flight.down))
@@ -1914,31 +2024,32 @@ class KiboRouteTask(AIControlMixin, BaseTask):
                 if flight.suspect_touch(truth, visual):
                     self.log_info(f"触地实测可疑，不计入：计时 {truth:.0f} 米，起探前视觉 {visual:.0f} 米")
                 else:
+                    flight.floor_pending = min(PROBE_RETURN_CAP_M, truth + PROBE_RETURN_MARGIN_M)
                     flight.learn_cruise_bias(context, raw_initial, truth)
                     self.log_info(f"触地实测约 {truth:.0f} 米（估算 {initial:.0f} 米）")
                     if summary := vars(self).get("_run_summary"):
                         summary.maps[route.region].touches.append((truth, initial))
+            grid = approved_terrain(route.region)
+            grid_level = grid.point(sample.x, sample.y)[0] if grid else 255
+            self.log_info(f"触地层级 {grid_level}，前方升层 {flight.last_rise}，目标 {flight.desired:.0f} 米，"
+                          f"保底 {flight.floor:.0f} 米，待升 {flight.floor_pending:.0f} 米，"
+                          f"实测 {truth if held else 0:.0f} 米，估算 {initial:.0f} 米")
             self._last_touch_spot = (route.region, *origin, time.monotonic())
             probe.misses = 0
             probe.last = -math.inf
             flight.ground_time = time.monotonic()
             flight.grounded += 1
             flight.height = 0.
-            grid = approved_terrain(route.region)
-            flight.record_ground_level(True, grid.point(sample.x, sample.y)[0] if grid else 255)
+            flight.record_ground_level(True, grid_level)
             self._probe_ground_recorded = True
             self._takeoff_if_landed(sample, confirmed=True)
-            nav.takeoff_pending = getattr(self, "_fly_only", False) is not True
+            nav.takeoff_pending = True
         elif result == "下探未触地":
             probe.misses += 1
-            excess = max(0., held * flight.down - raw_initial)
-            # GPT 85：下探返回时已恢复前进。回升最多补到巡航目标，并经导航器
-            # 按实际按住时间记账，避免回升后又从零爬满一次。
-            remaining = flight.raw_goal(flight.target) - flight.height
-            forward_rate = flight.up * flight.climb_gain * FORWARD_CLIMB_GAIN
-            recovery = min(6., excess / flight.up, remaining / forward_rate)
+            self._hold_forward(False)
+            recovery = min(PROBE_RETURN_CAP_M, held * flight.down) / flight.up
             if recovery > 0:
-                nav._climb(recovery)
+                nav._climb(recovery, hover=True)
             nav.takeoff_pending = True
         return True
 
@@ -2145,7 +2256,7 @@ class KiboRouteTask(AIControlMixin, BaseTask):
             integrate()
             if result != "下探已触地":
                 flight.bound.invalidate()
-            if hover and not stationary and result != "下探已触地":
+            if hover and not stationary and result not in ("下探已触地", "下探到水面", "下探未触地"):
                 self._hold_forward(True)
             if self._recorder:
                 self._recorder.flight(probe=True, probe_result=result, ctrl=False, height=flight.cruise_height,
@@ -2161,6 +2272,7 @@ class KiboRouteTask(AIControlMixin, BaseTask):
         if getattr(self, "_fly_only", False) is True:
             return
         self._ground_mount_only = False
+        self._takeoff_fail = self._takeoff_claim = None
         self._landed_tries = 0
         for _ in range(3):
             if self._takeoff_if_landed(sample, confirmed=True):
@@ -2945,7 +3057,7 @@ class KiboRouteTask(AIControlMixin, BaseTask):
         return False
 
     def _still(self, name, frame):
-        if self._recorder is not None:
+        if vars(self).get("_recorder") is not None:
             try:
                 self._recorder.still(name, frame)
             except Exception:
@@ -3103,23 +3215,64 @@ class KiboRouteTask(AIControlMixin, BaseTask):
 
     # ---- 记录 ----
     def _check_kibo(self, state, route: Route):
-        if not state.special_kibo:
+        from src.kibo.kibo_marks import KiboMarks, is_confirmed, recent_mark
+        recorder = vars(self).get("_recorder")
+        locator = vars(self).get("_route_locator")
+        snapshot = getattr(getattr(locator, "worker", None), "diagnostic_snapshot", None)
+        if snapshot and recorder:
+            sample = snapshot[3].get("recognition", {}).get("last_special_kibo_sample") or {}
+            now = time.monotonic()
+            if (not sample.get("hit") and sample.get("score", 0) >= .4 and sample.get("age_ms", 0) < 2000
+                    and now >= vars(self).get("_next_kibo_score_log", 0)):
+                recorder.event(f"特殊奇波未命中，检测分数 {sample['score']:.3f}")
+                self._next_kibo_score_log = now + 10
+
+        summary = vars(self).get("_run_summary")
+        if summary and state.special_kibo:
+            mark = recent_mark(state)
+            if mark:
+                quality = "精确命中或手动确认" if is_confirmed(mark) else "疑似"
+                source = mark.get("source", "小地图图标推算")
+                summary.maps[state.region].sightings[mark.get("id") or (mark["x"], mark["y"])] = (
+                    mark["x"], mark["y"], f"{quality}，{source}")
+
+        if not getattr(state, "located", False) or not state.m_per_px:
             return False
-        from src.kibo.kibo_marks import is_confirmed, recent_mark
-        mark = recent_mark(state)
-        if mark is None:
-            return False
-        x, y = mark["x"], mark["y"]
-        if summary := vars(self).get("_run_summary"):
-            quality = "精确命中或手动确认" if is_confirmed(mark) else "疑似"
+        recorded = vars(self).get("_kibo_recorded")
+        if recorded is None:
+            self._kibo_recorded = recorded = set()
+        store = KiboMarks.shared()
+        now = store.clock()
+        stop = False
+        for mark in store.marks(state.region):
+            mark_id = mark["id"]
+            x, y = mark["x"], mark["y"]
+            if (mark_id in recorded or not is_confirmed(mark) or mark.get("precise_hits", 0) < 2
+                    or not 0 <= now - mark["last"] <= 10
+                    or dist((state.x, state.y), (x, y)) * state.m_per_px > 150):
+                continue
             source = mark.get("source", "小地图图标推算")
-            summary.maps[state.region].sightings[mark.get("id") or (x, y)] = (x, y, f"{quality}，{source}")
-        record = self.book.add(state.region, x, y, route.name, "apmap_notice",
-                               note=mark.get("source", "小地图图标推算"), accuracy_m=mark.get("radius"))
-        if record:
-            self.log_info(f"发现特殊奇波 @ ({x:.0f}, {y:.0f})，已记录", notify=True)
-            return self.config.get("发现后") == "记录并停止"
-        return False
+            if summary:
+                summary.maps[state.region].sightings[mark_id] = (x, y, f"精确命中或手动确认，{source}")
+            import cv2
+            path = self.book.path.parent / "kibo_screenshots" / f"{uuid4().hex}.jpg"
+            screenshot = ""
+            try:
+                ok, image = cv2.imencode(".jpg", self.frame)
+                if not ok:
+                    raise OSError("截图编码失败")
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(image.tobytes())
+                screenshot = str(path)
+            except (cv2.error, OSError) as error:
+                self.log_info(f"特殊奇波截图保存失败：{error}")
+            record = self.book.add(state.region, x, y, route.name, "apmap_notice", screenshot=screenshot,
+                                   note=source, accuracy_m=mark.get("radius"))
+            recorded.add(mark_id)
+            if record:
+                self.log_info(f"发现特殊奇波 @ ({x:.0f}, {y:.0f})，已记录", notify=True)
+                stop = self.config.get("发现后") == "记录并停止"
+        return stop
 
     def _diagnostic(self, message):
         self.log_info(message)
@@ -3268,6 +3421,9 @@ class KiboRouteTask(AIControlMixin, BaseTask):
     def _mark_teleport_ground(self, sample=None):
         # 传送落点一定在地面（主人 2026-12-08）：传送后骑乘状态可能保留、不会再召唤坐骑，在这里记一次触地。
         # 段首传送发生在新建 FlightHeight 之前，所以另存 _ground_mark 给新建时接上。
+        self._last_landing = ((sample.region, getattr(sample, "x", None), getattr(sample, "y", None))
+                              if sample is not None and sample.located else None)
+        self._takeoff_fail = self._takeoff_claim = None
         self._transfer_takeoff = True
         self._landed_check = self._landed_tries = 0
         self._vh_prev = None
@@ -3276,6 +3432,10 @@ class KiboRouteTask(AIControlMixin, BaseTask):
         flight = getattr(self, "_flight", None)
         if flight is not None:
             if isinstance(flight, FlightHeight):
+                flight.floor, flight.floor_pending, flight.floor_xy = 0., 0., None
+                flight.teleport_pending = True
+                flight.hit_floor = 0.
+                flight.takeoff_escape = flight.takeoff_blocked = False
                 flight.bound.invalidate()
                 if sample is not None and sample.located:
                     zone = flight_zone(flight_zones(sample.region), sample.x, sample.y)
@@ -3347,6 +3507,8 @@ class KiboRouteTask(AIControlMixin, BaseTask):
                     self._diagnostic(f"被地形困住：传送脱困，从第 {offset + 1} 个点接着跑")
                     try:
                         teleported = self._transfer(route, self._state, force=True)
+                        if teleported and isinstance(vars(self).get("_flight"), FlightHeight):
+                            self._flight.retry_transfer = True
                     except RuntimeError as error:
                         if self._transfer_failures >= 5:
                             raise
@@ -3373,7 +3535,6 @@ class KiboRouteTask(AIControlMixin, BaseTask):
 
     def _teleport_to_start(self, route, state, force=False):
         from apmap.bsm.mapdata import MapData
-        from src.kibo import susu
         from src.kibo.teleport import (normalized_title, register, register_global, titles_match,
                                        world_to_screen, drag_origin)
 
@@ -3412,16 +3573,8 @@ class KiboRouteTask(AIControlMixin, BaseTask):
             approx = current.x, current.y
         if not force and dist(approx, (start.x, start.y)) * scale_m <= 60:
             return False
-        data = susu.load()
-        # 同一传送点两次「未确认传送点面板」就本轮不再用它（xysg 东侧漩涡遮住的点，2026-12-10 第 13 段连跳）。Claude
-        bad = {k for k, n in vars(self).get("_panel_fail", {}).items() if n >= 2}
-        if bad and isinstance(getattr(data, "points", None), (list, tuple)):
-            data = SimpleNamespace(points=[q for q in data.points if (q.region, round(q.x), round(q.y)) not in bad])
-        point = route_transfer(data, route.region, start.x, start.y, next_legal=drawn)
-        if point is None:
-            # 起点附近没有传送点：传到最近的一个，再由导航飞到起点。
-            # 远距离兜底：最近的传送点直线被障碍挡住时，依次试下一个合法的（fls 14 段 9/10 点因此被跳过，Claude 2026-12-08）
-            point = route_transfer(data, route.region, start.x, start.y, max_m=FAR_TRANSFER_M, next_legal=True)
+        point, far_point = _select_transfer(self, route.region, start, scale_m, next_legal=drawn)
+        if far_point or point is None:
             if point is None:
                 if not force and self.config.get("路线来源") == AUTO_PLAN:
                     self.log_info("规划起点附近没有传送点，从当前位置直接飞行")
@@ -3437,6 +3590,7 @@ class KiboRouteTask(AIControlMixin, BaseTask):
         if (not force and self.config.get("路线来源") == AUTO_PLAN
                 and dist(approx, (start.x, start.y)) <= dist(target, (start.x, start.y))):
             return True
+        self._last_transfer = (route.region, round(point.x), round(point.y))
         atlas = MapData(route.region)
         self._require_front()
         # 骑乘轮盘停留打开时按 M 打不开地图（2026-12-10 实跑：之后每次传送都「未确认地图标题」）：先关掉。
@@ -3565,7 +3719,18 @@ class KiboRouteTask(AIControlMixin, BaseTask):
                 raise RuntimeError("地图标题已消失，停止传送")
             self._require_front()
             self.click(x, y, after_sleep=.8)
+            # 冷启动刚进大世界时面板 0.8 秒内常还没弹出（2026-12-10 fls 第 1 段连续两次「未确认传送点面板」，
+            # 之前同一点都成功）：再等最多 2 秒，仍没有就补点一次。Claude
             panel = self.next_frame()
+            for retry in range(5):
+                if panel is not None and self._panel_visible(panel):
+                    break
+                if retry == 3:
+                    self._require_front()
+                    self.click(x, y, after_sleep=.6)
+                else:
+                    self.sleep(.5)
+                panel = self.next_frame()
             if panel is None or not self._panel_visible(panel):
                 fails = self.__dict__.setdefault("_panel_fail", {})
                 key = (route.region, round(target[0]), round(target[1]))
@@ -3812,6 +3977,9 @@ class KiboRouteTask(AIControlMixin, BaseTask):
         if self.config.get("我已了解键鼠模拟的封号风险") is not True:
             self.log_info("自动跑图会模拟键鼠：请先在任务设置里勾选「我已了解键鼠模拟的封号风险」", notify=True)
             return
+        self._takeoff_fail = self._takeoff_claim = self._last_landing = self._last_transfer = None
+        self._takeoff_traps = []
+        self._takeoff_bad = set()
         self._mount_params = None
         self._migrate_defaults()
         self._default_route_source()
@@ -4122,6 +4290,7 @@ class KiboRouteTask(AIControlMixin, BaseTask):
                 flight.height = 0.
                 flight.grounded = 1
                 flight.ground_time = mark
+                flight.teleport_pending = True
             self._flight = flight if flying else None
             def record_navigation(**fields):
                 debug.flight_event(fields)
@@ -4160,6 +4329,15 @@ class KiboRouteTask(AIControlMixin, BaseTask):
                             tick=float(self.config.get("纠偏间隔(秒)")),
                             arrive_m=float(self.config.get("到点半径(米)")),
                             on_frozen=lambda: setattr(MapService.instance(), "restart_requested", True))
+            def scan_near(sample):
+                book = ledger(sample.region)
+                return any(key not in book.scanned and dist((sample.x, sample.y), xy) * sample.m_per_px <= SCAN_REACH_M
+                           for key, xy in book.targets.items())
+
+            nav.arrival_floor = lambda sample, points: _arrival_floor(flight, sample, points, self.log_info)
+            nav.scan_ahead = lambda sample, points, lead: TouchProbe.target_ahead(
+                sample, points, ledger(sample.region), lead, SCAN_REACH_M)
+            nav.scan_near = scan_near
             nav.camera_level = lambda: bool(getattr(self, "_camera_leveled", False))
             debug.nav = nav
             probe = TouchProbe()

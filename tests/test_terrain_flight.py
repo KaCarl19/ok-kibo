@@ -40,6 +40,6 @@ class TerrainFlightTests(unittest.TestCase):
         self.assertFalse(mountain_ahead(labels, sample, points))
         f = FlightHeight(height=54, adjusting=1)
         f.note_zone("fls", 1, True)
-        self.assertEqual(f.correction(), 1.)  # 提前爬升 +30 米不受 55 米上限
+        self.assertEqual(f.correction(), 2.)  # 提前爬升 +30 米不受 55 米上限
         f.note_zone("fls", 0)
         self.assertLess(f.correction(), 0)

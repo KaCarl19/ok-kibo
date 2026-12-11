@@ -3,7 +3,7 @@ from threading import Event
 from types import SimpleNamespace as NS
 from unittest.mock import Mock, patch
 
-from src.kibo.route import FlightHeight, FORWARD_CLIMB_GAIN, Navigator, TouchProbe, Waypoint
+from src.kibo.route import FlightHeight, Navigator, TouchProbe, Waypoint
 from src.tasks.KiboRouteTask import KiboRouteTask
 
 
@@ -107,8 +107,8 @@ class TouchProbeTest(unittest.TestCase):
         from src.tasks.KiboRouteTask import PROBE_DEPTH_M, PROBE_MAX_SECONDS
         held = min(PROBE_MAX_SECONDS, PROBE_DEPTH_M / self.flight.down)
         self.assertAlmostEqual(self.clock, 100 + held)
-        self.task._tap.assert_called_once_with("space", self.flight.target / (self.flight.up * FORWARD_CLIMB_GAIN))
-        self.assertAlmostEqual(self.flight.height, self.flight.target)
+        self.task._tap.assert_called_once_with("space", held * self.flight.down / self.flight.up)
+        self.assertAlmostEqual(self.flight.height, held * self.flight.down)
         self.assertEqual(self.flight.cruise_bias, {})
         rows = [c.kwargs for c in self.task._recorder.flight.call_args_list]
         self.assertEqual(rows[-1]["probe_result"], "下探未触地")

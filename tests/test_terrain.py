@@ -15,6 +15,14 @@ class TerrainTests(unittest.TestCase):
         self.assertEqual(grid.point(-1,0), (UNKNOWN,False))
         self.assertEqual(grid.point(12,0), (2,True))
 
+    def test_unknown_and_polyline_max_rise(self):
+        levels = np.array([[0, 1, 1], [0, 255, 4]], np.uint8)
+        grid = Terrain(levels, np.zeros_like(levels, bool))
+        self.assertEqual(grid.ahead((5, 1), (5, 5)), (True, 0))
+        points = [(1, 1), (9, 1), (9, 5)]
+        self.assertEqual(grid.max_rise(points, 16, .5), (False, 4))
+        self.assertEqual(grid.max_rise(points, 4, .5), (False, 1))
+
     def test_colour_layers(self):
         image = np.zeros((12,32,3),np.uint8)
         for i, colour in enumerate([(60,100,65),(85,145,100),(150,185,190),(120,120,120)]):

@@ -9,9 +9,9 @@ from unittest.mock import PropertyMock, patch
 import numpy as np
 
 from ok.task.exceptions import TaskDisabledException
-from src.kibo.route import Navigator, Route, Stuck, Waypoint
+from src.kibo.route import FlightHeight, Navigator, Route, Stuck, Waypoint
 from src.kibo.route_sim import SimWorld
-from src.tasks.KiboRouteTask import KiboRouteTask
+from src.tasks.KiboRouteTask import KiboRouteTask, _select_transfer
 
 
 class ResilienceTests(unittest.TestCase):
@@ -24,6 +24,81 @@ class ResilienceTests(unittest.TestCase):
         self.opt = Mock()
         self.opt.apply.return_value = False
         self.route = Route("测试", "模拟", [Waypoint(0, -85), Waypoint(0, -95)])
+
+    def test_recovery_climbs_before_sideways_and_books_hover(self):
+        world = SimWorld(obstacle=lambda _: True)
+        world.mounted = True
+        flight = FlightHeight(target=50, height=50)
+        events = []
+        def forward(on):
+            events.append(("前进", on))
+            world.forward(on)
+        nav = Navigator(world.state, Mock(), forward, self.fail, world.sleep, lambda: world.time,
+                        Mock(), flight=flight, climb=world.sleep, reverse=world.sleep,
+                        route_event=lambda k, *p: events.append((k, flight.height)))
+        nav.walk(Route("测试", "模拟", [Waypoint(0, -40)]))
+        for kind, gain in (("L1", 12), ("L2", 48)):
+            start = next(i for i, e in enumerate(events) if e[0] == kind)
+            end = next(i for i in range(start, len(events)) if events[i][0] == "climb_end")
+            self.assertAlmostEqual(events[end][1] - events[start][1], gain)
+            self.assertNotIn(("前进", True), events[start:end])
+        self.assertGreaterEqual(flight.floor, 90)
+        self.assertIn(("模拟", 0, 0), nav._hit_spots)
+
+    def test_repeat_spot_margin_applies_once(self):
+        world = SimWorld()
+        flight = FlightHeight(target=50, floor=70)
+        nav = Navigator(world.state, Mock(), Mock(), Mock(), world.sleep,
+                        lambda: world.time, Mock(), flight=flight)
+        nav._hit_spots = {("模拟", 0, 0): False}
+        nav._hold_hit_floor("另一张图", (0, 0), .5)
+        nav._hold_hit_floor("模拟", (121, 0), .5)
+        self.assertEqual(flight.floor, 70)
+        for x in (120, 118, 116):
+            nav._hold_hit_floor("模拟", (x, 0), .5)
+            self.assertEqual(flight.floor, 90)
+            self.assertEqual(flight.floor_xy, (120, 0))
+
+    def test_skip_climb_books_thirty_meters(self):
+        from src.kibo.route import TransferRemainder
+        world = SimWorld()
+        world.mounted = True
+        flight = FlightHeight(height=50)
+        nav = Navigator(world.state, Mock(), world.forward, self.fail, world.sleep,
+                        lambda: world.time, Mock(), flight=flight, climb=world.sleep)
+        def skip(*args):
+            nav.last_route_position = ("模拟", 0, 0)
+            return "skip"
+        nav._point = skip
+        with self.assertRaises(TransferRemainder):
+            nav.walk(self.route)
+        self.assertEqual(flight.height, 80)
+        self.assertFalse(world.holding)
+
+    def test_navigator_stuck_on_takeoff_blocked(self):
+        world = SimWorld()
+        world.mounted = True
+        tick = Mock()
+        flight = FlightHeight(awaiting_takeoff=True, takeoff_blocked=True)
+        nav = Navigator(world.state, Mock(), world.forward, world.recover, world.sleep,
+                        lambda: world.time, Mock(), flight=flight, on_tick=tick)
+        with self.assertRaises(Stuck):
+            nav.walk(self.route, teleported=True)
+        tick.assert_called_once()
+        self.assertFalse(flight.takeoff_blocked)
+
+    def test_teleport_skips_takeoff_trap(self):
+        near, far = [SimpleNamespace(region="xysg", x=x, y=4378, category="transfer", sub="transfer")
+                     for x in (5760, 5860)]
+        self.task._takeoff_traps = [("xysg", 5761, 4378)]
+        with patch("src.kibo.susu.load", return_value=SimpleNamespace(points=[near, far])), \
+                patch("src.kibo.no_go.zones", return_value=[]):
+            def select():
+                return _select_transfer(self.task, "xysg", near, 1., allowed=lambda *_: True)[0]
+            self.assertIs(select(), far)
+            self.task._takeoff_bad = {("xysg", 5860, 4378)}
+            self.assertIs(select(), near)
+        self.task.log_info.assert_called_once_with("起飞受困点已排除后无可用传送点，仍用最近点")
 
     def test_retry_then_fly_to_far_start(self):
         world = SimWorld()

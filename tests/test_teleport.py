@@ -147,6 +147,26 @@ class TeleportTest(unittest.TestCase):
         self.assertIsNone(register(np.zeros_like(frame), atlas, (900, 900), (1,)))
 
 
+class ArrivalFloorTests(unittest.TestCase):
+    def test_saved_stuck_spot_margin_and_cap(self):
+        from types import SimpleNamespace
+        from src.kibo.route import FlightHeight, Waypoint
+        from src.tasks.KiboRouteTask import _arrival_floor
+        from unittest.mock import Mock, patch
+        flight = FlightHeight(target=50)
+        sample = SimpleNamespace(x=0, y=0, region="模拟", m_per_px=.5)
+        grid = Mock()
+        grid.max_rise.return_value = (False, 1)
+        with patch("src.tasks.KiboRouteTask.approved_terrain", return_value=grid), patch(
+                "src.tasks.KiboRouteTask.load_avoid", side_effect=[[], [(160, 0, 10)], [(0, 0, 10)]]):
+            def arrival():
+                return _arrival_floor(flight, sample, [Waypoint(200, 0)], Mock())
+            self.assertEqual(arrival(), 62)
+            self.assertEqual(arrival(), 102)
+            grid.max_rise.return_value = (True, 4)
+            self.assertEqual(arrival(), 120)
+
+
 class TitleMatchTests(unittest.TestCase):
     def test_tolerant_title_match(self):
         from src.kibo.teleport import titles_match
@@ -281,7 +301,10 @@ class TransferSafetyTests(unittest.TestCase):
         self.task.next_frame.side_effect = lambda: None if self.task.click.called else self.map_frame
         with self.assertRaisesRegex(RuntimeError, "未确认传送点面板"):
             self.run_transfer()
-        self.assertEqual(self.task.click.call_count, 1)
+        # 面板迟迟不出：等待后在同一位置补点一次，但不会去点传送按钮
+        self.assertEqual(self.task.click.call_count, 2)
+        first, second = self.task.click.call_args_list
+        self.assertEqual(first.args[:2], second.args[:2])
 
     def after_transfer(self, brightness):
         frame = np.full_like(self.panel, brightness)

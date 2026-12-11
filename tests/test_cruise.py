@@ -27,7 +27,7 @@ class CruiseTests(unittest.TestCase):
         flight.ground(255)
         while (pulse := flight.correction(rise=3)) > 0:
             flight.integrate(pulse)
-        self.assertEqual(flight.height, 49)
+        self.assertEqual(flight.height, 76)  # 目标 40 + 每级升坡 12 米 × 3（spec 90）
         self.assertEqual(flight.correction(rise=3), 0)
 
     def test_high_cruise_sends_down_then_stops_inside_band(self):

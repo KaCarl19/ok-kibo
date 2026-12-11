@@ -160,6 +160,7 @@ config = {
     'custom_tabs': [['src.ui.GuideTab', 'GuideTab'], ['src.ui.MapTab', 'MapTab'], ['src.ui.ChildAppsTab', 'ChildAppsTab']],
     'onetime_tasks': [  # 用户点击触发的任务
         ["src.tasks.KiboRouteTask", "KiboRouteTask"],
+        ["src.tasks.RecordRouteTask", "RecordRouteTask"],
         ["src.tasks.AIControlTask", "AIControlTask"],
         ["ok", "DiagnosisTask"],
     ],

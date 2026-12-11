@@ -84,12 +84,12 @@ class RecordTest(unittest.TestCase):
             filled = RecordBook(path).add("xysg", 3491, 5114, "full-xysg-05", "apmap_notice",
                                           screenshot="kibo_a", now=day1 + 1)
             self.assertIsNotNone(filled)  # 首次补全路线
-            self.assertEqual((filled.route, filled.screenshot), ("full-xysg-05", ""))
+            self.assertEqual((filled.route, filled.screenshot), ("full-xysg-05", "kibo_a"))
             self.assertIsNone(RecordBook(path).add("xysg", 3436, 5094, "full-xysg-05", "apmap_notice",
                                                    screenshot="kibo_b", now=day1 + 1800))
             records = RecordBook(path).all()
             self.assertEqual(len(records), 1)
-            self.assertEqual((records[0].x, records[0].screenshot), (3491, ""))
+            self.assertEqual((records[0].x, records[0].screenshot), (3491, "kibo_a"))
 
     def test_new_game_day_is_new_record(self):
         with tempfile.TemporaryDirectory() as d:
@@ -184,3 +184,48 @@ class ClimbGainTests(unittest.TestCase):
         for _ in range(30):
             f.learn_touchdown(20., 200.)
         self.assertEqual(f.climb_gain, 3.)
+
+class AutoRecordTests(unittest.TestCase):
+    def test_eligible_marks_recorded_once_with_image(self):
+        from unittest.mock import Mock, patch
+        import cv2
+        import numpy as np
+        from src.kibo.apmap_client import MapState
+        from src.tasks.KiboRouteTask import KiboRouteTask
+        from types import SimpleNamespace
+
+        with tempfile.TemporaryDirectory() as folder:
+            task = Mock(frame=np.zeros((16, 20, 3), dtype=np.uint8), config={})
+            task.book.path = Path(folder) / "records.jsonl"
+            state = MapState("fls", 0, 0, 0, 1, True, .5, None, 100)
+            marks = [dict(id=i, x=x, y=0, last=last, precise_hits=hits)
+                     for i, (x, last, hits) in enumerate([
+                         (300, 90, 2), (10, 99, 2), (0, 100, 0), (0, 100, 1),
+                         (0, 89, 2), (301, 100, 2)])]
+            with patch("src.kibo.kibo_marks.KiboMarks.shared") as shared:
+                shared.return_value.clock.return_value = 100
+                shared.return_value.marks.return_value = marks
+                for _ in range(2):
+                    KiboRouteTask._check_kibo(task, state, SimpleNamespace(name="测试"))
+            self.assertEqual(task._kibo_recorded, {0, 1})
+            self.assertEqual(task.book.add.call_count, 2)
+            for call in task.book.add.call_args_list:
+                path = Path(call.kwargs["screenshot"])
+                self.assertEqual(cv2.imdecode(np.fromfile(path, np.uint8), 1).shape, (16, 20, 3))
+
+    def test_near_miss_logs_only_and_is_throttled(self):
+        from unittest.mock import Mock, patch
+        from types import SimpleNamespace
+        from src.tasks.KiboRouteTask import KiboRouteTask
+
+        sample = dict(hit=False, score=.39, age_ms=50)
+        worker = SimpleNamespace(diagnostic_snapshot=(None, None, None, {
+            "recognition": {"last_special_kibo_sample": sample}}))
+        task = Mock(_recorder=Mock(), _route_locator=SimpleNamespace(worker=worker))
+        state = SimpleNamespace(located=False)
+        with patch("src.tasks.KiboRouteTask.time.monotonic", side_effect=[1, 2, 3, 12, 13]):
+            for score, hit in [(.39, False), (.4, False), (.5, False), (.7, True), (.5, False)]:
+                sample.update(score=score, hit=hit)
+                KiboRouteTask._check_kibo(task, state, None)
+        self.assertEqual(task._recorder.event.call_count, 2)
+        task.book.add.assert_not_called()
