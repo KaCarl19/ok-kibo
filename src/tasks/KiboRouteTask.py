@@ -1409,7 +1409,10 @@ class KiboRouteTask(AIControlMixin, BaseTask):
                 icons = mounts.live_slots(frame)[1]
                 same = previous is not None and set(icons) == set(previous) and all(
                     mounts.icon_distance(icons[d], previous[d]) <= .02 for d in icons)
-                stable = stable + 1 if same else 0
+                # 实跑 2026-12-10：展开前两帧都是 0 个头像也算「一样」，中心已显示「点击编辑轮盘」，于是在动画中途
+                # 读成「没有飞行坐骑」。要求至少认出一个头像、且连续三帧一致才算展开。Claude
+                opened = bool(icons)
+                stable = stable + 1 if same and opened else 0
                 previous = icons
                 # 连续三帧一样才算展开完（只比两帧时曾截在动画中途，只认出 3 个格，「右上」被当成没有飞行坐骑）
                 if stable < 2:
