@@ -31,6 +31,14 @@ class GameLauncherTests(unittest.TestCase):
         self.assertEqual(decision(boxes("AppVer:1.0.0.30"), False), ("未知", None))
         self.assertEqual(decision(boxes("AppVer:1.0.0.30", "适龄提示", "购买"), False), ("遇到氪金画面", None))
 
+    def test_esc_main_menu_is_closed_not_paid(self):
+        # 2026-12-10 实测：Esc 主菜单右侧有「商城」入口，被当成氪金画面停了整轮
+        menu = boxes("帮助", "心得", "家园中枢", "背包", "星临图志", "成就", "商城", "委托")
+        state, box = decision(menu, False)
+        self.assertEqual((state, box.name), ("点击", "关闭主菜单"))
+        self.assertEqual(decision(menu + boxes("购买"), False), ("遇到氪金画面", None))
+        self.assertEqual(decision(boxes("背包", "商城"), False), ("遇到氪金画面", None))
+
     def test_paid_overrides_world_and_entry(self):
         for word in ("充值", "购买", "月卡", "商城", "抽取", "祈愿", "礼包", "¥6", "6元"):
             self.assertEqual(decision(boxes(word, "点击进入"), True), ("遇到氪金画面", None))

@@ -166,6 +166,16 @@ class MountTests(unittest.TestCase):
         self.assertFalse(m.wheel_open(np.zeros_like(self.frame)))
         self.assertFalse(m.wheel_open(None))
 
+    def test_wheel_tabs_bar_not_cloud(self):
+        """轮盘顶部「坐骑 | 载具」页签：选中侧亮白条、另一侧暗；整片白云不算（2026-12-10 城里灯火误判）。"""
+        frame = np.zeros((1080, 1920, 3), np.uint8)
+        frame[155:178, 745:905] = 255  # 选中的「坐骑」页签
+        self.assertTrue(m.wheel_tabs(frame))
+        cloud = frame.copy()
+        cloud[100:220, 700:1250] = 255
+        self.assertFalse(m.wheel_tabs(cloud))
+        self.assertFalse(m.wheel_tabs(np.zeros_like(frame)))
+
     def test_failed_switch_closes_wheel_left_open(self):
         """换坐骑失败后轮盘停留打开会挡住地图键：放弃前按 Esc 关掉。"""
         task = self.task
