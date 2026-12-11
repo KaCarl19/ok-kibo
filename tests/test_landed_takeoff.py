@@ -33,9 +33,10 @@ class LandedTakeoffTest(unittest.TestCase):
                     self.assertTrue(probe.run_probe())
                 self.assertTrue(probe.nav.takeoff_pending)
                 if result == "下探已触地":
-                    self.assertAlmostEqual(probe.flight.floor_pending, 150)
+                    # 回升上限 = 巡航目标 + 35（主人贴地飞，实跑 150 米来回下探）
+                    self.assertAlmostEqual(probe.flight.floor_pending, min(150, probe.flight.target + 35))
                 else:
-                    probe.nav._climb.assert_called_once_with(15., hover=True)
+                    probe.nav._climb.assert_called_once_with(10. / probe.flight.up, hover=True)
                     self.assertFalse(any(c.args == (True,) for c in probe.task._hold_forward.call_args_list))
 
     def test_scan_before_hover_return(self):

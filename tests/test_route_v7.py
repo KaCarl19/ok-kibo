@@ -107,8 +107,9 @@ class TouchProbeTest(unittest.TestCase):
         from src.tasks.KiboRouteTask import PROBE_DEPTH_M, PROBE_MAX_SECONDS
         held = min(PROBE_MAX_SECONDS, PROBE_DEPTH_M / self.flight.down)
         self.assertAlmostEqual(self.clock, 100 + held)
-        self.task._tap.assert_called_once_with("space", held * self.flight.down / self.flight.up)
-        self.assertAlmostEqual(self.flight.height, held * self.flight.down)
+        # 没触地只补 10 米，不再爬回原高度（实跑 2026-12-10）
+        self.task._tap.assert_called_once_with("space", 10. / self.flight.up)
+        self.assertAlmostEqual(self.flight.height, 10.)
         self.assertEqual(self.flight.cruise_bias, {})
         rows = [c.kwargs for c in self.task._recorder.flight.call_args_list]
         self.assertEqual(rows[-1]["probe_result"], "下探未触地")

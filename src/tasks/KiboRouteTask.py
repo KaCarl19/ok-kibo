@@ -73,6 +73,16 @@ def _flight_settings(task):
     return vars(task).get("_mount_params") or vars(task).get("config") or {}
 
 
+PROBE_MISS_CLIMB_M = 10.
+
+
+def _probe_return(flight, value):
+    """点地下探后的回升高度：主人手飞贴着地形 10–30 米，不按下探前的估算爬回去。
+    实跑 2026-12-10：回升到下探前高度（≤150 米）后估算一路偏高，一直在 150 米来回下探。
+    上限 = 巡航目标 + 一次爬墙余量；前方真有高坡/岩壁时由地形前视再爬。Claude"""
+    return max(0., min(PROBE_RETURN_CAP_M, float(flight.target) + FLY_WALL_BUDGET_M, float(value)))
+
+
 def _transfer_target_matches(target, clicked, width, height):
     """面板可能将目标移到中央，也可能停在原点；容差按 1080p 的 40 像素换算。"""
     tolerance = 40 * height / 1080
@@ -2010,7 +2020,7 @@ class KiboRouteTask(AIControlMixin, BaseTask):
             flight.ground_time = time.monotonic()
             flight.grounded += 1
             flight.height = 0.
-            flight.floor_pending = min(PROBE_RETURN_CAP_M, held * flight.down)
+            flight.floor_pending = _probe_return(flight, held * flight.down)
             flight.floor_xy = origin
             grid = approved_terrain(route.region)
             level = grid.point(sample.x, sample.y)[0] if grid else 255
@@ -2021,7 +2031,7 @@ class KiboRouteTask(AIControlMixin, BaseTask):
             nav.takeoff_pending = True
         elif result == "下探已触地":
             flight.floor_xy = origin
-            flight.floor_pending = min(PROBE_RETURN_CAP_M, max(flight.target, visual or 0.))
+            flight.floor_pending = _probe_return(flight, max(flight.target, visual or 0.))
             if held:
                 lag = float(_flight_settings(self).get("_probe_lag", 1.3))
                 truth = max(0., (float(held) - lag) * float(flight.down))
@@ -2029,7 +2039,7 @@ class KiboRouteTask(AIControlMixin, BaseTask):
                 if flight.suspect_touch(truth, visual):
                     self.log_info(f"触地实测可疑，不计入：计时 {truth:.0f} 米，起探前视觉 {visual:.0f} 米")
                 else:
-                    flight.floor_pending = min(PROBE_RETURN_CAP_M, truth + PROBE_RETURN_MARGIN_M)
+                    flight.floor_pending = _probe_return(flight, truth + PROBE_RETURN_MARGIN_M)
                     flight.learn_cruise_bias(context, raw_initial, truth)
                     self.log_info(f"触地实测约 {truth:.0f} 米（估算 {initial:.0f} 米）")
                     if summary := vars(self).get("_run_summary"):
@@ -2052,7 +2062,9 @@ class KiboRouteTask(AIControlMixin, BaseTask):
         elif result == "下探未触地":
             probe.misses += 1
             self._hold_forward(False)
-            recovery = min(PROBE_RETURN_CAP_M, held * flight.down) / flight.up
+            # 没触地说明仍在空中、只是比原来低：不再爬回原高度（实跑 2026-12-10 一直在 150 米来回下探），
+            # 只补一小段，后面由前方地形判断决定是否爬升。
+            recovery = min(PROBE_MISS_CLIMB_M, held * flight.down) / flight.up
             if recovery > 0:
                 nav._climb(recovery, hover=True)
             nav.takeoff_pending = True
@@ -4597,7 +4609,8 @@ class KiboRouteTask(AIControlMixin, BaseTask):
                             record_gap(i, reason)
                     self._segment_failed = segment_failed
                     summary.maps[region].segments[seg_label] = "未到段尾"
-                    avoid_field_obstacles(route, METERS_PER_PIXEL[region])
+                    if not route.actions:  # 主人录制路线转换时已经避过障碍，不再按自动跑图的经验改线
+                        avoid_field_obstacles(route, METERS_PER_PIXEL[region])
                     register_segment()
                     plan_counts[segment_index-1] = len(route.waypoints)
                     self.log_info(f"{seg_label}：{path.name}，{len(route.waypoints)} 个点")

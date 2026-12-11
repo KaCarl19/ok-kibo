@@ -1,6 +1,7 @@
 """把手飞录制转换为带栖息地补线的离线分段路线。"""
 import argparse
 import json
+from dataclasses import replace
 import math
 import sys
 from pathlib import Path
@@ -23,6 +24,50 @@ def nearest(lines, target):
             if distance < best[0]:
                 best = distance, i, j, foot
     return best
+
+
+def owner_actions(keys, samples, press_keys=("Space", "Ctrl"), merge_s=.25):
+    """从 100 Hz 按键记录取出每次空格/Ctrl 按住的时段，配上当时的地图位置和是否按着 W。"""
+    held, start, episodes = {"W": False}, {}, []
+    for t, key, down in sorted(keys.get("events", []), key=lambda e: e[0]):
+        if key == "W":
+            held["W"] = bool(down)
+        if key not in press_keys:
+            continue
+        if down and key not in start:
+            start[key] = (t, not held["W"])
+        elif not down and key in start:
+            t0, hover = start.pop(key)
+            last = next((e for e in reversed(episodes) if e[1] == key), None)
+            if last and t0 - last[0] - last[2] <= merge_s:
+                last[2] = t - last[0]
+            else:
+                episodes.append([t0, key, t - t0, hover])
+    located = [(s["t"], s["x"], s["y"]) for s in samples if s.get("located") and s.get("x") is not None]
+    times = [t for t, _, _ in located]
+    import bisect
+    result = []
+    for t0, key, dur, hover in episodes:
+        i = bisect.bisect_left(times, t0)
+        near = [located[k] for k in (i-1, i) if 0 <= k < len(located)]
+        if not near:
+            continue
+        nt, x, y = min(near, key=lambda r: abs(r[0]-t0))
+        if abs(nt - t0) > 1.5 or dur < .05:
+            continue
+        result.append({"x": round(x, 1), "y": round(y, 1), "key": "up" if key == "Space" else "down",
+                       "dur": round(dur, 2), "hover": bool(hover and key == "Space"), "t": round(t0, 2)})
+    return result
+
+
+def assign_actions(lines, actions, scale, max_m=40.):
+    """每个动作归到离它最近的分段（40 米内）；保持录制时间顺序。"""
+    out = [[] for _ in lines]
+    for a in actions:
+        d, i, _, _ = nearest(lines, (a["x"], a["y"]))
+        if i is not None and d * scale <= max_m:
+            out[i].append(a)
+    return out
 
 
 def add_spurs(lines, habitats, scale, allowed):
@@ -65,6 +110,29 @@ def add_spurs(lines, habitats, scale, allowed):
     return before, after
 
 
+def safe_pieces(points, scale, allowed, min_points=3):
+    """逐边校验；某两点之间没有安全绕行路径时在这里断开，自动跑图会传送跨过这段。"""
+    pieces, current = [], []
+    for point in points:
+        xy = point.x, point.y
+        if not allowed(xy, xy):
+            continue  # 障碍内的采样点：由前后点之间的绕行代替
+        if not current:
+            current = [point]
+            continue
+        try:
+            leg = safe_drawing([current[-1], point], scale, allowed)
+        except ValueError:
+            if len(current) >= min_points:
+                pieces.append(current)
+            current = [point]
+            continue
+        current.extend(leg[1:])
+    if len(current) >= min_points:
+        pieces.append(current)
+    return pieces
+
+
 def convert(recording, track, folder):
     route = Route.load(recording)
     metadata = json.loads(track.read_text(encoding="utf8"))
@@ -76,17 +144,35 @@ def convert(recording, track, folder):
     for _, stroke in route.strokes():
         if len(stroke) < 3:
             continue
+        # 手飞常从城里/建筑旁的传送点起步（fls 第二张图首点在城区）：首尾落在障碍或禁飞区的点去掉，
+        # 自动跑图会传送到最近的合法传送点再接上这条线。Claude 2026-12-10
+        stroke = list(stroke)
+        while stroke and not allowed((stroke[0].x, stroke[0].y), (stroke[0].x, stroke[0].y)):
+            stroke.pop(0)
+        while stroke and not allowed((stroke[-1].x, stroke[-1].y), (stroke[-1].x, stroke[-1].y)):
+            stroke.pop()
+        if len(stroke) < 3:
+            print(f"一笔几乎全在障碍/禁飞区内，跳过（{len(stroke)} 点）")
+            continue
+        stroke[0] = replace(stroke[0], stroke_start=True)
         segment = Route(route.name, route.region, stroke)
         avoid_field_obstacles(segment, scale)
-        points = safe_drawing(segment.waypoints, scale, allowed)
-        lines.append([(p.x, p.y) for p in points])
+        for piece in safe_pieces(segment.waypoints, scale, allowed):
+            lines.append([(p.x, p.y) for p in piece])
     habitats = [(p.x, p.y) for p in susu.load().points if p.region == route.region and p.category == "kiboHabitat"]
     before, after = add_spurs(lines, habitats, scale, allowed)
+    keys_file = Path(str(recording)).with_suffix(".keys.json")
+    actions = []
+    if keys_file.is_file():
+        actions = owner_actions(json.loads(keys_file.read_text(encoding="utf8")), metadata.get("samples", []))
+    per_line = assign_actions(lines, actions, scale)
+    print(f"主人升降操作：{len(actions)} 次，归入分段 {sum(map(len, per_line))} 次")
     folder.mkdir(parents=True, exist_ok=True)
     total = 0.
     for i, line in enumerate(lines, 1):
         name = f"full-{route.region}-{i:02d}"
-        Route(name, route.region, [Waypoint(*xy) for xy in line], arrive_m=10.).save(folder / (name+".json"))
+        Route(name, route.region, [Waypoint(*xy) for xy in line], arrive_m=10.,
+              actions=per_line[i-1]).save(folder / (name+".json"))
         total += sum(math.dist(a, b)*scale for a, b in zip(line, line[1:]))
     print(f"82 米内栖息地：补线前 {before}/{len(habitats)}，补线后 {after}/{len(habitats)}，总长 {total:.1f} 米")
 

@@ -34,6 +34,8 @@ class Route:
     arrive_m: float = 6.0  # 到点判定半径（米）
 
     source: str = "planned"
+    # 主人手飞录制的升降操作（按地图位置回放）：[{"x","y","key":"up"/"down","dur","hover"}]。主人 2026-12-10
+    actions: list = field(default_factory=list)
 
     def __post_init__(self):
         if self.source not in ("planned", "drawn"):
@@ -56,7 +58,8 @@ class Route:
             data = json.loads(Path(path).read_text(encoding="utf-8"))
             return cls(name=data["name"], region=data["region"],
                        waypoints=[Waypoint(**w) for w in data["waypoints"]],
-                       source=data.get("source", "planned"), arrive_m=float(data.get("arrive_m", 6.0)))
+                       source=data.get("source", "planned"), arrive_m=float(data.get("arrive_m", 6.0)),
+                       actions=list(data.get("actions", [])))
         except OSError as error:
             raise ValueError(f"无法读取路线文件：{path}") from error
         except (KeyError, TypeError, ValueError) as error:
@@ -65,6 +68,8 @@ class Route:
     def save(self, path: str | Path) -> None:
         data = {"source": self.source, "name": self.name, "region": self.region, "arrive_m": self.arrive_m,
                 "waypoints": [w.__dict__ for w in self.waypoints]}
+        if self.actions:
+            data["actions"] = self.actions
         Path(path).write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
@@ -424,6 +429,8 @@ class TouchProbe:
 
 DESIRED_CAP_M = 150.
 PROBE_RETURN_CAP_M = 150.
+OWNER_ACTION_REACH_M = 15.
+OWNER_TAKEOFF_M = 15.
 PROBE_RETURN_MARGIN_M = 10.
 LEVEL_M = 12.
 ROCK_MARGIN_M = 15.
@@ -937,6 +944,24 @@ def rose_in_place(before, after):
 TAKEOFF_VERIFY = False  # 见 Navigator 起飞处说明
 
 
+def owner_actions_for(route, near_px=150.):
+    """传送切开的分段只保留靠近本段航点的录制动作（约 40 米内），保持录制顺序。"""
+    actions = list(getattr(route, "actions", None) or [])
+    if not actions or not route.waypoints:
+        return []
+    pts = [(w.x, w.y) for w in route.waypoints]
+    def near(a):
+        ax, ay = float(a["x"]), float(a["y"])
+        for (x1, y1), (x2, y2) in zip(pts, pts[1:] or pts):
+            dx, dy = x2 - x1, y2 - y1
+            size = dx * dx + dy * dy
+            t = min(1., max(0., ((ax - x1) * dx + (ay - y1) * dy) / size)) if size else 0.
+            if math.hypot(x1 + t * dx - ax, y1 + t * dy - ay) <= near_px:
+                return True
+        return False
+    return [a for a in actions if near(a)]
+
+
 class Navigator:
     """注入定位、输入和时钟。只在持续前进、角色已跟随镜头后纠偏。"""
 
@@ -1009,6 +1034,9 @@ class Navigator:
             self.cloud_hold_until = -math.inf
             self.cloud_seconds = 0.
         self.climb_grace = -math.inf
+        # 有录制升降操作的路线：高度完全按主人的按键回放，自动测高/下探/地形爬升都关掉。
+        self.owner_actions = owner_actions_for(route) or None
+        self.owner_index = 0
         self.first_arrival_fix = None
         self.drop_used = False
         if self.flight:
@@ -1498,6 +1526,10 @@ class Navigator:
                 self.flight.canopy = canopy_extra(route.region, x, y)
                 if self.flight.canopy or state.mounted is not True or not riding:
                     self._cancel_probe(now)
+            if self.flight and self.flight.teleport_pending and self.owner_actions:
+                self.flight.teleport_pending = self.flight.retry_transfer = False
+                self.first_arrival_fix = None
+                self.takeoff_pending = True
             if self.flight and self.flight.teleport_pending and self.arrival_floor and not cloud_hold:
                 self.forward(False)
                 settle = self.first_arrival_fix + 2.5 - now
@@ -1515,7 +1547,12 @@ class Navigator:
                 self.takeoff_pending = False
                 arrival = self.flight and self.flight.arrival_hover is not None
                 duration = self.takeoff
-                if self.flight:
+                if self.flight and self.owner_actions:
+                    # 主人起飞只原地爬约 1.4 秒（~11 米），之后的升降全按录制回放。
+                    self.flight.floor_pending = self.flight.floor = self.flight.hit_floor = 0.
+                    takeoff_goal = OWNER_TAKEOFF_M
+                    duration = max(0., self.flight.raw_goal(takeoff_goal) - self.flight.height) / self.flight.up
+                elif self.flight:
                     takeoff_goal = self.flight.target
                     if self.flight.floor_pending and self.flight.cruise_height >= takeoff_goal - 1:
                         self.forward(False)
@@ -1669,7 +1706,7 @@ class Navigator:
                              and failures == 0 and not blocked)
             if blocked or predicted:
                 self._cancel_probe(now)
-            probing = (self.flight and not self.flight.canopy and self.probe_period > 0
+            probing = (self.flight and not self.owner_actions and not self.flight.canopy and self.probe_period > 0
                        and self.descend and riding and state.mounted is True and not blocked
                        and not predicted and now >= self.climb_grace
                        and now - self.last_ground >= self.probe_period)
@@ -1784,7 +1821,12 @@ class Navigator:
                 frames.clear()
                 pressed_static_since = None
                 continue
-            if (detour_until is None and self.touch_probe and riding and state.mounted is True and previous_straight
+            if self.owner_actions and riding and state.mounted is True and not severity:
+                if self._owner_step(x, y, scale):
+                    history.clear()
+                    anchor = window = pin = None
+                    continue
+            if (not self.owner_actions and detour_until is None and self.touch_probe and riding and state.mounted is True and previous_straight
                     and aligned and not (blocked or predicted or severity or self.flight.awaiting_takeoff)
                     and now >= self.climb_grace and self.touch_probe(state, route, self.remaining_index)):
                 history.clear()
@@ -1797,7 +1839,7 @@ class Navigator:
             clear_ahead = False
             ahead_rise = ahead_rock = 0
             if riding and heading is not None and abs(turn) <= 40:
-                if (state.mounted is not False and self.lookahead and (self.flight or now >= self.terrain_ready)
+                if (not self.owner_actions and state.mounted is not False and self.lookahead and (self.flight or now >= self.terrain_ready)
                         and abs(angle_diff(bearing(x, y, point.x, point.y), heading)) <= 30
                         and (self.flight or self.terrain_anchor is None or distance_m(*self.terrain_anchor, x, y, scale) >= 30)):
                     grid = self.lookahead(route.region)
@@ -1849,7 +1891,7 @@ class Navigator:
                             anchor = window = None
                             history.clear()
                             continue
-                if not cloud_hold and self._anticipate(x, y, heading, scale, speed):
+                if not self.owner_actions and not cloud_hold and self._anticipate(x, y, heading, scale, speed):
                     anchor = window = None
                     history.clear()
                     continue
@@ -1875,7 +1917,8 @@ class Navigator:
                     self.last_ground, self.probe_start = self.clock(), None
                 else:
                     self._descend(min(self.tick, .6))
-            if self.flight and riding and state.mounted is True and now >= self.climb_grace and not probing:
+            if self.flight and riding and state.mounted is True and now >= self.climb_grace and not probing \
+                    and not self.owner_actions:
                 correction = self.flight.correction(ahead_rise, rock or ahead_rock, coverage)
                 # GPT 86：离开障碍至少八秒，直行且前方已清空，才分步归还。
                 refund = 0.
@@ -1947,6 +1990,29 @@ class Navigator:
                 self.sleep(delay)
         self.log("单个途径点 180 秒未到达")
         return "stuck"  # 单个途径点 180 秒没到：也按被困处理，交给任务传送
+
+    def _owner_step(self, x, y, scale, reach_m=OWNER_ACTION_REACH_M, window=8):
+        """到达主人按键的位置就照按：up=空格（hover 时先松 W），down=Ctrl（始终按住 W）。
+        看后面几条，已经飞过的旧动作直接跳过，避免绕回去。返回是否执行了动作。"""
+        actions = self.owner_actions
+        for j in range(self.owner_index, min(len(actions), self.owner_index + window)):
+            a = actions[j]
+            if distance_m(x, y, float(a["x"]), float(a["y"]), scale) > reach_m:
+                continue
+            self.owner_index = j + 1
+            duration = max(.05, min(8., float(a["dur"])))
+            if a["key"] == "up":
+                hover = bool(a.get("hover"))
+                self.forward(not hover)
+                self._climb(duration, hover=hover)
+                self.forward(True)
+            else:
+                self.forward(True)
+                self._descend(duration)
+            self.log(f"照主人录制{'原地' if a['key']=='up' and a.get('hover') else ''}"
+                     f"{'爬升' if a['key']=='up' else '下降'} {duration:.1f} 秒（{j+1}/{len(actions)}）")
+            return True
+        return False
 
     def taboo_rows(self, now):
         return [dict(x=z.xy[0], y=z.xy[1], radius_m=self.taboo.radius_m,
