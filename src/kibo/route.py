@@ -356,7 +356,7 @@ class Steer:
 
 
 def owner_passed(x, y, point, following, scale):
-    """回放航点判定（主人 2026-12-11）：30 米内算通过；已越过航点、朝下一个点那侧且 80 米内也算通过。"""
+    """回放航点判定（主人 2026-12-11）：10 米内算通过；已越过航点、朝下一个点那侧且 30 米内也算通过。"""
     d = distance_m(x, y, point.x, point.y, scale)
     if d <= OWNER_PASS_M:
         return True
@@ -468,8 +468,8 @@ OWNER_HIGH_M = 60.
 OWNER_CLEAR_M = 25.
 OWNER_SETTLE_GAP_S = 10.
 OWNER_SETTLE_MAX_S = 8.
-OWNER_PASS_M = 30.         # 回放：离航点这么近就算通过
-OWNER_PASS_AHEAD_M = 80.   # 已经越过航点（朝下一个点那侧）且在这么近以内，也算通过，不绕回来
+OWNER_PASS_M = 10.         # 回放：离航点 10 米内算通过（主人 2026-12-11）
+OWNER_PASS_AHEAD_M = 30.   # 已越过航点（朝下一个点那侧）且 30 米内也算通过，不绕回来
 OWNER_AIR_WALL_M = 60.     # 回放时离目标航点这么近、位置不动这么久，按空气墙处理：算到达、转头去下一个点
 OWNER_AIR_WALL_S = 4.
 OWNER_FLOOR_M = 18.        # 回放离地低于这个就补升一点（主人 2026-12-11：新芽第 2 段 13–15 米撞树，「可以往上爬升一点点」）

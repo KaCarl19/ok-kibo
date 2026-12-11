@@ -234,10 +234,10 @@ class OwnerPassTest(unittest.TestCase):
     def test_near_or_past_counts_as_passed(self):
         from src.kibo.route import owner_passed
         p, nxt = Waypoint(100, 0), Waypoint(200, 0)
-        self.assertTrue(owner_passed(125, 10, p, nxt, 1.))    # 27 米内
-        self.assertTrue(owner_passed(150, 40, p, nxt, 1.))    # 已越过、64 米
-        self.assertFalse(owner_passed(50, 40, p, nxt, 1.))    # 还没到、64 米
-        self.assertFalse(owner_passed(150, 90, p, nxt, 1.))   # 越过但太远
+        self.assertTrue(owner_passed(106, 6, p, nxt, 1.))     # 10 米内
+        self.assertTrue(owner_passed(120, 15, p, nxt, 1.))    # 已越过、25 米
+        self.assertFalse(owner_passed(80, 15, p, nxt, 1.))    # 还没到、25 米
+        self.assertFalse(owner_passed(150, 40, p, nxt, 1.))   # 越过但太远
         self.assertFalse(owner_passed(50, 0, p, None, 1.))
 
 if __name__ == "__main__":
