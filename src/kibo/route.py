@@ -470,6 +470,8 @@ OWNER_SETTLE_GAP_S = 10.
 OWNER_SETTLE_MAX_S = 8.
 OWNER_WALL_LIFT_S = 2.     # 回放顶住不动时往上抬升的秒数
 OWNER_WALL_LIFTS = 3       # 同一航点最多抬几次
+OWNER_LOST_RESTART_S = 12.  # 回放丢定位这么久才重启定位线程
+OWNER_LOST_SECONDS = 40.   # 回放丢定位这么久才按被困处理
 OWNER_LOST_LIFT_S = 7.     # 回放丢定位这么久就往上抬（多半钻进树冠了）
 OWNER_WALL_STILL_S = 6.    # 原地这么久没动就抬升
 OWNER_WALL_GAP_S = 4.      # 两次抬升至少隔这么久
@@ -1483,21 +1485,25 @@ class Navigator:
                     restarted = now - self.last_restart < 18
                     if self.owner_actions and getattr(self, "camera_flat", None):
                         self.camera_flat()
-                if now - lost >= 5 and not restarted and now - lost < LOST_SECONDS and self._restart_locator(now):
+                # 重启定位线程要重新加载地图（十几秒没有定位）。回放时 5 秒就重启反而把短暂丢失拖成 25 秒被困
+                # （实跑 2026-12-11 新芽第 3 段开头两次；主人录制时同一处 6 秒自己恢复）：回放 12 秒才重启、40 秒才算被困。Claude
+                lost_limit = OWNER_LOST_SECONDS if self.owner_actions else LOST_SECONDS
+                if (now - lost >= (OWNER_LOST_RESTART_S if self.owner_actions else 5) and not restarted
+                        and now - lost < lost_limit and self._restart_locator(now)):
                     # 定位丢了 5 秒：可能是定位线程卡住，先请地图服务重启定位
                     restarted = True
-                    self.log("定位丢失 5 秒，重启定位")
-                if (self.owner_actions and OWNER_LOST_LIFT_S <= now - lost < LOST_SECONDS
+                    self.log(f"定位丢失 {now - lost:.0f} 秒，重启定位")
+                if (self.owner_actions and OWNER_LOST_LIFT_S <= now - lost < lost_limit
                         and getattr(self, "owner_scale", None)
                         and now - getattr(self, "owner_wall_t", -1e9) >= OWNER_LOST_LIFT_S
                         and self._owner_wall_lift(self.owner_scale)):
                     # 实跑 2026-12-11 新芽第 2 段：钻进树冠后小地图认不出，悬停 25 秒才传送。先往上抬出树冠
                     self.forward(False)
-                if waiting_for_fix and now-lost < LOST_SECONDS:
+                if waiting_for_fix and now-lost < lost_limit:
                     self._restart_locator(now)
-                elif now - lost >= LOST_SECONDS and now - self.last_restart >= 18:
+                elif now - lost >= lost_limit and now - self.last_restart >= 18:
                     # 还是没定位：按被困处理，由任务传送到后面的点重新开始（不再直接停止跑图）
-                    self.log(f"超过 {LOST_SECONDS} 秒没有定位，按被困处理")
+                    self.log(f"超过 {lost_limit:.0f} 秒没有定位，按被困处理")
                     return "stuck"
                 self.sleep(0.3)
                 continue
