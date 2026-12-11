@@ -8,6 +8,7 @@ from pathlib import Path
 
 from ok import BaseTask
 
+from src.kibo.game_locale import LocaleOCR
 from src.kibo.map_service import MapService
 from src.kibo.records import BEIJING
 from src.kibo.route_recorder import save_recording
@@ -86,7 +87,7 @@ class KeyLog:
             self._thread.join(1)
 
 
-class RecordRouteTask(BaseTask):
+class RecordRouteTask(LocaleOCR, BaseTask):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.name = "录制路线"
