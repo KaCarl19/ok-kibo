@@ -470,6 +470,7 @@ OWNER_SETTLE_GAP_S = 10.
 OWNER_SETTLE_MAX_S = 8.
 OWNER_WALL_LIFT_S = 2.     # 回放顶住不动时往上抬升的秒数
 OWNER_WALL_LIFTS = 3       # 同一航点最多抬几次
+OWNER_LOST_LIFT_S = 7.     # 回放丢定位这么久就往上抬（多半钻进树冠了）
 OWNER_WALL_STILL_S = 6.    # 原地这么久没动就抬升
 OWNER_WALL_GAP_S = 4.      # 两次抬升至少隔这么久
 OWNER_ON_LINE_M = 40.      # 回放：离主人折线这么近才照主人升降
@@ -1486,6 +1487,12 @@ class Navigator:
                     # 定位丢了 5 秒：可能是定位线程卡住，先请地图服务重启定位
                     restarted = True
                     self.log("定位丢失 5 秒，重启定位")
+                if (self.owner_actions and OWNER_LOST_LIFT_S <= now - lost < LOST_SECONDS
+                        and getattr(self, "owner_scale", None)
+                        and now - getattr(self, "owner_wall_t", -1e9) >= OWNER_LOST_LIFT_S
+                        and self._owner_wall_lift(self.owner_scale)):
+                    # 实跑 2026-12-11 新芽第 2 段：钻进树冠后小地图认不出，悬停 25 秒才传送。先往上抬出树冠
+                    self.forward(False)
                 if waiting_for_fix and now-lost < LOST_SECONDS:
                     self._restart_locator(now)
                 elif now - lost >= LOST_SECONDS and now - self.last_restart >= 18:
@@ -1496,6 +1503,7 @@ class Navigator:
                 continue
             lost = None
             x, y, scale = state.x, state.y, state.m_per_px
+            self.owner_scale = scale
             if self.flight:
                 self._hold_hit_floor(route.region, (x, y), scale)
             self.last_route_position = (route.region, x, y)
