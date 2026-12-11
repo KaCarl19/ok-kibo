@@ -3000,6 +3000,10 @@ class KiboRouteTask(AIControlMixin, BaseTask):
         folder = root / "user_data" / "routes"
         files = sorted(folder.glob(f"full-{region}-*.json"))
         bundled = sorted((root / "assets" / "routes" / "full").glob(f"full-{region}-*.json"))
+        recorded = [f for f in bundled if '"actions"' in f.read_text(encoding="utf-8", errors="ignore")]
+        if recorded:
+            # 升级时旧版的分段文件万一没被删掉（旧版弗利斯 22 段、新版 5 段），只认带主人录制操作的那几段，不混用
+            bundled = recorded
         if bundled:
             # 升级后换上新版随包路线：老版本已经把旧的自动规划分段（弗利斯 22 段、新芽 15 段）复制进 user_data/routes，
             # 不换的话新版「照主人录制回放」的路线永远用不上。按随包路线内容的指纹判断，变了才换，旧的挪到 routes/old/。Claude 2026-12-11

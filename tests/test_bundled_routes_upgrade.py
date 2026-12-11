@@ -44,6 +44,12 @@ class BundledRoutesUpgradeTest(unittest.TestCase):
         files[0].write_text("mine", encoding="utf-8")
         self.assertEqual("mine", self.segments()[0].read_text(encoding="utf-8"))
 
+    def test_leftover_old_bundled_segments_are_ignored(self):
+        (self.bundled / "full-fls-01.json").write_text('{"actions": [1]}', encoding="utf-8")
+        (self.bundled / "full-fls-02.json").write_text('{"actions": [2]}', encoding="utf-8")
+        (self.bundled / "full-fls-03.json").write_text('{"waypoints": []}', encoding="utf-8")
+        self.assertEqual(["full-fls-01.json", "full-fls-02.json"], [f.name for f in self.segments()])
+
     def test_changed_bundle_replaces_again(self):
         self.segments()
         (self.bundled / "full-fls-02.json").write_text("newer", encoding="utf-8")
