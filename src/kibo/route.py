@@ -468,6 +468,7 @@ OWNER_HIGH_M = 60.
 OWNER_CLEAR_M = 25.
 OWNER_SETTLE_GAP_S = 10.
 OWNER_SETTLE_MAX_S = 8.
+OWNER_ON_LINE_M = 40.      # 回放：离主人折线这么近才照主人升降
 OWNER_PASS_M = 10.         # 回放：离航点 10 米内算通过（主人 2026-12-11）
 OWNER_PASS_AHEAD_M = 30.   # 已越过航点（朝下一个点那侧）且 30 米内也算通过，不绕回来
 OWNER_AIR_WALL_M = 60.     # 回放时离目标航点这么近、位置不动这么久，按空气墙处理：算到达、转头去下一个点
@@ -1945,7 +1946,7 @@ class Navigator:
                 frames.clear()
                 pressed_static_since = None
                 continue
-            if self.owner_actions and riding and state.mounted is True and not severity:
+            if self.owner_actions and riding and state.mounted is True and not severity and self._owner_on_line(x, y, scale):
                 if (self._owner_step(x, y, scale) or self._owner_lift_back(scale) or self._owner_lift(scale)
                         or self._owner_settle(scale)):
                     history.clear()
@@ -2193,6 +2194,14 @@ class Navigator:
         here, _, _ = _project(self.owner_path, self.owner_cum, (x, y), idx - 2, idx + 2)
         self.owner_progress = max(here, self.owner_progress)
         return self.owner_progress
+
+    def _owner_on_line(self, x, y, scale):
+        """离主人折线 40 米内才照主人升降/补升（主人 2026-12-11：脱困传送到 366 米外再飞回来时，
+        途中照按了主人在航点那边的下降，撞进崖下）。"""
+        self._owner_track(x, y)
+        idx = getattr(self, "remaining_index", 0) or 0
+        _, d, _ = _project(self.owner_path, self.owner_cum, (x, y), idx - 2, idx + 2)
+        return d * scale <= OWNER_ON_LINE_M
 
     def _owner_key_ahead(self, scale, ahead_m=60.):
         limit = self.owner_progress + ahead_m / scale

@@ -3496,7 +3496,35 @@ class KiboRouteTask(AIControlMixin, BaseTask):
             self._restore_game()
             result = self._teleport_to_start(route, state, force=force)
         self._transfer_failures = 0
+        if vars(self).get("_owner_replay"):
+            self._owner_recall_kibo()
         return result
+
+    def _hint_text(self):
+        try:
+            return "".join(b.name for b in self.ocr(0.7, 0.5, 1.0, 0.85) or ())
+        except Exception:
+            return ""
+
+    def _owner_recall_kibo(self):
+        """回放传送落地后召回跟随奇波（主人 2026-12-11：它挡小地图导致定位丢失）。
+        骑着时右下看不到「唤回奇波」：先 T 退出骑乘，看到「唤回」按 Z，再 T 骑回同一只坐骑（实机验证）。"""
+        if "退出骑乘" not in self._hint_text():
+            if self._kibo_summoned():
+                self._recall_kibo()
+            return
+        self._tap("t", 0.08)
+        self.sleep(2.)
+        if "退出骑乘" in self._hint_text():
+            return  # 没下来（空中/不允许），不硬来
+        if self._kibo_summoned():
+            self.log_info("跟随奇波会挡小地图：退出骑乘，按 Z 召回")
+            self._recall_kibo()
+        self._tap("t", 0.08)
+        self.sleep(2.)
+        if "退出骑乘" not in self._hint_text():
+            self._tap("t", 0.08)
+            self.sleep(2.)
 
     def _segment_start(self, route, state):
         try:
