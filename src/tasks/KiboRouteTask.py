@@ -900,6 +900,10 @@ class KiboRouteTask(AIControlMixin, BaseTask):
                 if bends:
                     detour(bends)
                     return
+            if getattr(route, "actions", None):
+                # 主人手飞路线本来就穿过地图标的障碍区；绕不开也照飞，真撞上由受阻退出处理。Claude 2026-12-11
+                self.log_info(f"当前位置到第 {index+1} 个航点之间有地图障碍，按主人路线回放照飞")
+                return
             raise RuntimeError(f"当前位置到第 {index+1} 个航点之间存在障碍，停止直飞")
 
     def _walk_with_transfers(self, nav, route, laps, visit, progress, teleported, state,
