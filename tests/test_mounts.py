@@ -539,8 +539,18 @@ class GroundBadgeTests(unittest.TestCase):
 class ReplayMountTest(unittest.TestCase):
     def test_replay_routes_keep_current_mount(self):
         task = Mock()
-        task.config = {m.USE: m.AUTOMATIC, "我已了解键鼠模拟的封号风险": True}
+        from src.tasks.KiboRouteTask import FULL_MAP
+        task.config = {m.USE: m.AUTOMATIC, "我已了解键鼠模拟的封号风险": True, "路线来源": FULL_MAP}
         task._wheel_requested.return_value = True
         task._replay_routes.return_value = True
         self.assertFalse(KiboRouteTask._prepare_mounts(task, Mock()))
         task._auto_mount.assert_not_called()
+
+    def test_own_route_still_picks_mount(self):
+        task = Mock()
+        task.config = {m.USE: m.AUTOMATIC, "我已了解键鼠模拟的封号风险": True, "路线来源": "路线文件"}
+        task._wheel_requested.return_value = True
+        task._replay_routes.return_value = True
+        task._auto_mount.return_value = False
+        KiboRouteTask._prepare_mounts(task, Mock())
+        task._auto_mount.assert_called_once()

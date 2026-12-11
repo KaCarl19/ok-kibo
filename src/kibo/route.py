@@ -1158,6 +1158,9 @@ class Navigator:
         self.denied = None
         self.ground_until = 0.
         self.last_route_position = None
+        # 每段重新开始：上一段留下的比例尺会让「丢定位就抬升」在本段还没定位过时触发，爬升记事件用到空坐标而报错
+        self.owner_scale = None
+        self.owner_wall_lifts = (None, 0)
         self.terrain_ready = self.descent_ready = -math.inf
         self.terrain_anchor = None
         self.probe_start = None

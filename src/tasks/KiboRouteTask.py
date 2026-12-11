@@ -1661,7 +1661,9 @@ class KiboRouteTask(AIControlMixin, BaseTask):
     def _prepare_mounts(self, state, root=None):
         if not self._wheel_requested():
             return False
-        if self._replay_routes():
+        if (self.config.get("路线来源") == FULL_MAP and not self.config.get(mounts.BATCH)
+                and self._replay_routes()):
+            # 只在真的跑整图回放时跳过：自己的路线文件 / 自动规划 / 逐只坐骑标定照常选坐骑（发版前审查 2026-12-11）
             # 主人 2026-12-10：回放他的录制要用他录制时的坐骑（同样按键时长才是同样高度）。
             # 自动选坐骑会试骑轮盘里别的坐骑并留在上面（实跑弗利斯城邦因此换成别的坐骑，撞墙 12 次）。
             self.log_info("按主人录制路线回放：不换坐骑，沿用当前坐骑（请用录制时的那只）")
@@ -2998,6 +3000,30 @@ class KiboRouteTask(AIControlMixin, BaseTask):
         folder = root / "user_data" / "routes"
         files = sorted(folder.glob(f"full-{region}-*.json"))
         bundled = sorted((root / "assets" / "routes" / "full").glob(f"full-{region}-*.json"))
+        if bundled:
+            # 升级后换上新版随包路线：老版本已经把旧的自动规划分段（弗利斯 22 段、新芽 15 段）复制进 user_data/routes，
+            # 不换的话新版「照主人录制回放」的路线永远用不上。按随包路线内容的指纹判断，变了才换，旧的挪到 routes/old/。Claude 2026-12-11
+            import hashlib
+            digest = hashlib.sha1()
+            for f in bundled:
+                digest.update(f.name.encode("utf-8"))
+                digest.update(f.read_bytes())
+            marker = folder / f"full-{region}.bundled"
+            stamp = digest.hexdigest()
+            try:
+                seen = marker.read_text(encoding="utf-8").strip() if marker.is_file() else ""
+            except OSError:
+                seen = ""
+            if seen != stamp:
+                folder.mkdir(parents=True, exist_ok=True)
+                if files:
+                    old = folder / "old"
+                    old.mkdir(parents=True, exist_ok=True)
+                    for f in files:
+                        shutil.move(str(f), str(old / f.name))
+                    self.log_info(f"安装包里的 {region} 整图路线更新了：换上新路线，旧的 {len(files)} 段挪到 routes/old/")
+                    files = []
+                marker.write_text(stamp, encoding="utf-8")
         if not files and bundled:
             # 安装包不带 tools/ 和本机跑图统计（玩家反馈「找不到 plan_full.py」，Claude 2026-12-10），
             # 首次整图跑用随包发布的实测路线；之后的优化结果仍写在 user_data/routes。
