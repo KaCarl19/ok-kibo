@@ -1433,6 +1433,10 @@ class Navigator:
                 best_t = now
                 travel_best = travel
                 history.clear()
+            if self.owner_actions:
+                # 回放主人路线不做「进云」处理：雪山上一片白会被当成云，松开前进连降 5 秒再按被困传送
+                # （实跑 2026-12-11 弗利斯第 2 段第 51 点，主人就是从这片雪山上飞过去的）。云里的航点已从路线里去掉。Claude
+                severity = 0
             if self.observe:
                 self.observe(state, valid and not identical and severity < 2, severity)
             if now >= self.cloud_hold_until:
@@ -1454,6 +1458,7 @@ class Navigator:
             if severity == 2:
                 self.forward(False)
                 if self.cloud_seconds >= 5:
+                    self.log("画面判断一直在云里，下压 5 秒仍没出来，按被困处理")
                     return "stuck"
                 self._descend(.5)
                 self.cloud_seconds += .5
@@ -1786,7 +1791,7 @@ class Navigator:
             moved = travel - travel_best
             if (detour_until is None and not fallen and remaining <= max(30, 3 * arrive) and now - best_t >= 10
                     and moved >= 60):
-                if best <= 2.5 * arrive or (self.owner_actions and best <= OWNER_AIR_WALL_M):
+                if best <= 2.5 * arrive or self.owner_actions:
                     # 回放：主人的线从这附近飞过、扫描半径够大；定位差的地方（新芽第 3 段起点，主人录制也丢 6 秒）
                     # 打转多半是定位跳动，按到达接着飞，不记跳点（实跑 2026-12-11）
                     self.log("绕点打转，按已到达处理")
@@ -1796,6 +1801,10 @@ class Navigator:
             if (detour_until is None and not fallen and remaining <= max(80, 6 * arrive)
                     and now - best_t >= 20 and moved >= 150):
                 # 大圈打转（定位延迟下圈子会漂出 30 米，2026-12-10 GPT 89 仿真 180 秒才超时）：20 秒没更近就跳过。Claude
+                if self.owner_actions:
+                    # 主人 2026-12-11：点位只要在附近就算通过，不特地绕回来；回放时绕圈一律按已到达接着飞，不记跳点
+                    self.log("绕点打转，按已到达处理")
+                    return False
                 self.log("绕点打转无进展，跳过该途径点")
                 return "skip"
             closest = min(closest, remaining)
