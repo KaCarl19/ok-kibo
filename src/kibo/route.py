@@ -432,6 +432,7 @@ PROBE_RETURN_CAP_M = 150.
 OWNER_ACTION_LEAD_M = 5.
 OWNER_ACTION_STALE_M = 80.
 OWNER_TAKEOFF_M = 15.
+OWNER_LOST_GLIDE_S = 10.
 PROBE_RETURN_MARGIN_M = 10.
 LEVEL_M = 12.
 ROCK_MARGIN_M = 15.
@@ -1379,7 +1380,9 @@ class Navigator:
                 warning_ready = self.clock() + 1.
             if not (state.located and state.region == route.region and
                     state.m_per_px and state.m_per_px > 0):
-                if lost is not None and now - lost >= 1.2:
+                # 回放主人路线：丢定位后沿原方向继续飞一会儿（主人的线是飞过的安全线；1080p 下森林/水晶一带小地图
+                # 常认不出，原地悬停只会一直丢定位直到按被困传送，实跑 2026-12-10 新芽山谷第 3 段连续三次）。Claude
+                if lost is not None and now - lost >= (OWNER_LOST_GLIDE_S if self.owner_actions else 1.2):
                     self.forward(False)
                 frozen, last_raw = 0, None
                 pressed_static_since = None
