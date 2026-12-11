@@ -500,6 +500,58 @@ class KiboRouteTask(AIControlMixin, BaseTask):
                 MapService.instance().set_flight_status("")
         return paused
 
+    def _lag_read(self, frame=None):
+        from src.kibo.route import parse_latency
+        frame = self.next_frame() if frame is None else frame
+        if frame is None:
+            return None
+        boxes = self.ocr(0., .955, .16, 1., frame=frame) or ()
+        return parse_latency("".join(b.name for b in boxes))
+
+    def _lag_guard(self):
+        """左下角延迟 ≥800ms 或「--ms」连续两次：松开按键原地等网络恢复（<500ms 连续两次，最多 90 秒），
+        等待时间不计入导航时钟，免得把网络卡顿当成被困（主人 2026-12-11）。"""
+        from src.kibo.route import LAG_BAD_MS, LAG_OK_MS
+        now = time.monotonic()
+        if getattr(self, "_checking_lag", False) or now < getattr(self, "_lag_next", 0.):
+            return False
+        self._lag_next = now + 2.
+        self._checking_lag = True
+        try:
+            ms = self._lag_read()
+            if not getattr(self, "_lag_seen", False):
+                self._lag_reads = getattr(self, "_lag_reads", 0) + 1
+                if ms is not None or self._lag_reads == 10:
+                    self._lag_seen = True
+                    self.log_info(f"左下角延迟读数：{'读不到' if ms is None else ms}（网络卡顿检测）")
+            if ms is None or ms < LAG_BAD_MS:
+                self._lag_bad = 0
+                return False
+            self._lag_bad = getattr(self, "_lag_bad", 0) + 1
+            if self._lag_bad < 2:
+                return False
+            self._lag_bad = 0
+            shown = "--" if ms == float("inf") else f"{ms:.0f}"
+            self.log_info(f"网络卡顿（左下角延迟 {shown}ms），松开按键等网络恢复")
+            if self._child:
+                self._child.call("release_all")
+            else:
+                for key in set(getattr(self, "_pressed", ())) | {self.config.get("前进键", "w")}:
+                    self._force_release(key)
+            self._holding = False
+            start, good = time.monotonic(), 0
+            while time.monotonic() - start < 90 and good < 2:
+                self.executor.check_enabled(check_pause=False)
+                time.sleep(1.)
+                ms = self._lag_read()
+                good = good + 1 if ms is not None and ms < LAG_OK_MS else 0
+            waited = time.monotonic() - start
+            self._refresh_paused = getattr(self, "_refresh_paused", 0.) + waited
+            self.log_info(f"网络{'已恢复' if good >= 2 else '仍不稳定'}，等了 {waited:.0f} 秒，继续跑图")
+            return True
+        finally:
+            self._checking_lag = False
+
     def _refresh_reference(self):
         if not hasattr(self, "_monthly_ref"):
             import cv2
@@ -4137,6 +4189,8 @@ class KiboRouteTask(AIControlMixin, BaseTask):
                 nonlocal lost_since
                 self._require_front()
                 self._refresh_guard()
+                if getattr(self, "_in_navigation", False):
+                    self._lag_guard()
                 sample = client.state()
                 if self._flight is not None and (not sample.located or sample.region != self._flight.bound.region):
                     self._flight.bound.invalidate()

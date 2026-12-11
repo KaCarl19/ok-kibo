@@ -2364,3 +2364,19 @@ def fit_climb_pair(samples):
                           else "无法区分")
             result["ctrl_comparison"] = conclusion
     return result
+
+
+LAG_BAD_MS = 800     # 左下角延迟到这么高（或显示「--ms」）算网络卡顿（主人 2026-12-11：网络卡顿时左下角能看到延迟）
+LAG_OK_MS = 500
+
+
+def parse_latency(text):
+    """左下角「206ms」→ 206；「--ms」（断线/没读数）→ inf；读不到 ms → None。"""
+    import re
+    t = "".join(str(text).split()).lower()
+    m = re.search(r"(\d{2,5})ms", t)
+    if m:
+        return int(m.group(1))
+    if re.search(r"[-—_~]{1,3}ms", t):
+        return float("inf")
+    return None
