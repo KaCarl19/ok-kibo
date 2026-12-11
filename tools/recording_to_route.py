@@ -12,6 +12,8 @@ from src.kibo.planner import flight_edge_check, safe_drawing
 from src.kibo.route import Route, Waypoint, avoid_field_obstacles
 
 
+from route_avoid_cloud import in_cloud  # noqa: E402  同目录工具
+
 def nearest(lines, target):
     best = (math.inf, None, None, None)
     for i, line in enumerate(lines):
@@ -202,6 +204,9 @@ def convert(recording, track, folder, spurs=False, detour=False):
     total = 0.
     for i, line in enumerate(lines, 1):
         name = f"full-{route.region}-{i:02d}"
+        # 主人 2026-12-11：不从云里跑。云里的航点去掉（首尾保留），线直接连过去
+        cloudless = [xy for k, xy in enumerate(line) if k in (0, len(line) - 1) or not in_cloud(route.region, *xy[:2])]
+        line = cloudless if len(cloudless) >= 3 else line
         Route(name, route.region, [Waypoint(*xy) for xy in line], arrive_m=10.,
               actions=per_line[i-1]).save(folder / (name+".json"))
         total += sum(math.dist(a, b)*scale for a, b in zip(line, line[1:]))
