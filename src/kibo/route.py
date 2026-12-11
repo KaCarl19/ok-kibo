@@ -1742,7 +1742,9 @@ class Navigator:
             moved = travel - travel_best
             if (detour_until is None and not fallen and remaining <= max(30, 3 * arrive) and now - best_t >= 10
                     and moved >= 60):
-                if best <= 2.5 * arrive:
+                if best <= 2.5 * arrive or (self.owner_actions and best <= OWNER_AIR_WALL_M):
+                    # 回放：主人的线从这附近飞过、扫描半径够大；定位差的地方（新芽第 3 段起点，主人录制也丢 6 秒）
+                    # 打转多半是定位跳动，按到达接着飞，不记跳点（实跑 2026-12-11）
                     self.log("绕点打转，按已到达处理")
                     return False
                 self.log("绕点打转无进展，跳过该途径点")
