@@ -833,6 +833,8 @@ class KiboRouteTask(AIControlMixin, BaseTask):
             recent = sorted(self._vh_log[-10:])
             # 先清旧读数再算中位（审查 2026-12-10：顺序反了会在传送起飞后沿用上一段 100 米的旧中位）
             flight.visual_median = recent[len(recent)//2] if len(recent) >= 6 else None
+            last3 = sorted(self._vh_log[-3:])
+            flight.visual_recent = ((time.monotonic() - getattr(self, "_refresh_paused", 0)), last3[len(last3)//2]) if len(last3) >= 3 else None  # 与导航时钟一致
             ordered = sorted(self._vh_log)
             high = len(ordered) >= 8 and ordered[len(ordered)//2] >= 95
             if high and not flight.visual_high:

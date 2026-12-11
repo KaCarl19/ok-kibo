@@ -140,5 +140,43 @@ class OwnerPitchTest(unittest.TestCase):
         task._level_camera.assert_not_called()
 
 
+class OwnerHeightTest(unittest.TestCase):
+    def test_owner_height_window_and_lift(self):
+        from types import SimpleNamespace
+        from src.kibo.route import owner_heights_for, owner_height_at
+        route = Route("t", "fls", [Waypoint(0, 0), Waypoint(1000, 0)],
+                      actions=[{"x": 900, "y": 0, "key": "up", "dur": 1.}],
+                      heights=[{"x": 100, "y": 5, "m": 50.}, {"x": 120, "y": 0, "m": 45.},
+                               {"x": 400, "y": 0, "m": 12.}])
+        hs = owner_heights_for(route)
+        self.assertEqual([round(s) for s, _ in hs], [100, 120, 400])
+        self.assertEqual(owner_height_at(hs, 90., 1.), 50.)
+        self.assertIsNone(owner_height_at(hs, 380., 1.))  # 只有 1 个读数
+        n = Navigator.__new__(Navigator)
+        n.owner_heights, n.owner_progress = hs, 90.
+        n.flight = SimpleNamespace(visual_recent=(99., 20.), up=10., visual_median=None, visual_epoch=0)
+        n.clock = Mock(return_value=100.)
+        n.forward, n.log, n._climb = Mock(), Mock(), Mock()
+        self.assertTrue(n._owner_lift(1.))
+        n._climb.assert_called_once_with(3.)
+        self.assertIsNone(n.flight.visual_recent)
+        n.flight.visual_recent = (105., 20.)
+        n.clock.return_value = 106.
+        self.assertFalse(n._owner_lift(1.))  # 8 秒间隔
+        n.clock.return_value = 120.
+        n.flight.visual_recent = (100., 20.)
+        self.assertFalse(n._owner_lift(1.))  # 读数不新鲜
+
+    def test_settle_respects_owner_height(self):
+        from types import SimpleNamespace
+        from src.kibo.route import owner_heights_for
+        n = OwnerReplayTest.nav(None, [{"x": 900, "y": 0, "key": "up", "dur": 1.}], points=((0, 0), (1000, 0)))
+        n.owner_heights = [(90., 60.), (100., 64.)]
+        n.flight = SimpleNamespace(visual_median=80., down=8., visual_epoch=0)
+        n.clock = Mock(return_value=100.)
+        n.owner_progress = 90.
+        self.assertFalse(n._owner_settle(1.))  # 主人这里 64 米，80 米不算偏高
+
+
 if __name__ == "__main__":
     unittest.main()

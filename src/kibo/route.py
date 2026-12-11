@@ -36,6 +36,8 @@ class Route:
     source: str = "planned"
     # 主人手飞录制的升降操作（按地图位置回放）：[{"x","y","key":"up"/"down","dur","hover"}]。主人 2026-12-10
     actions: list = field(default_factory=list)
+    # 主人录制画面算出的离地米数（tools/owner_heights.py）：[{"x","y","m"}]，回放时按此补升/补降。
+    heights: list = field(default_factory=list)
 
     def __post_init__(self):
         if self.source not in ("planned", "drawn"):
@@ -59,7 +61,7 @@ class Route:
             return cls(name=data["name"], region=data["region"],
                        waypoints=[Waypoint(**w) for w in data["waypoints"]],
                        source=data.get("source", "planned"), arrive_m=float(data.get("arrive_m", 6.0)),
-                       actions=list(data.get("actions", [])))
+                       actions=list(data.get("actions", [])), heights=list(data.get("heights", [])))
         except OSError as error:
             raise ValueError(f"无法读取路线文件：{path}") from error
         except (KeyError, TypeError, ValueError) as error:
@@ -70,6 +72,8 @@ class Route:
                 "waypoints": [w.__dict__ for w in self.waypoints]}
         if self.actions:
             data["actions"] = self.actions
+        if self.heights:
+            data["heights"] = self.heights
         Path(path).write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
@@ -441,6 +445,10 @@ OWNER_HIGH_M = 60.
 OWNER_CLEAR_M = 25.
 OWNER_SETTLE_GAP_S = 10.
 OWNER_SETTLE_MAX_S = 8.
+OWNER_CLIMB_GAP_M = 15.   # 比主人低这么多就补升
+OWNER_CLIMB_MAX_S = 3.
+OWNER_CLIMB_GAP_S = 8.
+OWNER_VISUAL_FRESH_S = 6.
 OWNER_SETTLE_LIMIT = 6  # 两次主人爬升之间最多补降几次（读数偏高时防止一路降到地面）
 PROBE_RETURN_MARGIN_M = 10.
 LEVEL_M = 12.
@@ -528,6 +536,7 @@ class FlightHeight:
     visual_high: bool = False  # 视觉测高中位持续 ≥95 米（任务侧设置，触地后清除）
     visual_median: float | None = None  # 近期视觉测高中位（≥6 个读数时任务侧设置）
     visual_epoch: int = 0  # 回放下降后加一，任务侧据此清空旧读数
+    visual_recent: tuple | None = None  # (时间, 最近 3 个读数中位)，回放补升用
 
     canopy: float = 0.
     takeoff_escape: bool = False
@@ -996,6 +1005,32 @@ def owner_actions_for(route, near_px=150.):
     return out
 
 
+def owner_heights_for(route, near_px=150.):
+    """主人离地读数投影到本段折线：[(里程, 米)]，按里程排序。"""
+    readings = list(getattr(route, "heights", None) or [])
+    if not readings or len(route.waypoints) < 2:
+        return []
+    path = [(w.x, w.y) for w in route.waypoints]
+    cum = [0.]
+    for a, b in zip(path, path[1:]):
+        cum.append(cum[-1] + math.dist(a, b))
+    out = []
+    for r in readings:
+        s, d, _ = _project(path, cum, (float(r["x"]), float(r["y"])))
+        if d <= near_px and math.isfinite(float(r["m"])):
+            out.append((s, float(r["m"])))
+    return sorted(out)
+
+
+def owner_height_at(heights, progress, scale, behind_m=20., ahead_m=60.):
+    """当前里程附近（后 20 米到前 60 米）主人离地读数的 70% 分位；少于 2 个读数返回 None。"""
+    lo, hi = progress - behind_m / scale, progress + ahead_m / scale
+    near = sorted(m for s, m in heights if lo <= s <= hi)
+    if len(near) < 2:
+        return None
+    return near[min(len(near) - 1, int(len(near) * .7))]
+
+
 class Navigator:
     """注入定位、输入和时钟。只在持续前进、角色已跟随镜头后纠偏。"""
 
@@ -1071,6 +1106,7 @@ class Navigator:
         self.climb_grace = -math.inf
         # 有录制升降操作的路线：高度完全按主人的按键回放，自动测高/下探/地形爬升都关掉。
         self.owner_actions = owner_actions_for(route) or None
+        self.owner_heights = owner_heights_for(route) if self.owner_actions else []
         self.owner_index = 0
         self.owner_route, self.owner_path, self.owner_cum, self.owner_progress = route, None, None, 0.
         self.first_arrival_fix = None
@@ -1864,7 +1900,7 @@ class Navigator:
                 pressed_static_since = None
                 continue
             if self.owner_actions and riding and state.mounted is True and not severity:
-                if self._owner_step(x, y, scale) or self._owner_settle(scale):
+                if self._owner_step(x, y, scale) or self._owner_lift(scale) or self._owner_settle(scale):
                     history.clear()
                     anchor = window = pin = None
                     continue
@@ -2082,7 +2118,8 @@ class Navigator:
         """回放时离地明显偏高（视觉测高中位 ≥60 米）且前方 60 米内没有主人爬升：降回约 25 米。"""
         flight = self.flight
         median = getattr(flight, "visual_median", None) if flight else None
-        if median is None or median < OWNER_HIGH_M:
+        owner = owner_height_at(getattr(self, "owner_heights", None) or [], self.owner_progress, scale)
+        if median is None or median < max(OWNER_HIGH_M, (owner or 0.) + 35.):
             return False
         now = self.clock()
         if now - getattr(self, "owner_settle_t", -1e9) < OWNER_SETTLE_GAP_S:
@@ -2104,11 +2141,35 @@ class Navigator:
         self._descend(seconds)
         return True
 
+    def _owner_lift(self, scale):
+        """主人在这一带飞得比我们高 15 米以上（录制画面测得）且最近视觉测高新鲜：提前补升。
+        主人过崖、风车塔一带靠抬头升高，录制里只有空格段（实跑 2026-12-10 弗利斯第 2 段离地 14–22 米，主人 40–65 米）。"""
+        flight = getattr(self, "flight", None)
+        recent = getattr(flight, "visual_recent", None) if flight else None
+        heights = getattr(self, "owner_heights", None)
+        if not recent or not heights:
+            return False
+        now = self.clock()
+        stamp, current = recent
+        if now - stamp > OWNER_VISUAL_FRESH_S or now - getattr(self, "owner_lift_t", -1e9) < OWNER_CLIMB_GAP_S:
+            return False
+        owner = owner_height_at(heights, self.owner_progress, scale)
+        if owner is None or owner - current < OWNER_CLIMB_GAP_M:
+            return False
+        seconds = max(.3, min(OWNER_CLIMB_MAX_S, (owner - current) / max(1., flight.up)))
+        self.owner_lift_t = now
+        self._owner_forget_height()
+        self.log(f"视觉测高 {current:.0f} 米，主人这里约 {owner:.0f} 米，补升 {seconds:.1f} 秒")
+        self.forward(True)
+        self._climb(seconds)
+        return True
+
     def _owner_forget_height(self):
         """高度刚变过（起飞、主人按键、补降）：旧视觉读数作废，等新读数。"""
         flight = getattr(self, "flight", None)
         if flight:
             flight.visual_median = None
+            flight.visual_recent = None
             flight.visual_epoch = getattr(flight, "visual_epoch", 0) + 1
 
     def taboo_rows(self, now):
