@@ -49,6 +49,8 @@ class RouteV4Tests(unittest.TestCase):
         self.assertFalse(map_header("G国险地巡游团", ""))
         self.assertFalse(map_header("商城", "0层"))
         self.assertFalse(map_header("新芽山谷", ""))
+        self.assertTrue(map_header("冒地图克大风车", ""))  # 2026-12-10 实跑读到的标题
+        self.assertFalse(map_header("?EscN", ""))
 
     def test_ground_mount_and_airborne_controls(self):
         task = Mock()
