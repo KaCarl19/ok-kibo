@@ -1793,20 +1793,24 @@ class Navigator:
                 slip_since = (now if slip_since is None else slip_since) if slip else None
             else:
                 slip_since = None
-            blocked |= slip_since is not None and now-slip_since >= 1.2
+            # 回放主人路线时不用「侧滑」「1.2 秒速度低」判受阻：主人的升降/低头会让速度起伏，
+            # 实跑 2026-12-11 弗利斯第 1 段主人看着都是误判。真撞上靠 4 秒几乎没动、画面静止判。Claude
+            light = not self.owner_actions
+            blocked |= light and slip_since is not None and now-slip_since >= 1.2
             if window and now - window[0] >= 1.2 and riding:
                 elapsed = now - window[0]
                 actual = distance_m(window[1], window[2], x, y, scale) / elapsed
                 progress_speed = (window[3] - remaining) / elapsed
-                blocked |= (actual < .2 * speed
-                            or (abs(turn) < 1 and progress_speed < .2*speed and actual < speed))
+                blocked |= light and (actual < .2 * speed
+                                      or (abs(turn) < 1 and progress_speed < .2*speed and actual < speed))
                 if not blocked:
                     self.speeds.append((now, actual))
 
                 window = None
             if anchor and now - anchor[0] >= 4:
                 travelled = distance_m(anchor[1], anchor[2], x, y, scale)
-                stalled = travelled < 1.5 or (riding and travelled/(now-anchor[0]) < self.sensitivity*speed)
+                stalled = travelled < (3. if self.owner_actions else 1.5) or (
+                    light and riding and travelled/(now-anchor[0]) < self.sensitivity*speed)
                 blocked |= stalled
                 if not riding and not stalled:
                     failures = 0
