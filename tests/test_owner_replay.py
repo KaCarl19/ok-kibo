@@ -179,5 +179,21 @@ class OwnerHeightTest(unittest.TestCase):
         self.assertFalse(n._owner_settle(1.))  # 主人这里 64 米，80 米不算偏高
 
 
+
+class TransferIntoObstacleTest(unittest.TestCase):
+    def test_target_inside_obstacle_uses_nearest_transfer(self):
+        from types import SimpleNamespace
+        from unittest import mock
+        from src.kibo import route as route_mod
+        point = SimpleNamespace(x=10., y=0., region="fls", category="transfer", sub="")
+        data = SimpleNamespace(points=[point])
+        with mock.patch("src.kibo.no_go.zones", return_value=[]), \
+             mock.patch("src.kibo.teleport.nearest_transfer", return_value=point):
+            blocked_everywhere = lambda a, b: False
+            self.assertIs(route_mod.route_transfer(data, "fls", 0., 0., allowed=blocked_everywhere, into_obstacle=True), point)
+            self.assertIsNone(route_mod.route_transfer(data, "fls", 0., 0., allowed=blocked_everywhere))
+            start_ok_edge_bad = lambda a, b: a == b
+            self.assertIsNone(route_mod.route_transfer(data, "fls", 0., 0., allowed=start_ok_edge_bad, into_obstacle=True))
+
 if __name__ == "__main__":
     unittest.main()

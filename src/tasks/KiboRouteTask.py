@@ -1242,6 +1242,10 @@ class KiboRouteTask(AIControlMixin, BaseTask):
                 self._hold_forward(True)
                 self.sleep(.55)
                 sample = self._state()
+            if vars(self).get("_owner_replay"):
+                # 主人录制路线会从城区上空飞过：走不出去就原地上坐骑接着回放，不整段放弃。Claude 2026-12-10
+                self.log_info("步行出城区超时，按主人路线回放：原地上坐骑继续")
+                return False
             raise RuntimeError("步行出城区超时，仍在禁飞区")
         finally:
             self._hold_forward(False)
@@ -3642,7 +3646,8 @@ class KiboRouteTask(AIControlMixin, BaseTask):
             approx = current.x, current.y
         if not force and dist(approx, (start.x, start.y)) * scale_m <= 60:
             return False
-        point, far_point = _select_transfer(self, route.region, start, scale_m, next_legal=drawn)
+        point, far_point = _select_transfer(self, route.region, start, scale_m, next_legal=drawn,
+                                             into_obstacle=bool(getattr(route, "actions", None)))
         if far_point or point is None:
             if point is None:
                 if not force and self.config.get("路线来源") == AUTO_PLAN:

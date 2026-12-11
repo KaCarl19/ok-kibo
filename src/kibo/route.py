@@ -109,7 +109,7 @@ def avoid_field_obstacles(route, scale):
     route.waypoints = path
 
 
-def route_transfer(data, region, x, y, max_m=150, *, allowed=None, next_legal=False):
+def route_transfer(data, region, x, y, max_m=150, *, allowed=None, next_legal=False, into_obstacle=False):
     """从合法传送点进场，保留原有的跨场景传送排除规则。"""
     from types import SimpleNamespace
     from src.kibo.no_go import zones
@@ -126,6 +126,10 @@ def route_transfer(data, region, x, y, max_m=150, *, allowed=None, next_legal=Fa
         if allowed is None:
             from src.kibo.planner import flight_edge_check
             allowed = flight_edge_check(region, METERS_PER_PIXEL[region])
+        if into_obstacle and not allowed((x, y), (x, y)):
+            # 目标点本身在地图标的障碍/禁飞区里（主人手飞路线会经过这类地方）：
+            # 从哪个传送点过去连线都「不合法」，不做连线校验，直接用最近的。Claude 2026-12-10
+            return point
         while point is not None:
             if allowed((point.x, point.y), (x, y)):
                 return point
