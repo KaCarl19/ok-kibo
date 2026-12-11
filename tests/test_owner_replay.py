@@ -50,17 +50,17 @@ class OwnerReplayTest(unittest.TestCase):
         n.flight = SimpleNamespace(visual_median=108., down=8., visual_epoch=0)
         n.clock = Mock(return_value=100.)
         self.assertTrue(n._owner_settle(1.))
-        n._descend.assert_called_once_with(4.)
+        n._descend.assert_called_once_with(8.)
         self.assertEqual(n.forward.call_args_list[-1].args, (True,))
         self.assertIsNone(n.flight.visual_median)
         self.assertEqual(n.flight.visual_epoch, 1)
         n.flight.visual_median = 108.
-        self.assertFalse(n._owner_settle(1.))  # 12 秒冷却
+        self.assertFalse(n._owner_settle(1.))  # 10 秒冷却
         n.clock.return_value = 120.
         n.owner_progress = 220.  # 前方 60 米内有主人按键，不降
         self.assertFalse(n._owner_settle(1.))
         n.owner_progress = 0.
-        n.owner_settles = 3  # 两次爬升间最多补降 3 次
+        n.owner_settles = 6  # 两次爬升间最多补降 6 次
         self.assertFalse(n._owner_settle(1.))
         n.owner_settles = 0
         n.flight.visual_median = 40.

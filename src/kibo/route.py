@@ -438,9 +438,9 @@ OWNER_LOST_GLIDE_S = 10.
 # 撞进飞空艇骨架 6 次。回放时视觉测高中位偏高、前方没有主人爬升就降回贴地高度。Claude
 OWNER_HIGH_M = 60.
 OWNER_CLEAR_M = 25.
-OWNER_SETTLE_GAP_S = 12.
-OWNER_SETTLE_MAX_S = 4.
-OWNER_SETTLE_LIMIT = 3  # 两次主人爬升之间最多补降几次（读数偏高时防止一路降到地面）
+OWNER_SETTLE_GAP_S = 10.
+OWNER_SETTLE_MAX_S = 8.
+OWNER_SETTLE_LIMIT = 6  # 两次主人爬升之间最多补降几次（读数偏高时防止一路降到地面）
 PROBE_RETURN_MARGIN_M = 10.
 LEVEL_M = 12.
 ROCK_MARGIN_M = 15.
