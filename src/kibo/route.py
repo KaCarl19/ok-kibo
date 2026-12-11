@@ -1020,6 +1020,7 @@ class Navigator:
         self.lookahead = terrain
         self.last_climb_end = -math.inf
         self.cruise_camera = None
+        self.camera_flat = None  # 回放低头时：丢定位滑行前放平（按不到主人按键，低头会一路下沉）
         self.camera_due = 0.
         self.frame = self.observe = self.cloud = self.forward_held = None
         self.on_skip = None
@@ -1406,6 +1407,8 @@ class Navigator:
                 if lost is None:
                     lost = now
                     restarted = now - self.last_restart < 18
+                    if self.owner_actions and getattr(self, "camera_flat", None):
+                        self.camera_flat()
                 if now - lost >= 5 and not restarted and now - lost < LOST_SECONDS and self._restart_locator(now):
                     # 定位丢了 5 秒：可能是定位线程卡住，先请地图服务重启定位
                     restarted = True

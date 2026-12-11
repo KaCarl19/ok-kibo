@@ -810,7 +810,6 @@ class KiboRouteTask(AIControlMixin, BaseTask):
             return
         why["有读数"] += 1
         self._vh_last = (now, reading.meters, reading.confidence)
-        self._owner_pitch_tick(sample.region, reading.horizon, now)
         flight = getattr(self, "_flight", None)
         gated = "无飞行参照"
         if isinstance(flight, FlightHeight):
@@ -1006,7 +1005,7 @@ class KiboRouteTask(AIControlMixin, BaseTask):
             if stopped():
                 break
 
-    def _level_camera(self, *, legacy=False):
+    def _level_camera(self, *, legacy=False, owner=True):
         """悬停下压到硬限位，再精确上抬。地平线仅供记录。"""
         from src.kibo.camera_check import horizon, yaw_offset
         self._camera_leveled = False
@@ -1064,12 +1063,14 @@ class KiboRouteTask(AIControlMixin, BaseTask):
             if offset is not None and abs(offset) > 15:
                 self.log_info(f"小地图视野与箭头偏差 {offset:.0f} 度")
             self._camera_leveled = True
-            target = OWNER_HORIZON.get(vars(self).get("_owner_region")) if vars(self).get("_owner_replay") else None
+            self._owner_pitch_px = 0
+            target = OWNER_HORIZON.get(vars(self).get("_owner_region")) if owner and vars(self).get("_owner_replay") else None
             if target is not None:
+                # 只做开环：光流地平线量的是镜头相对飞行方向的角度，坐骑下沉时会偏低，闭环会越压越低（审查 2026-12-10）。
                 look = horizon_pitch_px(target)
                 self._pitch(look)
                 self._owner_pitch_px = look
-                self._owner_hz = []
+                self._vh_prev = None
                 self.log_info(f"按主人录制的视角低头 {look} 像素")
             return frame
         finally:
@@ -1125,6 +1126,8 @@ class KiboRouteTask(AIControlMixin, BaseTask):
             self._last_full_level = now
             self._level_camera()
             return
+        if vars(self).get("_owner_pitch_px"):
+            return  # 回放时故意低头（地平线偏上），「俯视就放平」的纠正会反复打断，只保留 90 秒强制放平
         for step in range(3):
             if self._pressed.intersection(("space", "ctrl")):
                 return
@@ -2506,30 +2509,6 @@ class KiboRouteTask(AIControlMixin, BaseTask):
         finally:
             self.send_key_up("ctrl")
         self.log_info(f"贴地实验：存了 {index} 帧到 {folder}")
-
-    def _owner_pitch_tick(self, region, horizon, now):
-        """回放时按光流地平线闭环微调俯仰：4 个读数取中位，偏差 >0.04 才调，单次最多 60 像素，累计不超过 ±250。"""
-        target = OWNER_HORIZON.get(region) if vars(self).get("_owner_replay") else None
-        if target is None or horizon is None or not math.isfinite(horizon) or not 0 < horizon < 1:
-            return
-        hz = vars(self).setdefault("_owner_hz", [])
-        hz.append(horizon)
-        if len(hz) < 4 or now - vars(self).get("_owner_pitch_t", -1e9) < 4:
-            return
-        median = sorted(hz)[len(hz)//2]
-        hz.clear()
-        error = horizon_pitch_px(target) - horizon_pitch_px(median)  # 正=还要再低头
-        if abs(median - target) <= .04:
-            return
-        total = vars(self).get("_owner_pitch_px", 0)
-        step = max(-60, min(60, error))
-        step = max(-250 - total, min(250 - total, step))
-        if not step:
-            return
-        self._pitch(step)
-        self._owner_pitch_px = total + step
-        self._owner_pitch_t = now
-        self.log_info(f"视角微调 {step:+d} 像素（地平线 {median:.2f}，主人 {target:.2f}）")
 
     def _pitch(self, dy):
         """镜头俯仰相对移动，分 100 像素小步（一次太大游戏会丢弃）。正数=低头。"""
@@ -4432,6 +4411,7 @@ class KiboRouteTask(AIControlMixin, BaseTask):
                 sample, points, ledger(sample.region), lead, SCAN_REACH_M)
             nav.scan_near = scan_near
             nav.camera_level = lambda: bool(getattr(self, "_camera_leveled", False))
+            nav.camera_flat = lambda: self._level_camera(owner=False) if vars(self).get("_owner_pitch_px") else None
             debug.nav = nav
             probe = TouchProbe()
             self._probe_ground_recorded = False
@@ -4686,9 +4666,8 @@ class KiboRouteTask(AIControlMixin, BaseTask):
                             record_gap(i, reason)
                     self._segment_failed = segment_failed
                     summary.maps[region].segments[seg_label] = "未到段尾"
-                    if route.actions:
-                        self._owner_replay = True
-                        self._owner_region = route.region
+                    self._owner_replay = bool(route.actions)
+                    self._owner_region = route.region if route.actions else None
                     if not route.actions:  # 主人录制路线转换时已经避过障碍，不再按自动跑图的经验改线
                         avoid_field_obstacles(route, METERS_PER_PIXEL[region])
                     register_segment()
