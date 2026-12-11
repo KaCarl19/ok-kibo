@@ -44,6 +44,24 @@ class OwnerReplayTest(unittest.TestCase):
         self.assertTrue(n._owner_step(162, 0, 1.))
         self.assertEqual(n.owner_index, 3)
 
+    def test_settle_descends_when_visual_high(self):
+        from types import SimpleNamespace
+        n = self.nav([{"x": 250, "y": 0, "key": "up", "dur": 1.}])
+        n.flight = SimpleNamespace(visual_median=108., down=8., visual_epoch=0)
+        n.clock = Mock(return_value=100.)
+        self.assertTrue(n._owner_settle(1.))
+        n._descend.assert_called_once_with(4.)
+        self.assertIsNone(n.flight.visual_median)
+        self.assertEqual(n.flight.visual_epoch, 1)
+        n.flight.visual_median = 108.
+        self.assertFalse(n._owner_settle(1.))  # 12 秒冷却
+        n.clock.return_value = 120.
+        n.owner_progress = 220.  # 前方 60 米内有主人爬升，不降
+        self.assertFalse(n._owner_settle(1.))
+        n.flight.visual_median = 40.
+        n.owner_progress = 0.
+        self.assertFalse(n._owner_settle(1.))
+
     def test_descent_keeps_forward(self):
         n = self.nav([{"x": 0, "y": 0, "key": "down", "dur": .75}])
         self.assertTrue(n._owner_step(0, 0, 1.))

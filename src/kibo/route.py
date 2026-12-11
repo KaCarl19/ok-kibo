@@ -433,6 +433,13 @@ OWNER_ACTION_LEAD_M = 5.
 OWNER_ACTION_STALE_M = 80.
 OWNER_TAKEOFF_M = 15.
 OWNER_LOST_GLIDE_S = 10.
+# 主人录制时靠低头压镜头下降，录制里鼠标始终居中、俯仰录不到，回放只剩 Ctrl 段：
+# 2026-12-10 弗利斯城邦第 2 段从崖顶传送点出发，地势一路下降，视觉测高 108 米（主人约 10–30 米），
+# 撞进飞空艇骨架 6 次。回放时视觉测高中位偏高、前方没有主人爬升就降回贴地高度。Claude
+OWNER_HIGH_M = 60.
+OWNER_CLEAR_M = 25.
+OWNER_SETTLE_GAP_S = 12.
+OWNER_SETTLE_MAX_S = 4.
 PROBE_RETURN_MARGIN_M = 10.
 LEVEL_M = 12.
 ROCK_MARGIN_M = 15.
@@ -517,6 +524,8 @@ class FlightHeight:
     # 历史标定用的爬升倍率。巡航按前进状态计速，触地配对用于修正离地估算。
     climb_gain: float = 1.
     visual_high: bool = False  # 视觉测高中位持续 ≥95 米（任务侧设置，触地后清除）
+    visual_median: float | None = None  # 近期视觉测高中位（≥6 个读数时任务侧设置）
+    visual_epoch: int = 0  # 回放下降后加一，任务侧据此清空旧读数
 
     canopy: float = 0.
     takeoff_escape: bool = False
@@ -1848,7 +1857,7 @@ class Navigator:
                 pressed_static_since = None
                 continue
             if self.owner_actions and riding and state.mounted is True and not severity:
-                if self._owner_step(x, y, scale):
+                if self._owner_step(x, y, scale) or self._owner_settle(scale):
                     history.clear()
                     anchor = window = pin = None
                     continue
@@ -2054,6 +2063,29 @@ class Navigator:
             self._descend(duration)
         self.log(f"照主人录制{'原地' if a['key']=='up' and a.get('hover') else ''}"
                  f"{'爬升' if a['key']=='up' else '下降'} {duration:.1f} 秒（{j+1}/{len(actions)}）")
+        return True
+
+    def _owner_settle(self, scale):
+        """回放时离地明显偏高（视觉测高中位 ≥60 米）且前方 60 米内没有主人爬升：降回约 25 米。"""
+        flight = self.flight
+        median = getattr(flight, "visual_median", None) if flight else None
+        if median is None or median < OWNER_HIGH_M:
+            return False
+        now = self.clock()
+        if now - getattr(self, "owner_settle_t", -1e9) < OWNER_SETTLE_GAP_S:
+            return False
+        actions = self.owner_actions or []
+        ahead = 60. / scale
+        if any(a["key"] == "up" and a["_s"] <= self.owner_progress + ahead
+               for a in actions[self.owner_index:self.owner_index + 3]):
+            return False
+        seconds = max(.3, min(OWNER_SETTLE_MAX_S, (median - OWNER_CLEAR_M) / max(1., flight.down)))
+        self.owner_settle_t = now
+        flight.visual_median = None
+        flight.visual_epoch = getattr(flight, "visual_epoch", 0) + 1
+        self.log(f"视觉测高 {median:.0f} 米偏高（主人贴地飞），下降 {seconds:.1f} 秒")
+        self._descend(seconds)
+        self.forward(True)
         return True
 
     def taboo_rows(self, now):
