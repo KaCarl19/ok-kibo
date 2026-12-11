@@ -1555,8 +1555,26 @@ class KiboRouteTask(AIControlMixin, BaseTask):
                 return False
         raise RuntimeError("轮盘里没有可用的飞行坐骑标定")
 
+    def _replay_routes(self):
+        """整图路线是主人手飞录制（带 actions）时返回 True。"""
+        from pathlib import Path
+        base = Path(__file__).resolve().parents[2]
+        for folder in (base / "user_data" / "routes", base / "assets" / "routes" / "full"):
+            for f in folder.glob("full-*.json"):
+                try:
+                    if '"actions"' in f.read_text(encoding="utf-8"):
+                        return True
+                except OSError:
+                    continue
+        return False
+
     def _prepare_mounts(self, state, root=None):
         if not self._wheel_requested():
+            return False
+        if self._replay_routes():
+            # 主人 2026-12-10：回放他的录制要用他录制时的坐骑（同样按键时长才是同样高度）。
+            # 自动选坐骑会试骑轮盘里别的坐骑并留在上面（实跑弗利斯城邦因此换成别的坐骑，撞墙 12 次）。
+            self.log_info("按主人录制路线回放：不换坐骑，沿用当前坐骑（请用录制时的那只）")
             return False
         if not self.config.get("我已了解键鼠模拟的封号风险"):
             raise RuntimeError("请先勾选键鼠模拟风险确认")

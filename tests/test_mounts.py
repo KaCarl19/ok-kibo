@@ -14,6 +14,9 @@ from src.tasks.KiboRouteTask import KiboRouteTask, _flight_settings
 
 class MountTests(unittest.TestCase):
     def setUp(self):
+        replay = patch.object(KiboRouteTask, "_replay_routes", return_value=False)
+        replay.start()
+        self.addCleanup(replay.stop)
         self.tmp = TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
@@ -531,3 +534,13 @@ class GroundBadgeTests(unittest.TestCase):
         icons = {d: "00" * 32 * 32 * 3 for d in ("上", "右上", "右下")}
         order = [d for _, d, _ in m.profile_order(icons, {}, {"上", "右下"})]
         self.assertEqual(sorted(order), sorted(["上", "右下"]))
+
+
+class ReplayMountTest(unittest.TestCase):
+    def test_replay_routes_keep_current_mount(self):
+        task = Mock()
+        task.config = {m.USE: m.AUTOMATIC, "我已了解键鼠模拟的封号风险": True}
+        task._wheel_requested.return_value = True
+        task._replay_routes.return_value = True
+        self.assertFalse(KiboRouteTask._prepare_mounts(task, Mock()))
+        task._auto_mount.assert_not_called()
