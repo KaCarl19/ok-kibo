@@ -179,6 +179,21 @@ class OwnerHeightTest(unittest.TestCase):
         n.flight.visual_recent = (100., 20.)
         self.assertFalse(n._owner_lift(1.))  # 读数不新鲜
 
+    def test_lift_when_below_floor_without_owner_readings(self):
+        # 主人 2026-12-11：新芽离地 13–15 米撞树，「可以往上爬升一点点」——没有主人读数也补升到约 25 米
+        from types import SimpleNamespace
+        n = Navigator.__new__(Navigator)
+        n.owner_heights, n.owner_progress = [], 100.
+        n.owner_actions, n.owner_index = [{"_s": 900., "key": "up"}], 0
+        n.flight = SimpleNamespace(visual_recent=(99., 14.), up=10., visual_median=None, visual_epoch=0)
+        n.clock = Mock(return_value=100.)
+        n.forward, n.log, n._climb = Mock(), Mock(), Mock()
+        self.assertTrue(n._owner_lift(1.))
+        n._climb.assert_called_once()
+        self.assertAlmostEqual(n._climb.call_args[0][0], 1.1)
+        n.flight.visual_recent, n.clock.return_value = (119., 20.), 120.
+        self.assertFalse(n._owner_lift(1.))  # 20 米不算太低
+
     def test_settle_respects_owner_height(self):
         from types import SimpleNamespace
         from src.kibo.route import owner_heights_for

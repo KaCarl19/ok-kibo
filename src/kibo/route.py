@@ -458,6 +458,8 @@ OWNER_HIGH_M = 60.
 OWNER_CLEAR_M = 25.
 OWNER_SETTLE_GAP_S = 10.
 OWNER_SETTLE_MAX_S = 8.
+OWNER_FLOOR_M = 18.        # 回放离地低于这个就补升一点（主人 2026-12-11：新芽第 2 段 13–15 米撞树，「可以往上爬升一点点」）
+OWNER_FLOOR_TARGET_M = 25.
 OWNER_CLIMB_GAP_M = 15.   # 比主人低这么多就补升
 OWNER_CLIMB_MAX_S = 3.
 OWNER_CLIMB_GAP_S = 8.
@@ -2172,8 +2174,8 @@ class Navigator:
         主人过崖、风车塔一带靠抬头升高，录制里只有空格段（实跑 2026-12-10 弗利斯第 2 段离地 14–22 米，主人 40–65 米）。"""
         flight = getattr(self, "flight", None)
         recent = getattr(flight, "visual_recent", None) if flight else None
-        heights = getattr(self, "owner_heights", None)
-        if not recent or not heights:
+        heights = getattr(self, "owner_heights", None) or []
+        if not recent:
             return False
         now = self.clock()
         stamp, current = recent
@@ -2181,14 +2183,18 @@ class Navigator:
             return False
         if getattr(self, "owner_lifts", 0) >= OWNER_LIFT_LIMIT or self._owner_key_ahead(scale):
             return False  # 前方有主人按键就交给主人，免得补升后再照录制爬一遍
-        owner = owner_height_at(heights, self.owner_progress, scale)
-        if owner is None or owner - current < OWNER_CLIMB_GAP_M:
+        owner = owner_height_at(heights, self.owner_progress, scale) if heights else None
+        if owner is not None and owner - current >= OWNER_CLIMB_GAP_M:
+            target, why = owner, f"主人这里约 {owner:.0f} 米"
+        elif current < OWNER_FLOOR_M:
+            target, why = max(OWNER_FLOOR_TARGET_M, owner or 0.), "贴树太低"
+        else:
             return False
-        seconds = max(.3, min(OWNER_CLIMB_MAX_S, (owner - current) / max(1., flight.up)))
+        seconds = max(.3, min(OWNER_CLIMB_MAX_S, (target - current) / max(1., flight.up)))
         self.owner_lift_t = now
         self.owner_lifts = getattr(self, "owner_lifts", 0) + 1
         self._owner_forget_height()
-        self.log(f"视觉测高 {current:.0f} 米，主人这里约 {owner:.0f} 米，补升 {seconds:.1f} 秒")
+        self.log(f"视觉测高 {current:.0f} 米，{why}，补升 {seconds:.1f} 秒")
         self.forward(True)
         self._climb(seconds)
         self._owner_forget_height()  # 升的过程中读数不准，升完再作废一次
