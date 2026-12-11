@@ -470,6 +470,7 @@ OWNER_SETTLE_GAP_S = 10.
 OWNER_SETTLE_MAX_S = 8.
 OWNER_WALL_LIFT_S = 2.     # 回放顶住不动时往上抬升的秒数
 OWNER_WALL_LIFTS = 3       # 同一航点最多抬几次
+OWNER_WALL_STILL_S = 6.    # 原地这么久没动就抬升
 OWNER_WALL_GAP_S = 4.      # 两次抬升至少隔这么久
 OWNER_ON_LINE_M = 40.      # 回放：离主人折线这么近才照主人升降
 OWNER_PASS_M = 10.         # 回放：离航点 10 米内算通过（主人 2026-12-11）
@@ -1536,12 +1537,15 @@ class Navigator:
             if frozen >= FROZEN_FRAMES and pushing and not static_stall and self.denied is None:
                 # 三次位置与朝向相同，清空受阻判定窗口。
                 frozen_since = now if frozen_since is None else frozen_since
-                if self.owner_actions and remaining <= OWNER_AIR_WALL_M and now - frozen_since >= OWNER_AIR_WALL_S:
+                # 这个分支每轮都会松开前进，下一轮「没在按前进」就退出分支、frozen_since 清零，永远攒不到 4 秒
+                # （实跑 2026-12-11 弗利斯第 5 段：抬升没触发，干等 30 秒后传送）。改用不清零的 pin 计时。Claude
+                still = (now - pin[0] if pin is not None and distance_m(pin[1], pin[2], x, y, scale) <= PIN_METERS else 0.)
+                if self.owner_actions and remaining <= OWNER_AIR_WALL_M and still >= OWNER_AIR_WALL_S:
                     # 主人 2026-12-11：新芽第 3 段第 41 点一带有空气墙，「直接转头继续」——主人录制里也是到这里折返
                     self.log("顶到空气墙（位置不动），按已到达处理，转头去下一个点")
                     self.forward(False)
                     return False
-                if (self.owner_actions and now - frozen_since >= OWNER_AIR_WALL_S
+                if (self.owner_actions and still >= OWNER_WALL_STILL_S
                         and now - getattr(self, "owner_wall_t", -1e9) >= OWNER_WALL_GAP_S and self._owner_wall_lift(scale)):
                     frozen, last_raw, frozen_since = 0, None, None
                     history.clear()
