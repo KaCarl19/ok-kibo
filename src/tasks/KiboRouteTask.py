@@ -66,6 +66,18 @@ LEVEL_INTERVAL = "放平脉冲间隔(毫秒)"
 LEVEL_STILL = "放平静止阈值(灰度)"
 LEVEL_REPEAT = "放平重复性测试(调试)"
 PITCH_WATCH = "俯仰漂移看门狗(试验)"
+# 主人录制时一直略低头飞（低头前进会持续下降，再按空格补回）。录制画面光流地平线中位：弗利斯城邦 0.375、
+# 新芽山谷 0.24（画面高度比例，0.5=水平）；程序放平后为 0.50，同样按空格就一路爬高，撞进飞空艇/风车塔。
+# 回放时放平后照主人角度低头，再按视觉测高的地平线闭环微调。约 1100 像素 ≈ 90 度。Claude 2026-12-10
+OWNER_HORIZON = {"fls": .375, "xysg": .24}
+PITCH_PX_PER_DEG = 1100 / 90
+VFOV_HALF_TAN = 9 / 16  # 16:9、水平视场 90 度
+
+
+def horizon_pitch_px(horizon):
+    """画面地平线比例 → 相对水平的低头像素（正=低头）。"""
+    return round(math.degrees(math.atan((.5 - horizon) * 2 * VFOV_HALF_TAN)) * PITCH_PX_PER_DEG)
+
 
 
 def _flight_settings(task):
@@ -798,6 +810,7 @@ class KiboRouteTask(AIControlMixin, BaseTask):
             return
         why["有读数"] += 1
         self._vh_last = (now, reading.meters, reading.confidence)
+        self._owner_pitch_tick(sample.region, reading.horizon, now)
         flight = getattr(self, "_flight", None)
         gated = "无飞行参照"
         if isinstance(flight, FlightHeight):
@@ -1051,6 +1064,13 @@ class KiboRouteTask(AIControlMixin, BaseTask):
             if offset is not None and abs(offset) > 15:
                 self.log_info(f"小地图视野与箭头偏差 {offset:.0f} 度")
             self._camera_leveled = True
+            target = OWNER_HORIZON.get(vars(self).get("_owner_region")) if vars(self).get("_owner_replay") else None
+            if target is not None:
+                look = horizon_pitch_px(target)
+                self._pitch(look)
+                self._owner_pitch_px = look
+                self._owner_hz = []
+                self.log_info(f"按主人录制的视角低头 {look} 像素")
             return frame
         finally:
             if resume:
@@ -2486,6 +2506,30 @@ class KiboRouteTask(AIControlMixin, BaseTask):
         finally:
             self.send_key_up("ctrl")
         self.log_info(f"贴地实验：存了 {index} 帧到 {folder}")
+
+    def _owner_pitch_tick(self, region, horizon, now):
+        """回放时按光流地平线闭环微调俯仰：4 个读数取中位，偏差 >0.04 才调，单次最多 60 像素，累计不超过 ±250。"""
+        target = OWNER_HORIZON.get(region) if vars(self).get("_owner_replay") else None
+        if target is None or horizon is None or not math.isfinite(horizon) or not 0 < horizon < 1:
+            return
+        hz = vars(self).setdefault("_owner_hz", [])
+        hz.append(horizon)
+        if len(hz) < 4 or now - vars(self).get("_owner_pitch_t", -1e9) < 4:
+            return
+        median = sorted(hz)[len(hz)//2]
+        hz.clear()
+        error = horizon_pitch_px(target) - horizon_pitch_px(median)  # 正=还要再低头
+        if abs(median - target) <= .04:
+            return
+        total = vars(self).get("_owner_pitch_px", 0)
+        step = max(-60, min(60, error))
+        step = max(-250 - total, min(250 - total, step))
+        if not step:
+            return
+        self._pitch(step)
+        self._owner_pitch_px = total + step
+        self._owner_pitch_t = now
+        self.log_info(f"视角微调 {step:+d} 像素（地平线 {median:.2f}，主人 {target:.2f}）")
 
     def _pitch(self, dy):
         """镜头俯仰相对移动，分 100 像素小步（一次太大游戏会丢弃）。正数=低头。"""
@@ -4023,6 +4067,7 @@ class KiboRouteTask(AIControlMixin, BaseTask):
             return
         self._takeoff_fail = self._takeoff_claim = self._last_landing = self._last_transfer = None
         self._owner_replay = False
+        self._owner_region = None
         self._takeoff_traps = []
         self._takeoff_bad = set()
         self._mount_params = None
@@ -4643,6 +4688,7 @@ class KiboRouteTask(AIControlMixin, BaseTask):
                     summary.maps[region].segments[seg_label] = "未到段尾"
                     if route.actions:
                         self._owner_replay = True
+                        self._owner_region = route.region
                     if not route.actions:  # 主人录制路线转换时已经避过障碍，不再按自动跑图的经验改线
                         avoid_field_obstacles(route, METERS_PER_PIXEL[region])
                     register_segment()

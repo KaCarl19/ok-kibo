@@ -121,3 +121,36 @@ class OwnerReplayTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OwnerPitchTest(unittest.TestCase):
+    def test_horizon_to_pixels(self):
+        from src.tasks.KiboRouteTask import horizon_pitch_px
+        self.assertEqual(horizon_pitch_px(.5), 0)
+        self.assertEqual(horizon_pitch_px(.375), 98)
+        self.assertLess(horizon_pitch_px(.6), 0)
+
+    def test_closed_loop_steps_toward_owner_and_caps(self):
+        from types import SimpleNamespace
+        from src.tasks.KiboRouteTask import KiboRouteTask
+        task = SimpleNamespace(_owner_replay=True, _owner_pitch_px=98, _pitch=Mock(), log_info=Mock())
+        tick = lambda h, t: KiboRouteTask._owner_pitch_tick(task, "fls", h, t)
+        for i in range(4):
+            tick(.50, 10. + i)  # 地平线还在正中：要再低头
+        task._pitch.assert_called_once_with(60)
+        self.assertEqual(task._owner_pitch_px, 158)
+        for i in range(4):
+            tick(.39, 20. + i)  # 已接近主人 0.375：不再调
+        task._pitch.assert_called_once()
+        task._owner_pitch_px = 240
+        for i in range(4):
+            tick(.6, 30. + i)
+        self.assertEqual(task._pitch.call_args.args, (10,))  # 累计不超过 250
+
+    def test_not_in_replay_does_nothing(self):
+        from types import SimpleNamespace
+        from src.tasks.KiboRouteTask import KiboRouteTask
+        task = SimpleNamespace(_owner_replay=False, _pitch=Mock(), log_info=Mock())
+        for i in range(5):
+            KiboRouteTask._owner_pitch_tick(task, "fls", .5, float(i))
+        task._pitch.assert_not_called()
