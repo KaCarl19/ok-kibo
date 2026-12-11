@@ -458,6 +458,8 @@ OWNER_HIGH_M = 60.
 OWNER_CLEAR_M = 25.
 OWNER_SETTLE_GAP_S = 10.
 OWNER_SETTLE_MAX_S = 8.
+OWNER_AIR_WALL_M = 60.     # 回放时离目标航点这么近、位置不动这么久，按空气墙处理：算到达、转头去下一个点
+OWNER_AIR_WALL_S = 4.
 OWNER_FLOOR_M = 18.        # 回放离地低于这个就补升一点（主人 2026-12-11：新芽第 2 段 13–15 米撞树，「可以往上爬升一点点」）
 OWNER_FLOOR_TARGET_M = 25.
 OWNER_FLOOR_BACK_M = 50.   # 「贴树太低」补升后飞过这么远再降回去（主人 2026-12-11：补升后记得降回去）
@@ -1518,6 +1520,11 @@ class Navigator:
             if frozen >= FROZEN_FRAMES and pushing and not static_stall and self.denied is None:
                 # 三次位置与朝向相同，清空受阻判定窗口。
                 frozen_since = now if frozen_since is None else frozen_since
+                if self.owner_actions and remaining <= OWNER_AIR_WALL_M and now - frozen_since >= OWNER_AIR_WALL_S:
+                    # 主人 2026-12-11：新芽第 3 段第 41 点一带有空气墙，「直接转头继续」——主人录制里也是到这里折返
+                    self.log("顶到空气墙（位置不动），按已到达处理，转头去下一个点")
+                    self.forward(False)
+                    return False
                 if now-frozen_since >= LOST_SECONDS:
                     return "stuck"
                 waiting_for_fix = True
