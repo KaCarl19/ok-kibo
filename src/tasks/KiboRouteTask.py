@@ -3998,6 +3998,7 @@ class KiboRouteTask(AIControlMixin, BaseTask):
             self.log_info("自动跑图会模拟键鼠：请先在任务设置里勾选「我已了解键鼠模拟的封号风险」", notify=True)
             return
         self._takeoff_fail = self._takeoff_claim = self._last_landing = self._last_transfer = None
+        self._owner_replay = False
         self._takeoff_traps = []
         self._takeoff_bad = set()
         self._mount_params = None
@@ -4573,7 +4574,11 @@ class KiboRouteTask(AIControlMixin, BaseTask):
                     book.interrupt()
                 fix = debug.sample
                 origin = (fix.region, fix.x, fix.y) if fix and fix.located else None
-                summary.backfill(self.config.get("跑完后补飞(分钟)", 20), ledgers, navigate,
+                # 主人 2026-12-10：按他录制的路线回放时不补扫（补飞会飞离他的线，实跑补飞中又被困）。
+                minutes = 0 if vars(self).get("_owner_replay") else self.config.get("跑完后补飞(分钟)", 20)
+                if not minutes and vars(self).get("_owner_replay"):
+                    self.log_info("按主人录制路线回放：不补飞")
+                summary.backfill(minutes, ledgers, navigate,
                                  lambda x, y: Waypoint(x, y, mount=flying), origin, settle)
                 if ledgers:
                     save_coverage(self._recorder.folder, ledgers)
@@ -4612,6 +4617,8 @@ class KiboRouteTask(AIControlMixin, BaseTask):
                             record_gap(i, reason)
                     self._segment_failed = segment_failed
                     summary.maps[region].segments[seg_label] = "未到段尾"
+                    if route.actions:
+                        self._owner_replay = True
                     if not route.actions:  # 主人录制路线转换时已经避过障碍，不再按自动跑图的经验改线
                         avoid_field_obstacles(route, METERS_PER_PIXEL[region])
                     register_segment()
