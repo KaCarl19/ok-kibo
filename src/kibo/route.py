@@ -130,6 +130,7 @@ def route_transfer(data, region, x, y, max_m=150, *, allowed=None, next_legal=Fa
             # 目标点本身在地图标的障碍/禁飞区里（主人手飞路线会经过这类地方）：
             # 从哪个传送点过去连线都「不合法」，不做连线校验，直接用最近的。Claude 2026-12-10
             return point
+        first = point
         while point is not None:
             if allowed((point.x, point.y), (x, y)):
                 return point
@@ -137,6 +138,9 @@ def route_transfer(data, region, x, y, max_m=150, *, allowed=None, next_legal=Fa
                 break
             data = SimpleNamespace(points=[p for p in data.points if p is not point])
             point = nearest_transfer(data, region, x, y, max_m=max_m)
+        if into_obstacle:
+            # 主人手飞路线：附近传送点到这里的直线都穿过地图障碍，仍用最近的（之后照主人的线飞）
+            return first
     return None
 
 

@@ -193,7 +193,8 @@ class TransferIntoObstacleTest(unittest.TestCase):
             self.assertIs(route_mod.route_transfer(data, "fls", 0., 0., allowed=blocked_everywhere, into_obstacle=True), point)
             self.assertIsNone(route_mod.route_transfer(data, "fls", 0., 0., allowed=blocked_everywhere))
             start_ok_edge_bad = lambda a, b: a == b
-            self.assertIsNone(route_mod.route_transfer(data, "fls", 0., 0., allowed=start_ok_edge_bad, into_obstacle=True))
+            self.assertIs(route_mod.route_transfer(data, "fls", 0., 0., allowed=start_ok_edge_bad, into_obstacle=True), point)
+            self.assertIsNone(route_mod.route_transfer(data, "fls", 0., 0., allowed=start_ok_edge_bad))
 
 if __name__ == "__main__":
     unittest.main()
