@@ -1875,6 +1875,14 @@ class Navigator:
                         self.takeoff_pending = True
                     self.unmounted_since = None
                 else:
+                    if self.owner_actions and failures == 1 and not predicted:
+                        # 主人 2026-12-11：这里是误判，能直接继续。回放第一次判受阻不退回、不标记，
+                        # 接着往前飞；真卡住的话几秒后第二次判定再按 L2 脱困。Claude
+                        self.log("回放：位置几秒没动，先继续往前飞，不退回")
+                        self.forward(True)
+                        history.clear()
+                        anchor = window = pin = slip_since = None
+                        continue
                     self.forward(False)
                     kind = "L1" if failures == 1 else "L2"
                     self.route_event(kind, route.region, x, y)
