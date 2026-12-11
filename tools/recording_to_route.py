@@ -133,6 +133,22 @@ def safe_pieces(points, scale, allowed, min_points=3):
     return pieces
 
 
+def despike(line, scale, min_m=20.):
+    """去掉「出去又折回来」的尖角点（主人手飞没有这种线，多为转换时拼接产生）。"""
+    out = list(line)
+    changed = True
+    while changed and len(out) >= 3:
+        changed = False
+        for i in range(1, len(out) - 1):
+            a, b, c = out[i - 1], out[i], out[i + 1]
+            ab, bc = math.dist(a, b), math.dist(b, c)
+            if min(ab, bc) * scale > min_m and math.dist(a, c) < .3 * min(ab, bc):
+                del out[i]
+                changed = True
+                break
+    return out
+
+
 def convert(recording, track, folder, spurs=False):
     route = Route.load(recording)
     metadata = json.loads(track.read_text(encoding="utf8"))
@@ -165,6 +181,8 @@ def convert(recording, track, folder, spurs=False):
     else:
         # 主人 2026-12-10：路线只按他飞的线，不加突出去的折返直线（会扎进建筑区）
         before = after = sum(1 for h in habitats if nearest(lines, h)[0] * scale <= 82)
+    if not spurs:
+        lines = [despike(line, scale) for line in lines]
     keys_file = Path(str(recording)).with_suffix(".keys.json")
     actions = []
     if keys_file.is_file():
