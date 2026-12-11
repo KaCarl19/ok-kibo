@@ -468,6 +468,7 @@ OWNER_HIGH_M = 60.
 OWNER_CLEAR_M = 25.
 OWNER_SETTLE_GAP_S = 10.
 OWNER_SETTLE_MAX_S = 8.
+OWNER_SETTLE_STEP_S = 2.    # 「偏高」一次最多降这么久
 OWNER_WALL_LIFT_S = 2.     # 回放顶住不动时往上抬升的秒数
 OWNER_WALL_LIFTS = 3       # 同一航点最多抬几次
 OWNER_LOST_RESTART_S = 12.  # 回放丢定位这么久才重启定位线程
@@ -1036,7 +1037,8 @@ def owner_actions_for(route, near_px=150.):
     for a in actions:
         xy = float(a["x"]), float(a["y"])
         s, d, k = _project(path, cum, xy, last_k)
-        if d > near_px:
+        # 爬升放宽到 2 倍：去掉云里航点后线被拉直，弗利斯第 5 段有 3 次爬升离线 46–68 米被丢，下降却都留着（净下降多 2 秒）
+        if d > (2 * near_px if a.get("key") == "up" else near_px):
             continue
         s = max(s, last_s)
         out.append({**a, "_s": s})
@@ -1460,7 +1462,7 @@ class Navigator:
                 continue
             advancing = self.forward_held() if self.forward_held else bool(history)
             # 前兆只在「估计已经不低」时才下压，防止雪地等误报把坐骑一路压到地面。Claude 2026-12-08
-            if (severity == 1 and valid and not self.takeoff_pending and advancing
+            if (severity == 1 and valid and not self.owner_actions and not self.takeoff_pending and advancing
                     and (self.flight is None or self.flight.height >= self.flight.target)
                     and now >= max(self.climb_grace,warning_ready)):
                 self._descend(.5, lagged=True)
@@ -2191,7 +2193,9 @@ class Navigator:
             self.forward(True)
         else:
             self.forward(True)
-            self._descend(duration)
+            # 主人按 Ctrl 时一直按着 W（两张图 152 次里 151 次）：边飞边降，不是停下垂直降。
+            # 之前走的是悬停下降，同样的秒数在原地就降完了，主人滑过去的树/石头回放会撞上（审查 2026-12-11）。Claude
+            self._descend(duration, cruise=True)
         self.log(f"照主人录制{'原地' if a['key']=='up' and a.get('hover') else ''}"
                  f"{'爬升' if a['key']=='up' else '下降'} {duration:.1f} 秒（{j+1}/{len(actions)}）")
         return True
@@ -2211,7 +2215,8 @@ class Navigator:
         if self._owner_key_ahead(scale):  # 前方 60 米内有主人任何按键（爬升或下降）就交给主人
             return False
         floor = max(OWNER_CLEAR_M, owner or 0.)  # 降到主人这里的高度，不一律降到 25 米（否则马上又补升）
-        seconds = max(.3, min(OWNER_SETTLE_MAX_S, (median - floor) / max(1., flight.down)))
+        # 一次最多降 2 秒，隔 10 秒再按新读数接着降：单个偏高读数一口气降 5 秒曾把人压到废墟地面（04:30 新芽第 1 段）
+        seconds = max(.3, min(OWNER_SETTLE_STEP_S, (median - floor) / max(1., flight.down)))
         self.owner_settle_t = now
         self.owner_settles = getattr(self, "owner_settles", 0) + 1
         self._owner_forget_height()
@@ -2285,7 +2290,7 @@ class Navigator:
 
     def _owner_wall_lift(self, scale):
         """回放顶住不动（主人 2026-12-11：「这里卡住了，这里需要往上抬升」）：按着前进往上抬 2 秒翻过去，
-        飞过 50 米后由 _owner_lift_back 降回。同一航点最多 3 次，之后交给原有脱困。"""
+        同一航点最多 3 次，之后交给原有脱困。"""
         flight = self.flight
         if not flight:
             return False
@@ -2295,9 +2300,7 @@ class Navigator:
             return False
         self.owner_wall_lifts = (key, count + 1)
         self.owner_wall_t = self.clock()
-        back = getattr(self, "owner_floor_back", None)
-        total = OWNER_WALL_LIFT_S * flight.up + (back[1] if back else 0.)
-        self.owner_floor_back = (self.owner_progress + OWNER_FLOOR_BACK_M / scale, total)
+        # 顶住时抬的高度不记「要降回」：降回去就是回到刚才撞上的高度（审查 2026-12-11）
         self._owner_forget_height()
         self.log(f"回放：顶住不动，往上抬升 {OWNER_WALL_LIFT_S:.0f} 秒再继续（第 {count + 1} 次）")
         self.forward(True)

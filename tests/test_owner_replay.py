@@ -61,7 +61,7 @@ class OwnerReplayTest(unittest.TestCase):
         n.flight = SimpleNamespace(visual_median=108., down=8., visual_epoch=0)
         n.clock = Mock(return_value=100.)
         self.assertTrue(n._owner_settle(1.))
-        n._descend.assert_called_once_with(8.)
+        n._descend.assert_called_once_with(2.)  # 一次最多降 2 秒
         self.assertEqual(n.forward.call_args_list[-1].args, (True,))
         self.assertIsNone(n.flight.visual_median)
         self.assertEqual(n.flight.visual_epoch, 2)  # 降前降后各作废一次
@@ -90,7 +90,7 @@ class OwnerReplayTest(unittest.TestCase):
         n = self.nav([{"x": 0, "y": 0, "key": "down", "dur": .75}])
         self.assertTrue(n._owner_step(0, 0, 1.))
         n.forward.assert_called_with(True)
-        n._descend.assert_called_once_with(.75)
+        n._descend.assert_called_once_with(.75, cruise=True)
 
     def test_route_roundtrip_keeps_actions(self):
         import tempfile, os
