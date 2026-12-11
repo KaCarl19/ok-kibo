@@ -5,8 +5,36 @@
   "arrive_m": 10.0,
   "waypoints": [
     {
+      "x": 1692.0,
+      "y": 2540.0,
+      "scan": true,
+      "stroke_start": false,
+      "mount": false
+    },
+    {
+      "x": 1714.0,
+      "y": 2592.0,
+      "scan": true,
+      "stroke_start": false,
+      "mount": false
+    },
+    {
+      "x": 1834.0,
+      "y": 2644.0,
+      "scan": true,
+      "stroke_start": false,
+      "mount": false
+    },
+    {
       "x": 1929.0,
       "y": 2790.0,
+      "scan": true,
+      "stroke_start": false,
+      "mount": false
+    },
+    {
+      "x": 2024.0,
+      "y": 2936.0,
       "scan": true,
       "stroke_start": false,
       "mount": false
@@ -27,6 +55,14 @@
     }
   ],
   "actions": [
+    {
+      "x": 1698.0,
+      "y": 2558.0,
+      "key": "up",
+      "dur": 0.5,
+      "hover": false,
+      "t": 1106.36
+    },
     {
       "x": 1908.0,
       "y": 2772.0,
@@ -53,6 +89,11 @@
     }
   ],
   "heights": [
+    {
+      "x": 1840.0,
+      "y": 2652.0,
+      "m": 41.9
+    },
     {
       "x": 1876.0,
       "y": 2708.0,

@@ -133,23 +133,26 @@ def safe_pieces(points, scale, allowed, min_points=3):
     return pieces
 
 
-def despike(line, scale, min_m=20.):
-    """去掉「出去又折回来」的尖角点（主人手飞没有这种线，多为转换时拼接产生）。"""
+def despike(line, scale, min_m=20., track=(), keep_m=15.):
+    """去掉「出去又折回来」的尖角点——只去主人轨迹 15 米外的（转换拼接产生的假尖角）。
+    主人真飞过的往返要保留：反复删尖端会把整段往返吃掉，只剩一条穿过风车的捷径直线
+    （实跑 2026-12-10 弗利斯第 2 段 (2660,2106)→(2844,2336) 连撞两次）。"""
     out = list(line)
+    flown = lambda p: any(math.dist(p, q) * scale <= keep_m for q in track)
     changed = True
     while changed and len(out) >= 3:
         changed = False
         for i in range(1, len(out) - 1):
             a, b, c = out[i - 1], out[i], out[i + 1]
             ab, bc = math.dist(a, b), math.dist(b, c)
-            if min(ab, bc) * scale > min_m and math.dist(a, c) < .3 * min(ab, bc):
+            if min(ab, bc) * scale > min_m and math.dist(a, c) < .3 * min(ab, bc) and not flown(b):
                 del out[i]
                 changed = True
                 break
     return out
 
 
-def convert(recording, track, folder, spurs=False):
+def convert(recording, track, folder, spurs=False, detour=False):
     route = Route.load(recording)
     metadata = json.loads(track.read_text(encoding="utf8"))
     scale = float(metadata["m_per_px"])
@@ -172,8 +175,12 @@ def convert(recording, track, folder, spurs=False):
             continue
         stroke[0] = replace(stroke[0], stroke_start=True)
         segment = Route(route.name, route.region, stroke)
-        avoid_field_obstacles(segment, scale)
-        for piece in safe_pieces(segment.waypoints, scale, allowed):
+        # 不再按自动跑图积累的障碍点绕行：绕行点不在主人轨迹上，最远偏 100 米，反而撞进风车/石墙
+        # （实跑 2026-12-10 弗利斯第 2 段）。主人飞过的线就是能飞的线。Claude
+        # 默认完全照主人飞的线：地图标的建筑/悬崖区他实际飞过，按地图绕行会偏到 100 米外撞上真障碍
+        # （实跑 2026-12-10 弗利斯第 2 段）。--detour 保留旧的逐边绕行。Claude
+        pieces = safe_pieces(segment.waypoints, scale, allowed) if detour else [segment.waypoints]
+        for piece in pieces:
             lines.append([(p.x, p.y) for p in piece])
     habitats = [(p.x, p.y) for p in susu.load().points if p.region == route.region and p.category == "kiboHabitat"]
     if spurs:
@@ -182,7 +189,8 @@ def convert(recording, track, folder, spurs=False):
         # 主人 2026-12-10：路线只按他飞的线，不加突出去的折返直线（会扎进建筑区）
         before = after = sum(1 for h in habitats if nearest(lines, h)[0] * scale <= 82)
     if not spurs:
-        lines = [despike(line, scale) for line in lines]
+        flown = [(s["x"], s["y"]) for s in metadata.get("samples", []) if s.get("located")]
+        lines = [despike(line, scale, track=flown) for line in lines]
     keys_file = Path(str(recording)).with_suffix(".keys.json")
     actions = []
     if keys_file.is_file():
@@ -205,8 +213,9 @@ def main():
     parser.add_argument("--track", type=Path, help="配套轨迹，默认读取同名 .track.json")
     parser.add_argument("--output", "--output-dir", required=True, type=Path, help="输出文件夹")
     parser.add_argument("--spurs", action="store_true", help="给漏扫群落加短折返线（默认不加，只按手飞的线）")
+    parser.add_argument("--detour", action="store_true", help="按地图障碍逐边绕行（默认不绕，完全照手飞的线）")
     args = parser.parse_args()
-    convert(args.recording, args.track or args.recording.with_suffix(".track.json"), args.output, args.spurs)
+    convert(args.recording, args.track or args.recording.with_suffix(".track.json"), args.output, args.spurs, args.detour)
 
 
 if __name__ == "__main__":
