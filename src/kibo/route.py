@@ -115,6 +115,7 @@ def route_transfer(data, region, x, y, max_m=150, *, allowed=None, next_legal=Fa
     from src.kibo.no_go import zones
     from src.kibo.teleport import nearest_transfer, METERS_PER_PIXEL
 
+    original = data
     areas = zones(region, METERS_PER_PIXEL[region])
     if areas:
         points = [p for p in data.points if p.region == region and p.category == "transfer"
@@ -141,6 +142,9 @@ def route_transfer(data, region, x, y, max_m=150, *, allowed=None, next_legal=Fa
         if into_obstacle:
             # 主人手飞路线：附近传送点到这里的直线都穿过地图障碍，仍用最近的（之后照主人的线飞）
             return first
+    if into_obstacle:
+        # 连线穿城区的传送点全被排除时（实跑 2026-12-11 新芽第 2 段第 62 点）仍用最近的
+        return nearest_transfer(original, region, x, y, max_m=max_m)
     return None
 
 
