@@ -468,6 +468,9 @@ OWNER_HIGH_M = 60.
 OWNER_CLEAR_M = 25.
 OWNER_SETTLE_GAP_S = 10.
 OWNER_SETTLE_MAX_S = 8.
+OWNER_WALL_LIFT_S = 2.     # 回放顶住不动时往上抬升的秒数
+OWNER_WALL_LIFTS = 3       # 同一航点最多抬几次
+OWNER_WALL_GAP_S = 4.      # 两次抬升至少隔这么久
 OWNER_ON_LINE_M = 40.      # 回放：离主人折线这么近才照主人升降
 OWNER_PASS_M = 10.         # 回放：离航点 10 米内算通过（主人 2026-12-11）
 OWNER_PASS_AHEAD_M = 30.   # 已越过航点（朝下一个点那侧）且 30 米内也算通过，不绕回来
@@ -1538,6 +1541,12 @@ class Navigator:
                     self.log("顶到空气墙（位置不动），按已到达处理，转头去下一个点")
                     self.forward(False)
                     return False
+                if (self.owner_actions and now - frozen_since >= OWNER_AIR_WALL_S
+                        and now - getattr(self, "owner_wall_t", -1e9) >= OWNER_WALL_GAP_S and self._owner_wall_lift(scale)):
+                    frozen, last_raw, frozen_since = 0, None, None
+                    history.clear()
+                    anchor = window = None
+                    continue
                 if now-frozen_since >= LOST_SECONDS:
                     return "stuck"
                 waiting_for_fix = True
@@ -1880,6 +1889,10 @@ class Navigator:
                         # 接着往前飞；真卡住的话几秒后第二次判定再按 L2 脱困。Claude
                         self.log("回放：位置几秒没动，先继续往前飞，不退回")
                         self.forward(True)
+                        history.clear()
+                        anchor = window = pin = slip_since = None
+                        continue
+                    if self.owner_actions and failures == 2 and not predicted and self._owner_wall_lift(scale):
                         history.clear()
                         anchor = window = pin = slip_since = None
                         continue
@@ -2250,6 +2263,29 @@ class Navigator:
         self.forward(True)
         self._climb(seconds)
         self._owner_forget_height()  # 升的过程中读数不准，升完再作废一次
+        return True
+
+    def _owner_wall_lift(self, scale):
+        """回放顶住不动（主人 2026-12-11：「这里卡住了，这里需要往上抬升」）：按着前进往上抬 2 秒翻过去，
+        飞过 50 米后由 _owner_lift_back 降回。同一航点最多 3 次，之后交给原有脱困。"""
+        flight = self.flight
+        if not flight:
+            return False
+        key = getattr(self, "remaining_index", None)
+        count = self.owner_wall_lifts[1] if getattr(self, "owner_wall_lifts", (None, 0))[0] == key else 0
+        if count >= OWNER_WALL_LIFTS:
+            return False
+        self.owner_wall_lifts = (key, count + 1)
+        self.owner_wall_t = self.clock()
+        back = getattr(self, "owner_floor_back", None)
+        total = OWNER_WALL_LIFT_S * flight.up + (back[1] if back else 0.)
+        self.owner_floor_back = (self.owner_progress + OWNER_FLOOR_BACK_M / scale, total)
+        self._owner_forget_height()
+        self.log(f"回放：顶住不动，往上抬升 {OWNER_WALL_LIFT_S:.0f} 秒再继续（第 {count + 1} 次）")
+        self.forward(True)
+        self._climb(OWNER_WALL_LIFT_S)
+        self.forward(True)
+        self._owner_forget_height()
         return True
 
     def _owner_lift_back(self, scale):
