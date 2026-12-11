@@ -810,16 +810,17 @@ class KiboRouteTask(AIControlMixin, BaseTask):
         readings.append(reading.meters)
         self._vh_log = readings[-20:]
         if isinstance(flight, FlightHeight):
-            if getattr(self, "_vh_epoch", 0) != flight.visual_epoch:  # 回放刚下降过，旧读数作废
-                self._vh_epoch = flight.visual_epoch
-                self._vh_log = self._vh_log[-1:]
-            recent = sorted(self._vh_log[-10:])
-            flight.visual_median = recent[len(recent)//2] if len(recent) >= 6 else None
             ground_time = flight.ground_time
             if getattr(self, "_vh_ground", None) != ground_time:  # 触地后重新累计
                 self._vh_ground = ground_time
                 self._vh_log = self._vh_log[-1:]
                 flight.visual_high = False
+            if getattr(self, "_vh_epoch", 0) != flight.visual_epoch:  # 回放起飞/按键/下降后，旧读数作废
+                self._vh_epoch = flight.visual_epoch
+                self._vh_log = self._vh_log[-1:]
+            recent = sorted(self._vh_log[-10:])
+            # 先清旧读数再算中位（审查 2026-12-10：顺序反了会在传送起飞后沿用上一段 100 米的旧中位）
+            flight.visual_median = recent[len(recent)//2] if len(recent) >= 6 else None
             ordered = sorted(self._vh_log)
             high = len(ordered) >= 8 and ordered[len(ordered)//2] >= 95
             if high and not flight.visual_high:

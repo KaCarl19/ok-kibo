@@ -440,6 +440,7 @@ OWNER_HIGH_M = 60.
 OWNER_CLEAR_M = 25.
 OWNER_SETTLE_GAP_S = 12.
 OWNER_SETTLE_MAX_S = 4.
+OWNER_SETTLE_LIMIT = 3  # 两次主人爬升之间最多补降几次（读数偏高时防止一路降到地面）
 PROBE_RETURN_MARGIN_M = 10.
 LEVEL_M = 12.
 ROCK_MARGIN_M = 15.
@@ -1586,6 +1587,8 @@ class Navigator:
                     # 主人起飞只原地爬约 1.4 秒（~11 米），之后的升降全按录制回放。
                     self.flight.floor_pending = self.flight.floor = self.flight.hit_floor = 0.
                     takeoff_goal = OWNER_TAKEOFF_M
+                    self._owner_forget_height()
+                    self.owner_settles = 0
                     duration = max(0., self.flight.raw_goal(takeoff_goal) - self.flight.height) / self.flight.up
                 elif self.flight:
                     takeoff_goal = self.flight.target
@@ -2052,6 +2055,9 @@ class Navigator:
         j = self.owner_index
         a = actions[j]
         self.owner_index = j + 1
+        self._owner_forget_height()
+        if a["key"] == "up":
+            self.owner_settles = 0
         duration = max(.05, min(8., float(a["dur"])))
         if a["key"] == "up":
             hover = bool(a.get("hover"))
@@ -2074,19 +2080,29 @@ class Navigator:
         now = self.clock()
         if now - getattr(self, "owner_settle_t", -1e9) < OWNER_SETTLE_GAP_S:
             return False
+        if getattr(self, "owner_settles", 0) >= OWNER_SETTLE_LIMIT:
+            return False
         actions = self.owner_actions or []
-        ahead = 60. / scale
-        if any(a["key"] == "up" and a["_s"] <= self.owner_progress + ahead
-               for a in actions[self.owner_index:self.owner_index + 3]):
+        limit = self.owner_progress + 60. / scale
+        for a in actions[self.owner_index:]:  # 前方 60 米内有主人任何按键（爬升或下降）就交给主人
+            if a["_s"] > limit:
+                break
             return False
         seconds = max(.3, min(OWNER_SETTLE_MAX_S, (median - OWNER_CLEAR_M) / max(1., flight.down)))
         self.owner_settle_t = now
-        flight.visual_median = None
-        flight.visual_epoch = getattr(flight, "visual_epoch", 0) + 1
+        self.owner_settles = getattr(self, "owner_settles", 0) + 1
+        self._owner_forget_height()
         self.log(f"视觉测高 {median:.0f} 米偏高（主人贴地飞），下降 {seconds:.1f} 秒")
-        self._descend(seconds)
         self.forward(True)
+        self._descend(seconds)
         return True
+
+    def _owner_forget_height(self):
+        """高度刚变过（起飞、主人按键、补降）：旧视觉读数作废，等新读数。"""
+        flight = getattr(self, "flight", None)
+        if flight:
+            flight.visual_median = None
+            flight.visual_epoch = getattr(flight, "visual_epoch", 0) + 1
 
     def taboo_rows(self, now):
         return [dict(x=z.xy[0], y=z.xy[1], radius_m=self.taboo.radius_m,
