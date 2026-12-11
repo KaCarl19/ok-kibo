@@ -166,9 +166,10 @@ def convert(recording, track, folder, spurs=False, detour=False):
         # 手飞常从城里/建筑旁的传送点起步（fls 第二张图首点在城区）：首尾落在障碍或禁飞区的点去掉，
         # 自动跑图会传送到最近的合法传送点再接上这条线。Claude 2026-12-10
         stroke = list(stroke)
-        while stroke and not allowed((stroke[0].x, stroke[0].y), (stroke[0].x, stroke[0].y)):
+        # 不绕行时保留主人整笔（主人 2026-12-11：去掉首点后起点离主人用的传送点 99 米，「传送点过远」）
+        while detour and stroke and not allowed((stroke[0].x, stroke[0].y), (stroke[0].x, stroke[0].y)):
             stroke.pop(0)
-        while stroke and not allowed((stroke[-1].x, stroke[-1].y), (stroke[-1].x, stroke[-1].y)):
+        while detour and stroke and not allowed((stroke[-1].x, stroke[-1].y), (stroke[-1].x, stroke[-1].y)):
             stroke.pop()
         if len(stroke) < 3:
             print(f"一笔几乎全在障碍/禁飞区内，跳过（{len(stroke)} 点）")

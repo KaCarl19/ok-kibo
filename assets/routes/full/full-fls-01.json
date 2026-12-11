@@ -5,6 +5,27 @@
   "arrive_m": 10.0,
   "waypoints": [
     {
+      "x": 5128.0,
+      "y": 6436.0,
+      "scan": true,
+      "stroke_start": false,
+      "mount": false
+    },
+    {
+      "x": 5108.0,
+      "y": 6394.0,
+      "scan": true,
+      "stroke_start": false,
+      "mount": false
+    },
+    {
+      "x": 4982.0,
+      "y": 6404.0,
+      "scan": true,
+      "stroke_start": false,
+      "mount": false
+    },
+    {
       "x": 4811.0,
       "y": 6465.0,
       "scan": true,
@@ -916,6 +937,14 @@
     }
   ],
   "actions": [
+    {
+      "x": 5128.0,
+      "y": 6436.0,
+      "key": "up",
+      "dur": 1.19,
+      "hover": true,
+      "t": 6.86
+    },
     {
       "x": 4330.0,
       "y": 6578.0,

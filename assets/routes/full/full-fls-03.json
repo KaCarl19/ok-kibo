@@ -73,6 +73,13 @@
       "scan": true,
       "stroke_start": false,
       "mount": false
+    },
+    {
+      "x": 3298.0,
+      "y": 4280.0,
+      "scan": true,
+      "stroke_start": false,
+      "mount": false
     }
   ],
   "actions": [

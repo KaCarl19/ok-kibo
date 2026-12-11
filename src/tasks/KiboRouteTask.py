@@ -3070,14 +3070,17 @@ class KiboRouteTask(AIControlMixin, BaseTask):
             frame = self.next_frame()
         if frame is None:
             return False
-        from src.kibo.teleport import map_header
-        def read(left, right, bottom):
-            boxes = self.ocr(left, 0, right, bottom, frame=frame) or ()
+        from src.kibo.teleport import map_header, normalized_title
+        def read(left, right, bottom, top=0):
+            boxes = self.ocr(left, top, right, bottom, frame=frame) or ()
             if debug := getattr(self, "_debug", None):
                 debug.note_boxes(frame, self.executor._last_frame_time, hint_boxes(boxes))
             return "".join(b.name for b in boxes)
         title = read(0, .25, .085)
-        return map_header(title, "") or map_header(title, read(.68, 1., .17))
+        if map_header(title, "") or map_header(title, read(.68, 1., .17)):
+            return True
+        # 左上标题压在地图花纹上常认错（实跑 2026-12-11 读成「ü除地含」）；右下「世界地图」按钮底色稳定，再认一次
+        return "世界地图" in normalized_title(read(.84, 1., 1., top=.88))
 
     def _hover_descend(self, seconds):
         """巡航中降高度：先松前进再按 Ctrl。按住前进时 Ctrl 几乎不降（2026-12-08 截图），积分却照扣，
