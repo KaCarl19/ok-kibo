@@ -53,7 +53,7 @@ class OwnerReplayTest(unittest.TestCase):
         n._descend.assert_called_once_with(8.)
         self.assertEqual(n.forward.call_args_list[-1].args, (True,))
         self.assertIsNone(n.flight.visual_median)
-        self.assertEqual(n.flight.visual_epoch, 1)
+        self.assertEqual(n.flight.visual_epoch, 2)  # 降前降后各作废一次
         n.flight.visual_median = 108.
         self.assertFalse(n._owner_settle(1.))  # 10 秒冷却
         n.clock.return_value = 120.
@@ -146,14 +146,15 @@ class OwnerHeightTest(unittest.TestCase):
         from src.kibo.route import owner_heights_for, owner_height_at
         route = Route("t", "fls", [Waypoint(0, 0), Waypoint(1000, 0)],
                       actions=[{"x": 900, "y": 0, "key": "up", "dur": 1.}],
-                      heights=[{"x": 100, "y": 5, "m": 50.}, {"x": 120, "y": 0, "m": 45.},
-                               {"x": 400, "y": 0, "m": 12.}])
+                      heights=[{"x": 100, "y": 5, "m": 50.}, {"x": 110, "y": 0, "m": 45.},
+                               {"x": 120, "y": 0, "m": 55.}, {"x": 400, "y": 0, "m": 12.}])
         hs = owner_heights_for(route)
-        self.assertEqual([round(s) for s, _ in hs], [100, 120, 400])
-        self.assertEqual(owner_height_at(hs, 90., 1.), 50.)
-        self.assertIsNone(owner_height_at(hs, 380., 1.))  # 只有 1 个读数
+        self.assertEqual([round(s) for s, _ in hs], [100, 110, 120, 400])
+        self.assertEqual(owner_height_at(hs, 100., 1.), 50.)  # 中位
+        self.assertIsNone(owner_height_at(hs, 380., 1.))  # 少于 3 个读数
         n = Navigator.__new__(Navigator)
-        n.owner_heights, n.owner_progress = hs, 90.
+        n.owner_heights, n.owner_progress = hs, 100.
+        n.owner_actions, n.owner_index = [{"_s": 900., "key": "up"}], 0
         n.flight = SimpleNamespace(visual_recent=(99., 20.), up=10., visual_median=None, visual_epoch=0)
         n.clock = Mock(return_value=100.)
         n.forward, n.log, n._climb = Mock(), Mock(), Mock()
@@ -171,7 +172,7 @@ class OwnerHeightTest(unittest.TestCase):
         from types import SimpleNamespace
         from src.kibo.route import owner_heights_for
         n = OwnerReplayTest.nav(None, [{"x": 900, "y": 0, "key": "up", "dur": 1.}], points=((0, 0), (1000, 0)))
-        n.owner_heights = [(90., 60.), (100., 64.)]
+        n.owner_heights = [(90., 60.), (95., 62.), (100., 64.)]
         n.flight = SimpleNamespace(visual_median=80., down=8., visual_epoch=0)
         n.clock = Mock(return_value=100.)
         n.owner_progress = 90.

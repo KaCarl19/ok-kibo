@@ -449,6 +449,7 @@ OWNER_CLIMB_GAP_M = 15.   # 比主人低这么多就补升
 OWNER_CLIMB_MAX_S = 3.
 OWNER_CLIMB_GAP_S = 8.
 OWNER_VISUAL_FRESH_S = 6.
+OWNER_LIFT_LIMIT = 3  # 两次主人爬升之间最多补升几次
 OWNER_SETTLE_LIMIT = 6  # 两次主人爬升之间最多补降几次（读数偏高时防止一路降到地面）
 PROBE_RETURN_MARGIN_M = 10.
 LEVEL_M = 12.
@@ -1022,13 +1023,13 @@ def owner_heights_for(route, near_px=150.):
     return sorted(out)
 
 
-def owner_height_at(heights, progress, scale, behind_m=20., ahead_m=60.):
-    """当前里程附近（后 20 米到前 60 米）主人离地读数的 70% 分位；少于 2 个读数返回 None。"""
+def owner_height_at(heights, progress, scale, behind_m=25., ahead_m=35.):
+    """当前里程附近（后 25 米到前 35 米）主人离地读数的中位；少于 3 个读数返回 None（单个读数噪声大，审查 2026-12-10）。"""
     lo, hi = progress - behind_m / scale, progress + ahead_m / scale
     near = sorted(m for s, m in heights if lo <= s <= hi)
-    if len(near) < 2:
+    if len(near) < 3:
         return None
-    return near[min(len(near) - 1, int(len(near) * .7))]
+    return near[len(near) // 2]
 
 
 class Navigator:
@@ -1628,7 +1629,7 @@ class Navigator:
                     self.flight.floor_pending = self.flight.floor = self.flight.hit_floor = 0.
                     takeoff_goal = OWNER_TAKEOFF_M
                     self._owner_forget_height()
-                    self.owner_settles = 0
+                    self.owner_settles = self.owner_lifts = 0
                     duration = max(0., self.flight.raw_goal(takeoff_goal) - self.flight.height) / self.flight.up
                 elif self.flight:
                     takeoff_goal = self.flight.target
@@ -2074,19 +2075,9 @@ class Navigator:
         里程按当前航点附近的折线投影算，不要求离主人原轨迹 15 米内（航线化简后常偏 20 米以上，实跑漏掉大半）。
         落后太多（>80 米）的旧动作跳过。返回是否执行了动作。"""
         actions = self.owner_actions
+        here = self._owner_track(x, y)
         if self.owner_index >= len(actions):
             return False
-        path = self.owner_path
-        if path is None:
-            path = [(w.x, w.y) for w in self.owner_route.waypoints]
-            cum = [0.]
-            for a, b in zip(path, path[1:]):
-                cum.append(cum[-1] + math.dist(a, b))
-            self.owner_path, self.owner_cum = path, cum
-        idx = getattr(self, "remaining_index", 0) or 0
-        here, _, _ = _project(self.owner_path, self.owner_cum, (x, y), idx - 2, idx + 2)
-        here = max(here, self.owner_progress)
-        self.owner_progress = here
         lead, stale = lead_m / scale, stale_m / scale
         while self.owner_index < len(actions) and actions[self.owner_index]["_s"] < here - stale:
             self.owner_index += 1
@@ -2100,7 +2091,7 @@ class Navigator:
         self.owner_index = j + 1
         self._owner_forget_height()
         if a["key"] == "up":
-            self.owner_settles = 0
+            self.owner_settles = self.owner_lifts = 0
         duration = max(.05, min(8., float(a["dur"])))
         if a["key"] == "up":
             hover = bool(a.get("hover"))
@@ -2126,20 +2117,37 @@ class Navigator:
             return False
         if getattr(self, "owner_settles", 0) >= OWNER_SETTLE_LIMIT:
             return False
-        actions = self.owner_actions or []
-        limit = self.owner_progress + 60. / scale
-        for a in actions[self.owner_index:]:  # 前方 60 米内有主人任何按键（爬升或下降）就交给主人
-            if a["_s"] > limit:
-                break
+        if self._owner_key_ahead(scale):  # 前方 60 米内有主人任何按键（爬升或下降）就交给主人
             return False
-        seconds = max(.3, min(OWNER_SETTLE_MAX_S, (median - OWNER_CLEAR_M) / max(1., flight.down)))
+        floor = max(OWNER_CLEAR_M, owner or 0.)  # 降到主人这里的高度，不一律降到 25 米（否则马上又补升）
+        seconds = max(.3, min(OWNER_SETTLE_MAX_S, (median - floor) / max(1., flight.down)))
         self.owner_settle_t = now
         self.owner_settles = getattr(self, "owner_settles", 0) + 1
         self._owner_forget_height()
         self.log(f"视觉测高 {median:.0f} 米偏高（主人贴地飞），下降 {seconds:.1f} 秒")
         self.forward(True)
         self._descend(seconds)
+        self._owner_forget_height()
         return True
+
+    def _owner_track(self, x, y):
+        """按当前位置更新沿路线里程（单调不倒退）。主人最后一个按键之后也要继续更新（审查 2026-12-10）。"""
+        if self.owner_path is None:
+            path = [(w.x, w.y) for w in self.owner_route.waypoints]
+            cum = [0.]
+            for a, b in zip(path, path[1:]):
+                cum.append(cum[-1] + math.dist(a, b))
+            self.owner_path, self.owner_cum = path, cum
+        idx = getattr(self, "remaining_index", 0) or 0
+        here, _, _ = _project(self.owner_path, self.owner_cum, (x, y), idx - 2, idx + 2)
+        self.owner_progress = max(here, self.owner_progress)
+        return self.owner_progress
+
+    def _owner_key_ahead(self, scale, ahead_m=60.):
+        limit = self.owner_progress + ahead_m / scale
+        for a in (self.owner_actions or [])[self.owner_index:]:
+            return a["_s"] <= limit
+        return False
 
     def _owner_lift(self, scale):
         """主人在这一带飞得比我们高 15 米以上（录制画面测得）且最近视觉测高新鲜：提前补升。
@@ -2153,15 +2161,19 @@ class Navigator:
         stamp, current = recent
         if now - stamp > OWNER_VISUAL_FRESH_S or now - getattr(self, "owner_lift_t", -1e9) < OWNER_CLIMB_GAP_S:
             return False
+        if getattr(self, "owner_lifts", 0) >= OWNER_LIFT_LIMIT or self._owner_key_ahead(scale):
+            return False  # 前方有主人按键就交给主人，免得补升后再照录制爬一遍
         owner = owner_height_at(heights, self.owner_progress, scale)
         if owner is None or owner - current < OWNER_CLIMB_GAP_M:
             return False
         seconds = max(.3, min(OWNER_CLIMB_MAX_S, (owner - current) / max(1., flight.up)))
         self.owner_lift_t = now
+        self.owner_lifts = getattr(self, "owner_lifts", 0) + 1
         self._owner_forget_height()
         self.log(f"视觉测高 {current:.0f} 米，主人这里约 {owner:.0f} 米，补升 {seconds:.1f} 秒")
         self.forward(True)
         self._climb(seconds)
+        self._owner_forget_height()  # 升的过程中读数不准，升完再作废一次
         return True
 
     def _owner_forget_height(self):
