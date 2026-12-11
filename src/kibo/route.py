@@ -460,6 +460,7 @@ OWNER_SETTLE_GAP_S = 10.
 OWNER_SETTLE_MAX_S = 8.
 OWNER_FLOOR_M = 18.        # 回放离地低于这个就补升一点（主人 2026-12-11：新芽第 2 段 13–15 米撞树，「可以往上爬升一点点」）
 OWNER_FLOOR_TARGET_M = 25.
+OWNER_FLOOR_BACK_M = 50.   # 「贴树太低」补升后飞过这么远再降回去（主人 2026-12-11：补升后记得降回去）
 OWNER_CLIMB_GAP_M = 15.   # 比主人低这么多就补升
 OWNER_CLIMB_MAX_S = 3.
 OWNER_CLIMB_GAP_S = 8.
@@ -1645,6 +1646,7 @@ class Navigator:
                     takeoff_goal = OWNER_TAKEOFF_M
                     self._owner_forget_height()
                     self.owner_settles = self.owner_lifts = 0
+                    self.owner_floor_back = None
                     self.owner_takeoff_s = getattr(self, "owner_progress", 0.)
                     duration = max(0., self.flight.raw_goal(takeoff_goal) - self.flight.height) / self.flight.up
                 elif self.flight:
@@ -1917,7 +1919,8 @@ class Navigator:
                 pressed_static_since = None
                 continue
             if self.owner_actions and riding and state.mounted is True and not severity:
-                if self._owner_step(x, y, scale) or self._owner_lift(scale) or self._owner_settle(scale):
+                if (self._owner_step(x, y, scale) or self._owner_lift_back(scale) or self._owner_lift(scale)
+                        or self._owner_settle(scale)):
                     history.clear()
                     anchor = window = pin = None
                     continue
@@ -2112,6 +2115,7 @@ class Navigator:
         self._owner_forget_height()
         if a["key"] == "up":
             self.owner_settles = self.owner_lifts = 0
+            self.owner_floor_back = None  # 主人自己要爬升，补升的那点不用再降
         duration = max(.05, min(8., float(a["dur"])))
         if a["key"] == "up":
             hover = bool(a.get("hover"))
@@ -2195,9 +2199,28 @@ class Navigator:
         self.owner_lifts = getattr(self, "owner_lifts", 0) + 1
         self._owner_forget_height()
         self.log(f"视觉测高 {current:.0f} 米，{why}，补升 {seconds:.1f} 秒")
+        if why == "贴树太低":
+            back = getattr(self, "owner_floor_back", None)
+            total = seconds * flight.up + (back[1] if back else 0.)
+            self.owner_floor_back = (self.owner_progress + OWNER_FLOOR_BACK_M / scale, total)
         self.forward(True)
         self._climb(seconds)
         self._owner_forget_height()  # 升的过程中读数不准，升完再作废一次
+        return True
+
+    def _owner_lift_back(self, scale):
+        """「贴树太低」补升过的高度，飞过 50 米后降回去；主人录制里接着要爬升就不再降。"""
+        back = getattr(self, "owner_floor_back", None)
+        if not back or self.owner_progress < back[0]:
+            return False
+        self.owner_floor_back = None
+        flight = self.flight
+        seconds = max(.3, min(OWNER_SETTLE_MAX_S, back[1] / max(1., flight.down)))
+        self._owner_forget_height()
+        self.log(f"补升处已飞过，降回 {seconds:.1f} 秒")
+        self.forward(True)
+        self._descend(seconds)
+        self._owner_forget_height()
         return True
 
     def _owner_forget_height(self):

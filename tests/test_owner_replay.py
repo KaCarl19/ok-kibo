@@ -193,6 +193,13 @@ class OwnerHeightTest(unittest.TestCase):
         self.assertAlmostEqual(n._climb.call_args[0][0], 1.1)
         n.flight.visual_recent, n.clock.return_value = (119., 20.), 120.
         self.assertFalse(n._owner_lift(1.))  # 20 米不算太低
+        # 主人 2026-12-11：补升后记得降回去——飞过 50 米后降回同样高度
+        n.flight.down, n._descend = 10., Mock()
+        self.assertFalse(n._owner_lift_back(1.))
+        n.owner_progress = 151.
+        self.assertTrue(n._owner_lift_back(1.))
+        self.assertAlmostEqual(n._descend.call_args[0][0], 1.1)
+        self.assertFalse(n._owner_lift_back(1.))  # 只降一次
 
     def test_settle_respects_owner_height(self):
         from types import SimpleNamespace
