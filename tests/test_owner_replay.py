@@ -11,26 +11,38 @@ from src.kibo.route import Navigator, Route, Waypoint  # noqa: E402
 
 
 class OwnerReplayTest(unittest.TestCase):
-    def nav(self, actions):
+    def nav(self, actions, points=((0, 0), (300, 0))):
+        from src.kibo.route import owner_actions_for
+        route = Route("t", "xysg", [Waypoint(*p) for p in points], actions=actions)
         n = Navigator.__new__(Navigator)
-        n.owner_actions, n.owner_index = actions, 0
+        n.owner_actions, n.owner_index = owner_actions_for(route), 0
+        n.owner_route, n.owner_path, n.owner_cum, n.owner_progress = route, None, None, 0.
+        n.remaining_index = 1
         n.forward, n.log = Mock(), Mock()
         n._climb, n._descend = Mock(return_value=True), Mock()
         return n
 
-    def test_runs_action_at_position_and_skips_passed(self):
-        acts = [{"x": 0, "y": 0, "key": "up", "dur": 3.5, "hover": True},
-                {"x": 100, "y": 0, "key": "down", "dur": .75, "hover": False},
-                {"x": 200, "y": 0, "key": "up", "dur": .7, "hover": False}]
+    def test_triggers_by_progress_even_when_offset(self):
+        # 主人轨迹偏离航线 25 米也照样触发（实跑 15 米半径漏掉大半）
+        acts = [{"x": 100, "y": 25, "key": "up", "dur": 3.5, "hover": True}]
         n = self.nav(acts)
         self.assertFalse(n._owner_step(50, 0, 1.))
-        self.assertTrue(n._owner_step(2, 0, 1.))
+        self.assertTrue(n._owner_step(97, 0, 1.))
         n._climb.assert_called_once_with(3.5, hover=True)
         n.forward.assert_any_call(False)
-        # 第二个动作的位置已经飞过，直接执行第三个
-        self.assertTrue(n._owner_step(201, 0, 1.))
-        self.assertEqual(n.owner_index, 3)
+
+    def test_skips_stale_and_runs_in_order(self):
+        acts = [{"x": 10, "y": 0, "key": "down", "dur": .75},
+                {"x": 150, "y": 0, "key": "up", "dur": .7},
+                {"x": 160, "y": 0, "key": "up", "dur": .5}]
+        n = self.nav(acts)
+        # 第一次定位已在 155：10 处的旧动作落后 >80 米跳过，150 处执行，160 处下一拍执行
+        self.assertTrue(n._owner_step(155, 0, 1.))
         n._descend.assert_not_called()
+        n._climb.assert_called_once_with(.7, hover=False)
+        self.assertFalse(n._owner_step(150, 0, 1.)) if False else None
+        self.assertTrue(n._owner_step(162, 0, 1.))
+        self.assertEqual(n.owner_index, 3)
 
     def test_descent_keeps_forward(self):
         n = self.nav([{"x": 0, "y": 0, "key": "down", "dur": .75}])

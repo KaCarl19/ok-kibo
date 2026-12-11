@@ -12,20 +12,6 @@
       "mount": false
     },
     {
-      "x": 6387.168122053272,
-      "y": 3852.600231868879,
-      "scan": true,
-      "stroke_start": false,
-      "mount": false
-    },
-    {
-      "x": 6280.0,
-      "y": 3870.0,
-      "scan": true,
-      "stroke_start": false,
-      "mount": false
-    },
-    {
       "x": 6198.0,
       "y": 3912.0,
       "scan": true,
@@ -75,27 +61,6 @@
       "mount": false
     },
     {
-      "x": 6352.55205655527,
-      "y": 4587.736503856041,
-      "scan": true,
-      "stroke_start": false,
-      "mount": false
-    },
-    {
-      "x": 6294.421682194495,
-      "y": 4686.558140269359,
-      "scan": true,
-      "stroke_start": false,
-      "mount": false
-    },
-    {
-      "x": 6352.55205655527,
-      "y": 4587.736503856041,
-      "scan": true,
-      "stroke_start": false,
-      "mount": false
-    },
-    {
       "x": 6302.0,
       "y": 4558.0,
       "scan": true,
@@ -119,20 +84,6 @@
     {
       "x": 5926.0,
       "y": 4522.0,
-      "scan": true,
-      "stroke_start": false,
-      "mount": false
-    },
-    {
-      "x": 5856.0,
-      "y": 4576.0,
-      "scan": true,
-      "stroke_start": false,
-      "mount": false
-    },
-    {
-      "x": 5764.594745517414,
-      "y": 4530.655610437362,
       "scan": true,
       "stroke_start": false,
       "mount": false
@@ -182,20 +133,6 @@
     {
       "x": 5768.0,
       "y": 5674.0,
-      "scan": true,
-      "stroke_start": false,
-      "mount": false
-    },
-    {
-      "x": 5602.0,
-      "y": 5708.0,
-      "scan": true,
-      "stroke_start": false,
-      "mount": false
-    },
-    {
-      "x": 5616.790291533742,
-      "y": 5850.641021226386,
       "scan": true,
       "stroke_start": false,
       "mount": false
@@ -355,27 +292,6 @@
       "mount": false
     },
     {
-      "x": 4364.612040220653,
-      "y": 6384.4707552545215,
-      "scan": true,
-      "stroke_start": false,
-      "mount": false
-    },
-    {
-      "x": 4401.557572933336,
-      "y": 6250.2179744112545,
-      "scan": true,
-      "stroke_start": false,
-      "mount": false
-    },
-    {
-      "x": 4364.612040220653,
-      "y": 6384.4707552545215,
-      "scan": true,
-      "stroke_start": false,
-      "mount": false
-    },
-    {
       "x": 4266.0,
       "y": 6357.333333333333,
       "scan": true,
@@ -413,27 +329,6 @@
     {
       "x": 3844.0,
       "y": 6476.0,
-      "scan": true,
-      "stroke_start": false,
-      "mount": false
-    },
-    {
-      "x": 3849.086079604042,
-      "y": 6499.05689420499,
-      "scan": true,
-      "stroke_start": false,
-      "mount": false
-    },
-    {
-      "x": 3759.1223643490434,
-      "y": 6518.901831393593,
-      "scan": true,
-      "stroke_start": false,
-      "mount": false
-    },
-    {
-      "x": 3849.086079604042,
-      "y": 6499.05689420499,
       "scan": true,
       "stroke_start": false,
       "mount": false
@@ -600,27 +495,6 @@
       "mount": false
     },
     {
-      "x": 3197.982322023759,
-      "y": 5793.595622596359,
-      "scan": true,
-      "stroke_start": false,
-      "mount": false
-    },
-    {
-      "x": 3224.7920688030563,
-      "y": 5685.325491372274,
-      "scan": true,
-      "stroke_start": false,
-      "mount": false
-    },
-    {
-      "x": 3197.982322023759,
-      "y": 5793.595622596359,
-      "scan": true,
-      "stroke_start": false,
-      "mount": false
-    },
-    {
       "x": 3240.0,
       "y": 5804.0,
       "scan": true,
@@ -707,27 +581,6 @@
     {
       "x": 3542.0,
       "y": 5106.0,
-      "scan": true,
-      "stroke_start": false,
-      "mount": false
-    },
-    {
-      "x": 3525.8524035073983,
-      "y": 5105.714201831989,
-      "scan": true,
-      "stroke_start": false,
-      "mount": false
-    },
-    {
-      "x": 3524.2719555973977,
-      "y": 5195.009508747036,
-      "scan": true,
-      "stroke_start": false,
-      "mount": false
-    },
-    {
-      "x": 3525.8524035073983,
-      "y": 5105.714201831989,
       "scan": true,
       "stroke_start": false,
       "mount": false

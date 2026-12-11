@@ -12,104 +12,6 @@
       "mount": false
     },
     {
-      "x": 1791.0,
-      "y": 2974.0,
-      "scan": true,
-      "stroke_start": false,
-      "mount": false
-    },
-    {
-      "x": 1607.0,
-      "y": 3066.0,
-      "scan": true,
-      "stroke_start": false,
-      "mount": false
-    },
-    {
-      "x": 1515.0,
-      "y": 3066.0,
-      "scan": true,
-      "stroke_start": false,
-      "mount": false
-    },
-    {
-      "x": 1469.0,
-      "y": 3020.0,
-      "scan": true,
-      "stroke_start": false,
-      "mount": false
-    },
-    {
-      "x": 1469.0,
-      "y": 2974.0,
-      "scan": true,
-      "stroke_start": false,
-      "mount": false
-    },
-    {
-      "x": 1653.0,
-      "y": 2698.0,
-      "scan": true,
-      "stroke_start": false,
-      "mount": false
-    },
-    {
-      "x": 1742.0184135107327,
-      "y": 2630.644264409911,
-      "scan": true,
-      "stroke_start": false,
-      "mount": false
-    },
-    {
-      "x": 1653.0,
-      "y": 2698.0,
-      "scan": true,
-      "stroke_start": false,
-      "mount": false
-    },
-    {
-      "x": 1469.0,
-      "y": 2974.0,
-      "scan": true,
-      "stroke_start": false,
-      "mount": false
-    },
-    {
-      "x": 1469.0,
-      "y": 3020.0,
-      "scan": true,
-      "stroke_start": false,
-      "mount": false
-    },
-    {
-      "x": 1515.0,
-      "y": 3066.0,
-      "scan": true,
-      "stroke_start": false,
-      "mount": false
-    },
-    {
-      "x": 1607.0,
-      "y": 3066.0,
-      "scan": true,
-      "stroke_start": false,
-      "mount": false
-    },
-    {
-      "x": 1791.0,
-      "y": 2974.0,
-      "scan": true,
-      "stroke_start": false,
-      "mount": false
-    },
-    {
-      "x": 1929.0,
-      "y": 2790.0,
-      "scan": true,
-      "stroke_start": false,
-      "mount": false
-    },
-    {
       "x": 1903.0,
       "y": 2941.0,
       "scan": true,
@@ -125,14 +27,6 @@
     }
   ],
   "actions": [
-    {
-      "x": 1698.0,
-      "y": 2558.0,
-      "key": "up",
-      "dur": 0.5,
-      "hover": false,
-      "t": 1106.36
-    },
     {
       "x": 1908.0,
       "y": 2772.0,

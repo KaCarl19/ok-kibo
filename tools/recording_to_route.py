@@ -133,7 +133,7 @@ def safe_pieces(points, scale, allowed, min_points=3):
     return pieces
 
 
-def convert(recording, track, folder):
+def convert(recording, track, folder, spurs=False):
     route = Route.load(recording)
     metadata = json.loads(track.read_text(encoding="utf8"))
     scale = float(metadata["m_per_px"])
@@ -160,7 +160,11 @@ def convert(recording, track, folder):
         for piece in safe_pieces(segment.waypoints, scale, allowed):
             lines.append([(p.x, p.y) for p in piece])
     habitats = [(p.x, p.y) for p in susu.load().points if p.region == route.region and p.category == "kiboHabitat"]
-    before, after = add_spurs(lines, habitats, scale, allowed)
+    if spurs:
+        before, after = add_spurs(lines, habitats, scale, allowed)
+    else:
+        # 主人 2026-12-10：路线只按他飞的线，不加突出去的折返直线（会扎进建筑区）
+        before = after = sum(1 for h in habitats if nearest(lines, h)[0] * scale <= 82)
     keys_file = Path(str(recording)).with_suffix(".keys.json")
     actions = []
     if keys_file.is_file():
@@ -182,8 +186,9 @@ def main():
     parser.add_argument("recording", type=Path, help="录制路线 JSON")
     parser.add_argument("--track", type=Path, help="配套轨迹，默认读取同名 .track.json")
     parser.add_argument("--output", "--output-dir", required=True, type=Path, help="输出文件夹")
+    parser.add_argument("--spurs", action="store_true", help="给漏扫群落加短折返线（默认不加，只按手飞的线）")
     args = parser.parse_args()
-    convert(args.recording, args.track or args.recording.with_suffix(".track.json"), args.output)
+    convert(args.recording, args.track or args.recording.with_suffix(".track.json"), args.output, args.spurs)
 
 
 if __name__ == "__main__":

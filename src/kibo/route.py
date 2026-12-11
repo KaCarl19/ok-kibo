@@ -429,7 +429,8 @@ class TouchProbe:
 
 DESIRED_CAP_M = 150.
 PROBE_RETURN_CAP_M = 150.
-OWNER_ACTION_REACH_M = 15.
+OWNER_ACTION_LEAD_M = 5.
+OWNER_ACTION_STALE_M = 80.
 OWNER_TAKEOFF_M = 15.
 PROBE_RETURN_MARGIN_M = 10.
 LEVEL_M = 12.
@@ -944,22 +945,43 @@ def rose_in_place(before, after):
 TAKEOFF_VERIFY = False  # 见 Navigator 起飞处说明
 
 
+def _project(path, cum, xy, lo=0, hi=None):
+    """点投影到折线上的累计长度（像素）；只在 [lo, hi) 段里找最近的。返回 (s, 距离, 段号)。"""
+    best = (math.inf, 0., 0)
+    hi = len(path) - 1 if hi is None else min(hi, len(path) - 1)
+    for k in range(max(0, lo), max(hi, 1) if len(path) > 1 else 1):
+        if len(path) == 1:
+            return 0., math.dist(path[0], xy), 0
+        (x1, y1), (x2, y2) = path[k], path[k + 1]
+        dx, dy = x2 - x1, y2 - y1
+        size = dx * dx + dy * dy
+        t = min(1., max(0., ((xy[0] - x1) * dx + (xy[1] - y1) * dy) / size)) if size else 0.
+        d = math.hypot(x1 + t * dx - xy[0], y1 + t * dy - xy[1])
+        if d < best[0]:
+            best = (d, cum[k] + t * math.sqrt(size), k)
+    return best[1], best[0], best[2]
+
+
 def owner_actions_for(route, near_px=150.):
-    """传送切开的分段只保留靠近本段航点的录制动作（约 40 米内），保持录制顺序。"""
+    """录制动作按「沿路线飞过的距离」排好：每个动作投影到本段折线上得到里程 _s。
+    传送切开的分段只保留靠近本段的动作（约 40 米内），保持录制顺序且里程不倒退。"""
     actions = list(getattr(route, "actions", None) or [])
     if not actions or not route.waypoints:
         return []
-    pts = [(w.x, w.y) for w in route.waypoints]
-    def near(a):
-        ax, ay = float(a["x"]), float(a["y"])
-        for (x1, y1), (x2, y2) in zip(pts, pts[1:] or pts):
-            dx, dy = x2 - x1, y2 - y1
-            size = dx * dx + dy * dy
-            t = min(1., max(0., ((ax - x1) * dx + (ay - y1) * dy) / size)) if size else 0.
-            if math.hypot(x1 + t * dx - ax, y1 + t * dy - ay) <= near_px:
-                return True
-        return False
-    return [a for a in actions if near(a)]
+    path = [(w.x, w.y) for w in route.waypoints]
+    cum = [0.]
+    for a, b in zip(path, path[1:]):
+        cum.append(cum[-1] + math.dist(a, b))
+    out, last_k, last_s = [], 0, 0.
+    for a in actions:
+        xy = float(a["x"]), float(a["y"])
+        s, d, k = _project(path, cum, xy, last_k)
+        if d > near_px:
+            continue
+        s = max(s, last_s)
+        out.append({**a, "_s": s})
+        last_k, last_s = k, s
+    return out
 
 
 class Navigator:
@@ -1037,6 +1059,7 @@ class Navigator:
         # 有录制升降操作的路线：高度完全按主人的按键回放，自动测高/下探/地形爬升都关掉。
         self.owner_actions = owner_actions_for(route) or None
         self.owner_index = 0
+        self.owner_route, self.owner_path, self.owner_cum, self.owner_progress = route, None, None, 0.
         self.first_arrival_fix = None
         self.drop_used = False
         if self.flight:
@@ -1991,28 +2014,44 @@ class Navigator:
         self.log("单个途径点 180 秒未到达")
         return "stuck"  # 单个途径点 180 秒没到：也按被困处理，交给任务传送
 
-    def _owner_step(self, x, y, scale, reach_m=OWNER_ACTION_REACH_M, window=8):
-        """到达主人按键的位置就照按：up=空格（hover 时先松 W），down=Ctrl（始终按住 W）。
-        看后面几条，已经飞过的旧动作直接跳过，避免绕回去。返回是否执行了动作。"""
+    def _owner_step(self, x, y, scale, lead_m=OWNER_ACTION_LEAD_M, stale_m=OWNER_ACTION_STALE_M):
+        """飞过的里程到了主人按键的位置就照按：up=空格（hover 时先松 W），down=Ctrl（始终按住 W）。
+        里程按当前航点附近的折线投影算，不要求离主人原轨迹 15 米内（航线化简后常偏 20 米以上，实跑漏掉大半）。
+        落后太多（>80 米）的旧动作跳过。返回是否执行了动作。"""
         actions = self.owner_actions
-        for j in range(self.owner_index, min(len(actions), self.owner_index + window)):
-            a = actions[j]
-            if distance_m(x, y, float(a["x"]), float(a["y"]), scale) > reach_m:
-                continue
-            self.owner_index = j + 1
-            duration = max(.05, min(8., float(a["dur"])))
-            if a["key"] == "up":
-                hover = bool(a.get("hover"))
-                self.forward(not hover)
-                self._climb(duration, hover=hover)
-                self.forward(True)
-            else:
-                self.forward(True)
-                self._descend(duration)
-            self.log(f"照主人录制{'原地' if a['key']=='up' and a.get('hover') else ''}"
-                     f"{'爬升' if a['key']=='up' else '下降'} {duration:.1f} 秒（{j+1}/{len(actions)}）")
-            return True
-        return False
+        if self.owner_index >= len(actions):
+            return False
+        path = self.owner_path
+        if path is None:
+            path = [(w.x, w.y) for w in self.owner_route.waypoints]
+            cum = [0.]
+            for a, b in zip(path, path[1:]):
+                cum.append(cum[-1] + math.dist(a, b))
+            self.owner_path, self.owner_cum = path, cum
+        idx = getattr(self, "remaining_index", 0) or 0
+        here, _, _ = _project(self.owner_path, self.owner_cum, (x, y), idx - 2, idx + 2)
+        here = max(here, self.owner_progress)
+        self.owner_progress = here
+        lead, stale = lead_m / scale, stale_m / scale
+        while self.owner_index < len(actions) and actions[self.owner_index]["_s"] < here - stale:
+            self.owner_index += 1
+        if self.owner_index >= len(actions) or actions[self.owner_index]["_s"] > here + lead:
+            return False
+        j = self.owner_index
+        a = actions[j]
+        self.owner_index = j + 1
+        duration = max(.05, min(8., float(a["dur"])))
+        if a["key"] == "up":
+            hover = bool(a.get("hover"))
+            self.forward(not hover)
+            self._climb(duration, hover=hover)
+            self.forward(True)
+        else:
+            self.forward(True)
+            self._descend(duration)
+        self.log(f"照主人录制{'原地' if a['key']=='up' and a.get('hover') else ''}"
+                 f"{'爬升' if a['key']=='up' else '下降'} {duration:.1f} 秒（{j+1}/{len(actions)}）")
+        return True
 
     def taboo_rows(self, now):
         return [dict(x=z.xy[0], y=z.xy[1], radius_m=self.taboo.radius_m,
