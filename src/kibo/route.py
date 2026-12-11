@@ -444,6 +444,7 @@ PROBE_RETURN_CAP_M = 150.
 OWNER_ACTION_LEAD_M = 5.
 OWNER_CLIMB_LEAD_M = 20.  # 爬升提前触发：实跑 2026-12-10 主人三连爬升触发后 7 秒内仍撞上崖壁
 OWNER_ACTION_STALE_M = 80.
+OWNER_TAKEOFF_DOWN_SKIP_M = 60.  # 起飞后这段里程内不照录制下降：脱困续跑时主人此前的爬升已丢，照降会扎进林子（实跑 2026-12-11 fls 第 1 段第 80 点）
 OWNER_TAKEOFF_M = 22.  # 低头回放实测离地 13–17 米，主人录制中位约 24 米
 OWNER_LOST_GLIDE_S = 10.
 # 主人录制时靠低头压镜头下降，录制里鼠标始终居中、俯仰录不到，回放只剩 Ctrl 段：
@@ -1638,6 +1639,7 @@ class Navigator:
                     takeoff_goal = OWNER_TAKEOFF_M
                     self._owner_forget_height()
                     self.owner_settles = self.owner_lifts = 0
+                    self.owner_takeoff_s = getattr(self, "owner_progress", 0.)
                     duration = max(0., self.flight.raw_goal(takeoff_goal) - self.flight.height) / self.flight.up
                 elif self.flight:
                     takeoff_goal = self.flight.target
@@ -2097,6 +2099,10 @@ class Navigator:
         j = self.owner_index
         a = actions[j]
         self.owner_index = j + 1
+        takeoff_s = getattr(self, "owner_takeoff_s", None)
+        if a["key"] != "up" and takeoff_s is not None and here - takeoff_s < OWNER_TAKEOFF_DOWN_SKIP_M / scale:
+            self.log(f"刚起飞，跳过主人录制下降 {float(a['dur']):.1f} 秒（{j+1}/{len(actions)}）")
+            return False
         self._owner_forget_height()
         if a["key"] == "up":
             self.owner_settles = self.owner_lifts = 0

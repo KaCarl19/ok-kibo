@@ -22,6 +22,17 @@ class OwnerReplayTest(unittest.TestCase):
         n._climb, n._descend = Mock(return_value=True), Mock()
         return n
 
+    def test_descent_right_after_takeoff_is_skipped(self):
+        # 脱困续跑起飞后马上照录制下降会扎进林子（实跑 2026-12-11）：起飞 60 米内跳过下降，之后照常
+        acts = [{"x": 30, "y": 0, "key": "down", "dur": 2.0}, {"x": 150, "y": 0, "key": "down", "dur": 1.0}]
+        n = self.nav(acts)
+        n.owner_takeoff_s = 0.
+        self.assertFalse(n._owner_step(30, 0, 1.))
+        n._descend.assert_not_called()
+        self.assertEqual(n.owner_index, 1)
+        self.assertTrue(n._owner_step(150, 0, 1.))
+        n._descend.assert_called_once()
+
     def test_triggers_by_progress_even_when_offset(self):
         # 主人轨迹偏离航线 25 米也照样触发（实跑 15 米半径漏掉大半）
         acts = [{"x": 100, "y": 25, "key": "up", "dur": 3.5, "hover": True}]
