@@ -23,8 +23,8 @@ from src.kibo.live_debug import RouteDebug, hint_boxes, live
 from src.kibo.apmap_client import DEFAULT_URL, APMapClient
 from src.kibo.scan import ScanCycler
 from statistics import median
-from src.kibo.route import (LEVEL_M, SCAN_REACH_M, PROBE_RETURN_CAP_M, HIT_MARGIN_M,
-                            TELEPORT_CAP_M, TELEPORT_LOOKAHEAD_M, TELEPORT_ROCK_M, TELEPORT_SPOT_RADIUS_M,
+from src.kibo.route import (FLY_WALL_BUDGET_M, SCAN_REACH_M, PROBE_RETURN_CAP_M, HIT_MARGIN_M,
+                            TELEPORT_CAP_M, TELEPORT_SPOT_RADIUS_M,
                             PROBE_RETURN_MARGIN_M)
 from src.kibo.stuck_points import STATIC_FLIGHT_SPOTS, load_avoid
 from src.kibo.route import (fit_climb, fit_climb_pair, TouchProbe, FlightHeight, MOUNT_DENIED,
@@ -34,7 +34,7 @@ from src.tasks.AIControlTask import AIControlMixin
 from src.kibo.camera import move_mouse_relative, turn_steps
 from src.kibo.records import BEIJING, RecordBook
 from src.kibo.run_summary import RunSummary
-from src.kibo.terrain import approved as approved_terrain
+from src.kibo.terrain import approved as approved_terrain, height_levels
 from src.kibo.route import Navigator, Route, TransferRemainder, angle_diff, bearing, calibrate_turn, cruise_turn, route_transfer
 
 SENSITIVITY = "转向灵敏度(像素/度)"
@@ -188,12 +188,17 @@ def _arrival_floor(flight, sample, waypoints, log):
     xy = (sample.x, sample.y)
     grid = approved_terrain(sample.region)
     path = [xy, *((wp.x, wp.y) for wp in waypoints)]
-    rock, rise = grid.max_rise(path, TELEPORT_LOOKAHEAD_M, sample.m_per_px) if grid else (True, 0)
+    cap = TELEPORT_CAP_M if grid else 80.
+    grid = grid or height_levels(sample.region)
+    rock_m, rise = grid.green_rise(path, 100., sample.m_per_px) if grid else (float("inf"), 0)
+    rock = rock_m <= 30
+    wall = rock or (grid and grid.green_rise(path, 50., sample.m_per_px)[1] >= 3)
+    flight.arrival_hover = 3.5 if wall else 1.4
     spots = list(STATIC_FLIGHT_SPOTS.get(sample.region, ()))
     spots.extend((x, y) for x, y, _ in load_avoid(Path("user_data/stuck_points.json"), sample.region))
     near = any(dist(xy, p) * sample.m_per_px <= TELEPORT_SPOT_RADIUS_M for p in spots)
-    desired = flight.target + LEVEL_M * rise + TELEPORT_ROCK_M * rock
-    floor = min(TELEPORT_CAP_M, desired + HIT_MARGIN_M * (near or flight.retry_transfer))
+    desired = flight.target + FLY_WALL_BUDGET_M * (rock or rise >= 3)
+    floor = min(cap, desired + HIT_MARGIN_M * (near or flight.retry_transfer))
     log(f"传送起飞：前方升层 {rise}，岩障 {bool(rock)}，目标 {desired:.0f} 米，保底 {floor:.0f} 米")
     return floor
 
@@ -4334,6 +4339,9 @@ class KiboRouteTask(AIControlMixin, BaseTask):
                 return any(key not in book.scanned and dist((sample.x, sample.y), xy) * sample.m_per_px <= SCAN_REACH_M
                            for key, xy in book.targets.items())
 
+            if nav.terrain:
+                nav.lookahead = lambda region: approved_terrain(region) or height_levels(region)
+            nav.cruise_descend = lambda seconds: self._tap("ctrl", seconds)
             nav.arrival_floor = lambda sample, points: _arrival_floor(flight, sample, points, self.log_info)
             nav.scan_ahead = lambda sample, points, lead: TouchProbe.target_ahead(
                 sample, points, ledger(sample.region), lead, SCAN_REACH_M)

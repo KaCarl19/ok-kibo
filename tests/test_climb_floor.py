@@ -15,7 +15,7 @@ class ClimbFloorTests(unittest.TestCase):
         flight = FlightHeight(target=50, height=66)
         self.assertEqual(flight.correction(rise=1), 0)
         self.assertGreater(flight.correction(rise=3), 0)
-        self.assertEqual(flight.desired, 86)
+        self.assertEqual(flight.desired, 85)
 
     def test_floor_decay_requires_distance_and_clear_path(self):
         flight = FlightHeight(floor=120, floor_xy=(0, 0))
@@ -47,7 +47,7 @@ class ClimbFloorTests(unittest.TestCase):
                 flight = FlightHeight(target=50, height=100, floor=95, terrain_credit=20)
                 levels = np.zeros((52, 1), dtype=np.uint8)
                 if hazard:
-                    levels[22, 0] = 255  # 起点前 108 米，越过第一个航点。
+                    levels[22, 0] = 1  # 起点前 108 米，越过第一个航点。
                 grid = Terrain(levels, np.zeros_like(levels, bool))
                 downs = []
                 nav = Navigator(world.state, Mock(), world.forward, self.fail, world.sleep, lambda: world.time,

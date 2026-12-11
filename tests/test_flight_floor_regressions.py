@@ -62,6 +62,8 @@ class FlightFloorRegressionTests(unittest.TestCase):
         self.assertEqual(self.flight.floor, 0)
 
     def test_high_floor_releases_before_target_enters_scan_radius(self):
+        self.nav.lookahead = lambda _: Mock(green_profile=lambda *a: (float("inf"), 0, 0),
+                                            green_rise=lambda *a: (float("inf"), 0), point=lambda *a: (0, False))
         self.flight.floor = self.flight.height = 145
         book = SimpleNamespace(targets={1: (0, -190)}, scanned=set())
         self.nav.scan_ahead = lambda state, points, lead: TouchProbe.target_ahead(

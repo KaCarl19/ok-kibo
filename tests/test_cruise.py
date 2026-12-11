@@ -11,6 +11,11 @@ from src.kibo.planner import shorten_segment
 from src.kibo.route import FlightHeight, MOUNT_FAILED, Navigator, Route, Stuck, Waypoint
 
 
+from src.kibo.terrain import Terrain
+
+flat_grid = Terrain(np.zeros((1, 1), dtype=int), np.zeros((1, 1), dtype=bool))
+
+
 class CruiseTests(unittest.TestCase):
     def test_ground_and_integrated_keys(self):
         flight = FlightHeight(up=10, down=5)
@@ -27,7 +32,7 @@ class CruiseTests(unittest.TestCase):
         flight.ground(255)
         while (pulse := flight.correction(rise=3)) > 0:
             flight.integrate(pulse)
-        self.assertEqual(flight.height, 76)  # 目标 40 + 每级升坡 12 米 × 3（spec 90）
+        self.assertEqual(flight.height, 75)
         self.assertEqual(flight.correction(rise=3), 0)
 
     def test_high_cruise_sends_down_then_stops_inside_band(self):
@@ -45,11 +50,12 @@ class CruiseTests(unittest.TestCase):
             return seconds
         nav = Navigator(state, Mock(), Mock(), self.fail, sleep, lambda:t[0], Mock(),
                         tick=.3, flight=flight, descend=descend, climb=self.fail)
+        nav.lookahead = lambda _: flat_grid
         nav._height_trusted = lambda: True  # 有近期可信锚点才会下降
         nav.walk(Route("测试","模拟",[Waypoint(0,-55)]))
         self.assertTrue(downs)
-        self.assertTrue(all(0 < pulse <= 2.9 for pulse in downs))
-        self.assertAlmostEqual(flight.height,40)
+        self.assertTrue(all(pulse == .75 for pulse in downs))
+        self.assertAlmostEqual(flight.height,50)
 
     def test_untrusted_height_never_descends(self):
         t = [0.]
@@ -75,6 +81,7 @@ class CruiseTests(unittest.TestCase):
             return seconds
         nav = Navigator(state, Mock(), Mock(), self.fail, sleep, lambda:t[0], Mock(),
                         tick=.3, flight=flight, descend=descend, climb=lambda s: None)
+        nav.lookahead = lambda _: flat_grid
         nav.camera_level = lambda: True
         nav.walk(Route("测试","模拟",[Waypoint(0,-55)]))
         self.assertTrue(calls)

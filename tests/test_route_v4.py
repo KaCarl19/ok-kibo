@@ -35,12 +35,12 @@ class RouteV4Tests(unittest.TestCase):
         self.assertIsNone(f.observed_height(7, True, 1))
         self.assertEqual(f.observed_height(18, True, 1), 40)
 
-    def test_single_downhill_step_starts_controlled_descent(self):
+    def test_single_downhill_step_stays_in_cruise_band(self):
         f = FlightHeight(height=40, target=40)
         f.record_ground_level(True, 3)
         f.ground(2)
         self.assertEqual(f.height, 43)
-        self.assertLess(f.correction(), 0)
+        self.assertEqual(f.correction(), 0)
 
     def test_layered_header_requires_independent_evidence(self):
         self.assertTrue(map_header("冒险地丹考地", "汐变圆影 ０ 层"))

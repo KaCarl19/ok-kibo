@@ -156,14 +156,14 @@ class ArrivalFloorTests(unittest.TestCase):
         flight = FlightHeight(target=50)
         sample = SimpleNamespace(x=0, y=0, region="模拟", m_per_px=.5)
         grid = Mock()
-        grid.max_rise.return_value = (False, 1)
+        grid.green_rise.return_value = (float("inf"), 1)
         with patch("src.tasks.KiboRouteTask.approved_terrain", return_value=grid), patch(
                 "src.tasks.KiboRouteTask.load_avoid", side_effect=[[], [(160, 0, 10)], [(0, 0, 10)]]):
             def arrival():
                 return _arrival_floor(flight, sample, [Waypoint(200, 0)], Mock())
-            self.assertEqual(arrival(), 62)
-            self.assertEqual(arrival(), 102)
-            grid.max_rise.return_value = (True, 4)
+            self.assertEqual(arrival(), 50)
+            self.assertEqual(arrival(), 90)
+            grid.green_rise.return_value = (30., 3)
             self.assertEqual(arrival(), 120)
 
 

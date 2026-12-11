@@ -48,6 +48,11 @@ class Terrain:
     @staticmethod
     def _crossed_cells(a, b):
         # 每个穿过的网格取一个中点，短暂擦过的角落也要计入。
+        for _, xy in Terrain._cell_entries(a, b):
+            yield xy
+
+    @staticmethod
+    def _cell_entries(a, b):
         cuts = {0., 1.}
         for start, end in zip(a, b):
             low, high = sorted((start, end))
@@ -56,7 +61,7 @@ class Terrain:
         times = sorted(cuts)
         for left, right in zip(times, times[1:]):
             t = (left + right) / 2
-            yield tuple(u + (v-u)*t for u, v in zip(a, b))
+            yield left, tuple(u + (v-u)*t for u, v in zip(a, b))
 
     def segment(self, a, b):
         """按行进方向统计层界、进入岩石次数和累计上跨级数。"""
@@ -101,6 +106,46 @@ class Terrain:
                 break
             start = end
         return rock, rise
+
+    def green_profile(self, points, meters, scale):
+        """按入格距离统计首处岩石、相对首个绿色层级的最大升幅和降幅。"""
+        first_rock = float("inf")
+        base = None
+        rise = drop = 0
+        travelled = 0.
+
+        def observe(xy, distance):
+            nonlocal first_rock, base, rise, drop
+            level, rock = self.point(*xy)
+            if rock:
+                first_rock = min(first_rock, distance)
+            if level in range(4):
+                if base is None:
+                    base = level
+                rise = max(rise, level - base)
+                drop = max(drop, base - level)
+
+        points = iter(points)
+        start = next(points, None)
+        if start is not None:
+            observe(start, 0.)
+        for end in points:
+            length = dist(start, end) * scale
+            if not length:
+                continue
+            span = min(length, meters - travelled)
+            stop = tuple(u + (v-u)*span/length for u, v in zip(start, end))
+            for fraction, xy in self._cell_entries(start, stop):
+                observe(xy, travelled + span*fraction)
+            travelled += span
+            observe(stop, travelled)
+            if travelled >= meters:
+                break
+            start = end
+        return first_rock, rise, drop
+
+    def green_rise(self, points, meters, scale=1.):
+        return self.green_profile(points, meters, scale)[:2]
 
     def edges(self):
         edge = np.zeros_like(self.rock)
