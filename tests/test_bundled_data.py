@@ -120,7 +120,7 @@ class InstalledPythonTests(unittest.TestCase):
             python.write_text("")
             (python.parent / "pythonw.exe").write_text("")
             with mock.patch.object(sys, "executable", str(python)):
-                self.assertEqual(runtime_pythonw(Path(tmp, "working")), python.parent / "pythonw.exe")
+                self.assertEqual(runtime_pythonw(Path(tmp, "working")), (python.parent / "pythonw.exe").resolve())
 
 
 class MigrateDefaultsTests(unittest.TestCase):

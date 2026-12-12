@@ -17,8 +17,9 @@ class SweepTests(unittest.TestCase):
     def setUp(self):
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        self.path = Path(folder.name) / "user_data/map_sweep.json"
-        self.old = Path(folder.name) / "legacy/user.json"
+        root = Path(folder.name).resolve()
+        self.path = root / "user_data/map_sweep.json"
+        self.old = root / "legacy/user.json"
 
     def store(self):
         return SweepStore(self.path, self.old)
