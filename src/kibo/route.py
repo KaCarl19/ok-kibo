@@ -38,6 +38,9 @@ class Route:
     actions: list = field(default_factory=list)
     # 主人录制画面算出的离地米数（tools/owner_heights.py）：[{"x","y","m"}]，回放时按此补升/补降。
     heights: list = field(default_factory=list)
+    # 玩家自己录制转出的回放路线：即使全程没按升降也按回放导航（不自动测高/绕行）；horizon=录制时画面地平线比例（低头角度）。
+    replay: bool = False
+    horizon: float | None = None
 
     def __post_init__(self):
         if self.source not in ("planned", "drawn"):
@@ -61,7 +64,9 @@ class Route:
             return cls(name=data["name"], region=data["region"],
                        waypoints=[Waypoint(**w) for w in data["waypoints"]],
                        source=data.get("source", "planned"), arrive_m=float(data.get("arrive_m", 6.0)),
-                       actions=list(data.get("actions", [])), heights=list(data.get("heights", [])))
+                       actions=list(data.get("actions", [])), heights=list(data.get("heights", [])),
+                       replay=bool(data.get("replay", False)),
+                       horizon=float(data["horizon"]) if data.get("horizon") is not None else None)
         except OSError as error:
             raise ValueError(f"无法读取路线文件：{path}") from error
         except (KeyError, TypeError, ValueError) as error:
@@ -74,6 +79,10 @@ class Route:
             data["actions"] = self.actions
         if self.heights:
             data["heights"] = self.heights
+        if self.replay:
+            data["replay"] = True
+        if self.horizon is not None:
+            data["horizon"] = self.horizon
         Path(path).write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
@@ -1165,7 +1174,7 @@ class Navigator:
             self.cloud_seconds = 0.
         self.climb_grace = -math.inf
         # 有录制升降操作的路线：高度完全按主人的按键回放，自动测高/下探/地形爬升都关掉。
-        self.owner_replay = bool(route.actions)  # GPT：续跑切片可能没有按键，仍需沿用原路线的回放导航。
+        self.owner_replay = bool(route.actions) or bool(getattr(route, "replay", False))  # GPT：续跑切片可能没有按键，仍需沿用原路线的回放导航。
         self.owner_actions = owner_actions_for(route)
         self.owner_lost_debt = 0.
         self.owner_repay_at = None

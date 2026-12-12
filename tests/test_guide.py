@@ -54,6 +54,6 @@ class SimpleSettingsTests(unittest.TestCase):
         self.assertEqual(keys[0], RISK)
         hidden = set(task.config_type[KiboRouteTask.ADVANCED]["sub_configs"][True])
         shown = [k for k in keys if k not in hidden]
-        self.assertLessEqual(len(shown), 12)
+        self.assertLessEqual(len(shown), 13)  # 多了「录制文件」（回放玩家自己的录制，2026-12-12）
         self.assertIn(KiboRouteTask.ADVANCED, shown)
         self.assertNotIn("高度标定(调试)", shown)

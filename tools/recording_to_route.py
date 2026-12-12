@@ -14,62 +14,7 @@ from src.kibo.route import Route, Waypoint, avoid_field_obstacles
 
 from route_avoid_cloud import in_cloud  # noqa: E402  同目录工具
 
-def nearest(lines, target):
-    best = (math.inf, None, None, None)
-    for i, line in enumerate(lines):
-        for j, (a, b) in enumerate(zip(line, line[1:])):
-            dx, dy = b[0]-a[0], b[1]-a[1]
-            size = dx*dx + dy*dy
-            t = min(1., max(0., ((target[0]-a[0])*dx + (target[1]-a[1])*dy)/size)) if size else 0.
-            foot = a[0]+t*dx, a[1]+t*dy
-            distance = math.dist(foot, target)
-            if distance < best[0]:
-                best = distance, i, j, foot
-    return best
-
-
-def owner_actions(keys, samples, press_keys=("Space", "Ctrl"), merge_s=.25):
-    """从 100 Hz 按键记录取出每次空格/Ctrl 按住的时段，配上当时的地图位置和是否按着 W。"""
-    held, start, episodes = {"W": False}, {}, []
-    for t, key, down in sorted(keys.get("events", []), key=lambda e: e[0]):
-        if key == "W":
-            held["W"] = bool(down)
-        if key not in press_keys:
-            continue
-        if down and key not in start:
-            start[key] = (t, not held["W"])
-        elif not down and key in start:
-            t0, hover = start.pop(key)
-            last = next((e for e in reversed(episodes) if e[1] == key), None)
-            if last and t0 - last[0] - last[2] <= merge_s:
-                last[2] = t - last[0]
-            else:
-                episodes.append([t0, key, t - t0, hover])
-    located = [(s["t"], s["x"], s["y"]) for s in samples if s.get("located") and s.get("x") is not None]
-    times = [t for t, _, _ in located]
-    import bisect
-    result = []
-    for t0, key, dur, hover in episodes:
-        i = bisect.bisect_left(times, t0)
-        near = [located[k] for k in (i-1, i) if 0 <= k < len(located)]
-        if not near:
-            continue
-        nt, x, y = min(near, key=lambda r: abs(r[0]-t0))
-        if abs(nt - t0) > 1.5 or dur < .05:
-            continue
-        result.append({"x": round(x, 1), "y": round(y, 1), "key": "up" if key == "Space" else "down",
-                       "dur": round(dur, 2), "hover": bool(hover and key == "Space"), "t": round(t0, 2)})
-    return result
-
-
-def assign_actions(lines, actions, scale, max_m=40.):
-    """每个动作归到离它最近的分段（40 米内）；保持录制时间顺序。"""
-    out = [[] for _ in lines]
-    for a in actions:
-        d, i, _, _ = nearest(lines, (a["x"], a["y"]))
-        if i is not None and d * scale <= max_m:
-            out[i].append(a)
-    return out
+from src.kibo.player_replay import assign_actions, nearest, owner_actions  # noqa: E402  与「回放我的录制」同一套
 
 
 def add_spurs(lines, habitats, scale, allowed):

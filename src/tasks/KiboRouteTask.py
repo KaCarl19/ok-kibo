@@ -64,6 +64,7 @@ BOSS_AVOID_M = 60  # 首领周围禁飞半径（米）
 WHEEL_HOLD = 3.6  # 长按 T 开轮盘最长按住多久（秒）；子会话里轮盘 1.3–1.9 秒才展开稳定
 AUTO_PLAN = "自动规划未扫奇波"
 FULL_MAP = "整图全覆盖"
+MY_REPLAY = "回放我的录制"  # 玩家用「录制路线」飞一遍，这里照着复现（主人 2026-12-12）
 FULL_REGIONS = {"新芽山谷": "xysg", "弗利斯城邦": "fls"}
 BOTH_MAPS = "两图都跑"
 REGION_NAMES = {"xysg": "新芽山谷", "fls": "弗利斯城邦", "xll": "夏露露村"}
@@ -80,6 +81,17 @@ PITCH_WATCH = "俯仰漂移看门狗(试验)"
 OWNER_HORIZON = {"fls": .375, "xysg": .24}
 PITCH_PX_PER_DEG = 1100 / 90
 VFOV_HALF_TAN = 9 / 16  # 16:9、水平视场 90 度
+
+
+class _NoOptimizer:
+    def apply(self, region):
+        return False
+
+    def start(self, region):
+        pass
+
+    def busy(self, region):
+        return False
 
 
 def horizon_pitch_px(horizon):
@@ -311,7 +323,7 @@ class KiboRouteTask(AIControlMixin, BaseTask):
     """按路线自动跑图；APbetterMap 提示发现特殊奇波时截图并记录坐标。"""
 
     ADVANCED = "显示高级设置"
-    BASIC_SETTINGS = ("我已了解键鼠模拟的封号风险", "整图地图", "从第几段开始", "发现后", mounts.USE,
+    BASIC_SETTINGS = ("我已了解键鼠模拟的封号风险", "路线来源", "录制文件", "整图地图", "从第几段开始", "发现后", mounts.USE,
                       "骑乘方式", "前进键", "切人键", "跑完后补飞(分钟)", "自动关闭每日月卡画面")
     _previous_landing_unlocated = False
     _route_locator = None
@@ -336,6 +348,7 @@ class KiboRouteTask(AIControlMixin, BaseTask):
             "切人键": "1,2,3",
             "切人间隔(秒)": 4.0,
             "路线文件": "",
+            "录制文件": "",
             "路线来源": FULL_MAP,  # 新装直接能跑：随包带整图路线（2026-12-10 玩家反馈）
             "规划最长(分钟)": 5,
             "规划包含首领": False,
@@ -404,6 +417,8 @@ class KiboRouteTask(AIControlMixin, BaseTask):
             "跑图时循环扫描": "游戏里切人会自动扫描并重置 15 秒扫描冷却；跑图时按切人键轮流切人来连续扫描（不按 Tab）",
             "切人间隔(秒)": "多久切一次人（= 扫描一次）；飞行约 8 米/秒、扫描约 100 米，4 秒足够重叠",
             "路线文件": "user_data/routes 下的路线 JSON",
+            "录制文件": f"（试验功能，建议先录一小段试回放）路线来源选「{MY_REPLAY}」时用：「录制路线」保存在 user_data/recorded_routes 下的 .json。"
+                        "沿你飞过的线走，在同样的位置照你按的空格/Ctrl 升降，镜头低到你录制时的角度；要骑录制时那只坐骑",
             "路线来源": "选择已有路线，或按今日覆盖每圈重新规划。自动规划前请打开内置大地图或副屏网页并开启扫图。",
             "规划最长(分钟)": "每圈预计飞行时间，至少保留一个可达航点",
             "规划包含首领": "一般不要开：首领周围 60 米是禁飞区（靠近会被拉进战斗），开了也只会绕开",
@@ -419,8 +434,10 @@ class KiboRouteTask(AIControlMixin, BaseTask):
         self.config_type.update({
             mounts.USE: {"type": "drop_down", "options": [mounts.AUTOMATIC, mounts.NONE, *mounts.DIRECTIONS]},
             mounts.METHOD: {"type": "drop_down", "options": [mounts.AUTO, mounts.MOVE, mounts.CLICK]},
-            "路线来源": {"type": "drop_down", "options": ["路线文件", AUTO_PLAN, FULL_MAP]},
+            "路线来源": {"type": "drop_down", "options": ["路线文件", AUTO_PLAN, FULL_MAP, MY_REPLAY]},
             "整图地图": {"type": "drop_down", "options": [*FULL_REGIONS, BOTH_MAPS]},
+            "录制文件": {"type": "file_selector", "selector_type": "file",
+                         "dialog_title": "选择录制", "filter": "录制 (*.json)"},
             "路线文件": {"type": "file_selector", "selector_type": "file",
                          "dialog_title": "选择路线", "filter": "路线 (*.json)"},
             "发现后": {"type": "drop_down", "options": ["记录并继续", "记录并停止"]},
@@ -1155,7 +1172,8 @@ class KiboRouteTask(AIControlMixin, BaseTask):
                 self.log_info(f"小地图视野与箭头偏差 {offset:.0f} 度")
             self._camera_leveled = True
             self._owner_pitch_px = 0
-            target = OWNER_HORIZON.get(vars(self).get("_owner_region")) if owner and vars(self).get("_owner_replay") else None
+            target = ((vars(self).get("_owner_horizon") or OWNER_HORIZON.get(vars(self).get("_owner_region")))
+                      if owner and vars(self).get("_owner_replay") else None)
             if target is not None:
                 # 只做开环：光流地平线量的是镜头相对飞行方向的角度，坐骑下沉时会偏低，闭环会越压越低（审查 2026-12-10）。
                 look = horizon_pitch_px(target)
@@ -1704,6 +1722,12 @@ class KiboRouteTask(AIControlMixin, BaseTask):
 
     def _prepare_mounts(self, state, root=None):
         if not self._wheel_requested():
+            return False
+        if (self.config.get("路线来源") == MY_REPLAY and not self.config.get(mounts.BATCH)
+                and self.config.get(mounts.USE) == mounts.AUTOMATIC):
+            # 自动选坐骑会试骑别的坐骑并留在上面；玩家在「使用坐骑格」指定了格子就照常换到那一格
+            self.log_info("回放你自己的录制：不换坐骑，沿用你当前骑的那只（请骑录制时的同一只，按键时长才对得上高度；"
+                          "也可以在「使用坐骑格」直接指定那一格）", notify=True)
             return False
         if (self.config.get("路线来源") == FULL_MAP and not self.config.get(mounts.BATCH)
                 and self._replay_routes()):
@@ -2963,6 +2987,8 @@ class KiboRouteTask(AIControlMixin, BaseTask):
 
     def _full_regions(self, current_region):
         """整图模式要跑的区域。两图都跑时先跑人所在的图。"""
+        if plan := vars(self).get("_replay_plan"):
+            return [plan[0]]
         choice = self.config.get("整图地图")
         if choice == BOTH_MAPS:
             return sorted(FULL_REGIONS.values(), key=lambda r: r != current_region)
@@ -3058,6 +3084,8 @@ class KiboRouteTask(AIControlMixin, BaseTask):
 
     def _full_segments(self, region):
         """某张图的全部分段文件；没有就先用安装包自带的实测路线，源码环境再用 tools/plan_full.py 生成。"""
+        if plan := vars(self).get("_replay_plan"):
+            return list(plan[1]) if region == plan[0] else []
         import importlib.util
         import shutil
         from pathlib import Path
@@ -4282,6 +4310,7 @@ class KiboRouteTask(AIControlMixin, BaseTask):
         self._owner_replay = False
         self._report_heights, self._report_height = [], None
         self._owner_region = None
+        self._owner_horizon = None
         self._takeoff_traps = []
         self._takeoff_bad = set()
         self._mount_params = None
@@ -4317,7 +4346,19 @@ class KiboRouteTask(AIControlMixin, BaseTask):
         self._previous_landing_unlocated = False
         self._cross_target = None
         self._recorder = None
-        full = self.config.get("路线来源") == FULL_MAP
+        self._replay_plan = None
+        if self.config.get("路线来源") == MY_REPLAY and not self.config.get(mounts.BATCH):
+            from src.kibo import player_replay
+            recording = str(self.config.get("录制文件") or "").strip()
+            if not recording:
+                self.log_info(f"「{MY_REPLAY}」需要先在「录制文件」选一个录制（user_data/recorded_routes 下的 .json）", notify=True)
+                return
+            try:
+                self._replay_plan = player_replay.build(recording, log=self.log_info)
+            except (ValueError, OSError) as error:
+                self.log_info(f"录制不能回放：{error}", notify=True)
+                return
+        full = self.config.get("路线来源") in (FULL_MAP, MY_REPLAY)
         recording = self.config.get("跑图录像(供分析)")
         self._camera_leveled = False
         self._vh_prev, self._vh_dumps, self._vh_saved = None, 0, -float("inf")
@@ -4401,7 +4442,7 @@ class KiboRouteTask(AIControlMixin, BaseTask):
             route = None
             if not calibration:
                 if full:
-                    bind_region(FULL_REGIONS.get(self.config.get("整图地图")))
+                    bind_region(self._replay_plan[0] if self._replay_plan else FULL_REGIONS.get(self.config.get("整图地图")))
                 elif not auto:
                     route = Route.load(self.config.get("路线文件"))
                     bind_region(route.region)
@@ -4918,9 +4959,11 @@ class KiboRouteTask(AIControlMixin, BaseTask):
                     self._segment_failed = segment_failed
                     summary.maps[region].segments[seg_label] = "未到段尾"
                     self._report_heights, self._report_height = [], None
-                    self._owner_replay = bool(route.actions)
-                    self._owner_region = route.region if route.actions else None
-                    if not route.actions:  # 主人录制路线转换时已经避过障碍，不再按自动跑图的经验改线
+                    replay = bool(route.actions) or route.replay
+                    self._owner_replay = replay
+                    self._owner_region = route.region if replay else None
+                    self._owner_horizon = route.horizon if replay else None
+                    if not replay:  # 主人录制路线转换时已经避过障碍，不再按自动跑图的经验改线
                         avoid_field_obstacles(route, METERS_PER_PIXEL[region])
                     register_segment()
                     plan_counts[segment_index-1] = len(route.waypoints)
@@ -4963,7 +5006,9 @@ class KiboRouteTask(AIControlMixin, BaseTask):
                         part = Route.load(path)
                         clip_route(part, METERS_PER_PIXEL[region])
                         plan_counts.append(len(part.waypoints))
-                if self._run_full(regions, run_segment, RouteOptimizer(log=self.log_info)):
+                # 回放玩家自己的录制：不拿跑图录像去改他的线
+                optimizer = _NoOptimizer() if self._replay_plan else RouteOptimizer(log=self.log_info)
+                if self._run_full(regions, run_segment, optimizer):
                     finish()
                     self.log_info("整图已跑到末段，部分点段已跳过" if self._skipped else "整图全部跑完", notify=True)
                 return
