@@ -24,6 +24,17 @@ jobs:
         python-version: [ 3.12 ]
 
     steps:
+      - name: Validate release tag
+        id: channel
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF_TYPE -ne 'tag') { throw 'Expected tag' }
+          if ($env:GITHUB_REF_NAME -cmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') {
+            'name=stable' >> $env:GITHUB_OUTPUT
+          } elseif ($env:GITHUB_REF_NAME -cmatch '^v[0-9]+\.[0-9]+\.[0-9]+-(alpha|beta)\.[1-9][0-9]*$') {
+            'name=preview' >> $env:GITHUB_OUTPUT
+          } else { throw 'Unsupported release tag' }
+
       - name: Configure git
         run: |
           [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
@@ -52,19 +63,24 @@ jobs:
         run: |
           pip install --no-deps -r requirements.txt
 
+      - name: Run tests
+        run: |
+          python -m unittest discover -s tests -p "test_*.py"
+          if ($LASTEXITCODE -ne 0) { throw "Project tests failed" }
+
       - name: inline_ok_requirements #把ok-script加入源码, 从requirements.txt中删除以提高升级更新速度
         run: |
           python -m ok.update.inline_ok_requirements --tag ${{ github.ref_name }}
 
-      - name: Run tests
+      - name: Verify bundled packages
         run: |
-          Get-ChildItem -Path ".\tests\*.py" | ForEach-Object {
-              Write-Host "Running tests in $($_.FullName)"
-              python -m unittest $_.FullName
-          }
+          python -c "import pathlib, ok, pyappify; assert all(pathlib.Path(m.__file__).resolve().is_relative_to(pathlib.Path.cwd()) for m in (ok, pyappify))"
+          if ($LASTEXITCODE -ne 0) { throw "Missing bundled packages" }
+          python -m unittest discover -s tests -p "test_check_preview.py"
 
       - name: Sync Repositories # 同步部分代码(deploy.txt中), 合并tag中间更新日志, 到更新库, 以减少用户更新使用的git库大小
         id: sync   # Give the step an ID to access its outputs
+        if: steps.channel.outputs.name == 'stable'
         uses: ok-oldking/partial-sync-repo@master
         with:
           repos: |
@@ -82,17 +98,74 @@ jobs:
           $appVersion = $env:RELEASE_TAG -replace '^v', ''
           "APP_VERSION=$appVersion" >> $env:GITHUB_ENV
 
+      - name: Prepare preview snapshot
+        if: steps.channel.outputs.name == 'preview'
+        shell: pwsh
+        run: |
+          # Only adjust the disposable runner index. PyAppify enumerates cached + nonignored files.
+          @'
+          import pathlib, subprocess
+          roots = set(pathlib.Path("deploy.txt").read_text(encoding="utf8").split()) | {"LICENSE"}
+          assert {"ok", "pyappify", "src", "apmap", "pyappify.yml"} <= roots
+          files = subprocess.check_output(["git", "ls-files", "-z"]).split(b"\0")
+          skip = [p for p in files if p and p.split(b"/")[0].decode() not in roots]
+          if skip:
+              subprocess.run(["git", "update-index", "--force-remove", "-z", "--stdin"],
+                             input=b"\0".join(skip)+b"\0", check=True)
+          with open(".git/info/exclude", "a", encoding="utf8") as f:
+              f.write("\n/*\n")
+          subprocess.run(["git", "add", "-f", "--", "ok", "pyappify",
+                          ":(exclude)**/__pycache__/**", ":(exclude)**/*.pyc"], check=True)
+          '@ | python -
+
       - name: Build with PyAppify Action
         id: build-app
         uses: ok-oldking/pyappify-action@master #使用pyappify打包exe
         with:
           add_version_name: true
           package_zip: true # portable archives: they update from the update packages
-          package_update: true # full and incremental zips per profile, for updates without git and pip
+          use_git_url: ${{ steps.channel.outputs.name == 'stable' }}
+          build_setup: ${{ steps.channel.outputs.name == 'stable' }}
+          package_update: ${{ steps.channel.outputs.name == 'stable' }}
+
+      - name: Check preview archives
+        if: steps.channel.outputs.name == 'preview'
+        shell: pwsh
+        run: |
+          if ((Get-ChildItem pyappify_dist/*.7z).Count -ne 2) { throw 'Expected two archives' }
+          foreach ($profile in 'China','Global') {
+            $archive = "pyappify_dist/ok-kibo-win32-$profile-$env:APP_VERSION.7z"
+            $out = Join-Path $env:RUNNER_TEMP "preview-$profile"
+            7z x $archive "-o$out" -y -bso0
+            if ($LASTEXITCODE -ne 0) { throw "Invalid $profile archive" }
+            $hits = @(Get-ChildItem $out -Recurse -Filter game_locale.py | Where-Object { $_.FullName -like '*\src\kibo\game_locale.py' })
+            if ($hits.Count -ne 1) { throw 'Missing or ambiguous app source' }
+            $root = $hits[0].Directory.Parent.Parent.FullName
+            foreach ($file in 'src/config.py','src/kibo/game_locale.py','src/kibo/route.py','src/tasks/KiboRouteTask.py','ok/__init__.py','pyappify/__init__.py') {
+              $actual = Get-Content -Raw -Encoding utf8 (Join-Path $root $file) -ErrorAction Stop
+              $expected = Get-Content -Raw -Encoding utf8 $file -ErrorAction Stop
+              if (($actual -replace '\r\n', "`n") -cne ($expected -replace '\r\n', "`n")) { throw "Unexpected $file" }
+            }
+            if (!(Select-String -SimpleMatch $env:GITHUB_REF_NAME (Join-Path $root 'src/config.py'))) { throw 'Wrong version' }
+          }
+
+      - name: Preview draft
+        if: steps.channel.outputs.name == 'preview'
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          prerelease: true
+          make_latest: 'false'
+          fail_on_unmatched_files: true
+          files: pyappify_dist/*.7z
+          body: |
+            测试版，仅提供独立便携包。请解压到单独目录，保留原版。
+            测试版可能收不到后续升级提示。切换到正式版时，请从本仓库 Releases 手动获取正式版。
+            使用前请阅读 README 中的风险说明。自动跑图模拟键鼠，存在账号风险。
 
       - name: Release
         uses: softprops/action-gh-release@v2
-        if: startsWith(github.ref, 'refs/tags/')
+        if: steps.channel.outputs.name == 'stable'
         with:
           draft: false
           body: |
@@ -112,7 +185,7 @@ jobs:
 
       - name: Trigger MirrorChyanUploading
         # Mirror酱 1.0.1 接入：拿到 rid 和上传密钥后在仓库 Variables 设 MIRRORCHYAN_ENABLED=true
-        if: startsWith(github.ref, 'refs/tags/') && vars.MIRRORCHYAN_ENABLED == 'true'
+        if: steps.channel.outputs.name == 'stable' && vars.MIRRORCHYAN_ENABLED == 'true'
         shell: bash
         run: |
           gh workflow run --repo $GITHUB_REPOSITORY mirrorchyan_uploading.yml -f tag=${{ github.ref_name }}

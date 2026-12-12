@@ -29,6 +29,8 @@ JA = [
     ("キボに乗る", "骑乘"), ("マウント管理（長押し）", "开启骑乘轮盘 长按"), ("キボとスターリンク", "星结奇波"),
     ("エモート", "动作表情"), ("キボを呼び戻す", "唤回奇波"), ("編成", "编队"),
     ("マウント", "坐骑"), ("乗りもの", "载具"), ("タップしてホイールを編集", "点击编辑轮盘"),
+    ("高度アップ", "提升高度"), ("高度ダウン", "降低高度"), ("キボから降りる", "退出骑乘"),
+    ("ワープ", "传送"),
 ]
 
 
@@ -44,6 +46,32 @@ class LocaleTests(unittest.TestCase):
         self.assertEqual(locale.canonical("召唤出奇波"), "召出奇波")
         for header, floor in [(TW[0][0], TW[2][0]), (JA[0][0], JA[2][0])]:
             self.assertTrue(map_header(locale.canonical(header), locale.canonical(floor)))
+
+    def test_japanese_flight_hud(self):
+        from src.kibo.mounts import flight_hud
+        def hud(*boxes):
+            return flight_hud("".join(locale.canonical(b, "ja") for b in boxes))
+        self.assertEqual(hud("離陸", "Space", "を2回押す", "キボから降りる", "T"), "地面")
+        self.assertEqual(hud("高度アップ", "Space", "高度ダウン", "Ctrl", "キボから降りる"), "空中")
+        self.assertEqual(hud("キボから降りる", "T", "マウント管理（長押し）"), "上马中")
+
+    def test_foreign_negative_hints(self):
+        from src.kibo.mounts import flight_hud
+        for lang, hints in (("ja", ["離陸できません", "を2回押す"]),
+                            ("ja", ["離陸", "不可", "を２回押す"]),
+                            ("zh-TW", ["不可", "起飛", "雙擊"]),
+                            ("zh-TW", ["無法起飛", "雙擊"])):
+            text = "".join(locale.canonical(t, lang) for t in hints)
+            self.assertIsNone(flight_hud(text))
+        self.assertEqual(flight_hud(locale.canonical("起飛 雙擊", "zh-TW")), "地面")
+
+    def test_half_width_and_won(self):
+        self.assertEqual(locale.canonical("ﾜｰﾌﾟ"), "传送")
+        self.assertEqual(locale.canonical("高度ｱｯﾌﾟ Space"), "提升高度 Space")
+        for text in ("ｼｮｯﾌﾟ", "₩1,200", "1,200원", "KRW 100", "100 KRW"):
+            self.assertTrue(paid_screen([SimpleNamespace(name=text)]), text)
+            self.assertEqual(decision([SimpleNamespace(name=text)], False)[0], "遇到氪金画面")
+        self.assertFalse(locale.PRICE.search("10원소"))
 
     def test_misreads(self):
         for text in ("キポに乗る", "キ ボ に 乗 る", "キボに秉る"):
@@ -186,6 +214,8 @@ class LocaleTests(unittest.TestCase):
                 path.rename(old)
                 os.utime(old, (100, 100))
                 self.assertTrue(shots.save("hud", frame))
+                # 保存时可能跨秒，重新定位这次生成的文件，不复用首次时间戳。
+                path, = (p for p in shots.folder.glob("hud_*.jpg") if not p.name.startswith("hud_20000101_"))
             os.utime(path, (100, 100))
             self.assertFalse(shots.save("hud", frame))
             for i in range(37):

@@ -58,25 +58,105 @@ class OwnerReplayTest(unittest.TestCase):
     def test_settle_descends_when_visual_high(self):
         from types import SimpleNamespace
         n = self.nav([{"x": 250, "y": 0, "key": "up", "dur": 1.}])
-        n.flight = SimpleNamespace(visual_median=108., down=8., visual_epoch=0)
+        n.flight = SimpleNamespace(visual_median=70., down=8., visual_epoch=0)
         n.clock = Mock(return_value=100.)
         self.assertTrue(n._owner_settle(1.))
-        n._descend.assert_called_once_with(2.)  # 一次最多降 2 秒
+        n._descend.assert_called_once_with(2.)  # 略偏高：一次最多降 2 秒
         self.assertEqual(n.forward.call_args_list[-1].args, (True,))
         self.assertIsNone(n.flight.visual_median)
         self.assertEqual(n.flight.visual_epoch, 2)  # 降前降后各作废一次
-        n.flight.visual_median = 108.
+        n.flight.visual_median = 70.
         self.assertFalse(n._owner_settle(1.))  # 10 秒冷却
         n.clock.return_value = 120.
-        n.owner_progress = 220.  # 前方 60 米内有主人按键，不降
+        n.owner_progress = 220.  # 前方 60 米内有主人爬升，略偏高时不降
         self.assertFalse(n._owner_settle(1.))
         n.owner_progress = 0.
-        n.owner_settles = 6  # 两次爬升间最多补降 6 次
+        n.owner_settles = 6  # 两次爬升间略偏高最多补降 6 次
         self.assertFalse(n._owner_settle(1.))
         n.owner_settles = 0
         n.flight.visual_median = 40.
         n.owner_progress = 0.
         self.assertFalse(n._owner_settle(1.))
+
+    def test_settle_far_too_high_keeps_descending(self):
+        # 主人 2026-12-12：弗利斯第 1 段 6 次补降用完后停在 100–200 米。远高于目标时降得更快、不受 6 次限制。
+        from types import SimpleNamespace
+        n = self.nav([{"x": 250, "y": 0, "key": "up", "dur": 1.}])
+        n.flight = SimpleNamespace(visual_median=180., down=8., visual_epoch=0)
+        n.clock = Mock(return_value=100.)
+        n.owner_settles = 6
+        for i in range(8):
+            n.flight.visual_median = 180.
+            n.clock.return_value = 100. + 6 * i
+            self.assertTrue(n._owner_settle(1.), i)
+            self.assertEqual(n._descend.call_args.args, (4.,))
+        n.flight.visual_median = 180.
+        n.clock.return_value = 150.  # 上一次是 142：不到 6 秒
+        n.clock.return_value = 145.
+        self.assertFalse(n._owner_settle(1.))
+        n.clock.return_value = 200.
+        n.owner_progress = 220.  # 前方有主人爬升：也降，但留 25 米余量
+        n.flight.visual_median = 100.
+        self.assertTrue(n._owner_settle(1.))
+        self.assertEqual(n._descend.call_args.args, (4.,))  # 100 米降 4 秒后约 68 米，仍比主人处高出 25 米以上
+        n.owner_far_settles = 12
+        n.clock.return_value = 300.
+        n.flight.visual_median = 180.
+        self.assertFalse(n._owner_settle(1.))
+
+    def test_long_recorded_descent_preempts_touch(self):
+        from types import SimpleNamespace
+        n = self.nav([{"x": 30, "y": 0, "key": "down", "dur": 1.5}])
+        n.flight = SimpleNamespace(visual_median=180., down=8., visual_epoch=0)
+        n.clock = Mock(return_value=100.)
+        n.owner_far_settles = 2
+        n.owner_touch = Mock(return_value=True)
+        self.assertFalse(n._owner_settle(1.))
+        n.owner_touch.assert_not_called()
+        n._descend.assert_not_called()
+
+    def test_touch_rechecks_water_after_coasting(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from src.tasks.KiboRouteTask import KiboRouteTask
+        task = Mock(_transfer_pending=False)
+        task._in_combat.return_value = False
+        nav = Mock()
+        nav.state.return_value = SimpleNamespace(located=True, region="fls", m_per_px=1., x=1, y=2)
+        with patch("src.tasks.KiboRouteTask.probe_avoided", return_value=False), \
+                patch("src.tasks.KiboRouteTask.over_water", side_effect=[False, True]):
+            self.assertFalse(KiboRouteTask._owner_touch(task, nav))
+        task._descend_probe.assert_not_called()
+
+    def test_persistent_high_lands_and_retakes_off(self):
+        # 连降两次仍远高于目标：落地重新起飞；每 40 秒最多一次，前方有主人爬升时不做。
+        from types import SimpleNamespace
+        n = self.nav([{"x": 2000, "y": 0, "key": "up", "dur": 1.}])
+        n.flight = SimpleNamespace(visual_median=150., down=8., visual_epoch=0)
+        n.clock = Mock(return_value=100.)
+        n.owner_touch = Mock(return_value=True)
+        for i in range(2):
+            n.flight.visual_median = 150.
+            n.clock.return_value = 100. + 6 * i
+            self.assertTrue(n._owner_settle(1.))
+        n.owner_touch.assert_not_called()
+        n.flight.visual_median = 150.
+        n.clock.return_value = 112.
+        self.assertTrue(n._owner_settle(1.))
+        n.owner_touch.assert_called_once_with()
+        self.assertEqual((n.owner_touches, n.owner_far_settles), (1, 0))
+        self.assertEqual(n._descend.call_count, 2)  # 第三次没有再按秒数降
+        n.owner_far_settles = 2
+        n.flight.visual_median = 150.
+        n.clock.return_value = 125.  # 不到 40 秒：退回按秒数降
+        self.assertTrue(n._owner_settle(1.))
+        n.owner_touch.assert_called_once_with()
+        n.owner_touch.return_value = False  # 禁飞区/水面：任务侧不做，退回按秒数降
+        n.flight.visual_median = 150.
+        n.clock.return_value = 200.
+        self.assertTrue(n._owner_settle(1.))
+        self.assertEqual(n.owner_touch.call_count, 2)
+        self.assertEqual(n._descend.call_count, 4)
 
     def test_owner_action_clears_stale_visual_median(self):
         from types import SimpleNamespace

@@ -68,6 +68,56 @@ class ReplayNavigation(unittest.TestCase):
                 else:
                     self.assertTrue(any("顶住不动" in m for m in self.messages))
 
+    def test_side_escape_after_lifts_fail(self):
+        # 主人 2026-12-12：受困要聪明脱困——抬升无效后后退、再抬、斜着绕开，左右各一次，之后才交给传送。
+        from types import SimpleNamespace
+        world = SimWorld()
+        nav = self.make_nav(world)
+        nav.flight = FlightHeight()
+        nav.remaining_index = 3
+        nav.owner_progress = 100.
+        nav.owner_lost_debt = 0.
+        calls = []
+        nav.reverse = lambda seconds: calls.append(("back", seconds))
+        nav._climb = lambda seconds, hover=False: (calls.append(("up", seconds, hover)), setattr(nav, "last_climb_m", 16.))
+        nav.turn = lambda angle: calls.append(("turn", round(angle)))
+        nav.forward = lambda on: calls.append(("w", on))
+        nav.sleep = lambda seconds: calls.append(("sleep", seconds))
+        state = SimpleNamespace(located=True, heading=0., x=0., y=0.)
+        nav.state = lambda: state
+        point = SimpleNamespace(x=0., y=-100.)  # 正前方
+        self.assertTrue(nav._owner_side_escape(state, point, 1.))
+        self.assertEqual(calls, [("w", False), ("back", 1.25), ("up", 2., True), ("turn", -60), ("w", True), ("sleep", 2.)])
+        self.assertEqual(nav.owner_lost_debt, 16.)  # 多抬的高度记账，之后降回去
+        self.assertEqual(nav.owner_repay_at, 150.)
+        calls.clear()
+        self.assertTrue(nav._owner_side_escape(state, point, 1.))
+        self.assertIn(("turn", 60), calls)  # 第二次换另一侧
+        self.assertFalse(nav._owner_side_escape(state, point, 1.))  # 同一航点最多两次
+        nav.remaining_index = 4
+        self.assertTrue(nav._owner_side_escape(state, point, 1.))  # 换了航点重新计数
+        self.assertFalse(nav._owner_side_escape(SimpleNamespace(located=True, heading=None, x=0., y=0.), point, 1.))
+
+    def test_side_escape_rechecks_position_before_advancing(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        state = SimpleNamespace(located=True, heading=0., region="A", x=0., y=0.)
+        for change in (dict(located=False), dict(heading=None), dict(region="B")):
+            with self.subTest(change=change):
+                nav = self.make_nav(SimWorld())
+                nav.flight = FlightHeight()
+                nav.remaining_index = 1
+                nav.owner_progress = nav.owner_lost_debt = 0.
+                nav.last_climb_m = 16.
+                nav.state = lambda: SimpleNamespace(**(vars(state) | change))
+                nav._climb, nav.reverse = Mock(), Mock()
+                nav.turn, nav.forward, nav.sleep = Mock(), Mock(), Mock()
+                self.assertTrue(nav._owner_side_escape(state, state, 1.))
+                nav.forward.assert_called_once_with(False)
+                nav.turn.assert_not_called()
+                nav.sleep.assert_not_called()
+                self.assertEqual(nav.owner_lost_debt, 16.)
+
     def test_repayment_and_recorded_climb(self):
         world = SimWorld()
         nav = self.make_nav(world)
@@ -88,10 +138,10 @@ class ReplayNavigation(unittest.TestCase):
         nav.owner_lost_debt = 24
         nav.flight.visual_recent = world.time, 50
         self.assertFalse(nav._owner_lift_back(1))
-        self.assertEqual(nav.owner_lost_debt, 0)
+        self.assertEqual(nav.owner_lost_debt, 24)  # 主人要爬升：先不还，但不再清零
         world.sleep(20)
-        nav.flight.visual_median = 100
-        self.assertFalse(nav._owner_settle(1))
+        nav.flight.visual_median = 70
+        self.assertFalse(nav._owner_settle(1))  # 略偏高且前方有主人爬升：不降
 
     def test_visual_availability_expires_mid_interval(self):
         book = Coverage([])

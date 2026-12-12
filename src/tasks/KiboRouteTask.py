@@ -1180,7 +1180,7 @@ class KiboRouteTask(AIControlMixin, BaseTask):
                 self._pitch(look)
                 self._owner_pitch_px = look
                 self._vh_prev = None
-                self.log_info(f"按主人录制的视角低头 {look} 像素")
+                self.log_info(f"按录制时的视角低头 {look} 像素")
             return frame
         finally:
             if resume:
@@ -2256,6 +2256,40 @@ class KiboRouteTask(AIControlMixin, BaseTask):
                 nav._climb(recovery, hover=True)
             nav.takeoff_pending = True
         return True
+
+    def _owner_touch(self, nav):
+        """回放持续偏高（主人 2026-12-12：飞太高扫不到特殊奇波）：原地降到落地，再按录制的起飞高度重新升起。
+        建筑/陡崖禁飞区、水面、战斗中不做。返回是否做了下降。"""
+        flight = nav.flight
+        sample = nav.state()
+        region = sample.region
+        if (flight is None or getattr(self, "_transfer_pending", False) or not sample.located or not region
+                or not sample.m_per_px or self._in_combat()):
+            return False
+        if probe_avoided(region, sample.x, sample.y, sample.m_per_px) or over_water(region, sample.x, sample.y):
+            return False
+        self.log_info("回放：持续偏高，原地降到落地再重新起飞（回到录制时的高度）")
+        self._hold_forward(False)
+        self.sleep(1.)  # 等惯性滑行停下，下探要求原地不动
+        sample = nav.state()
+        if (not sample.located or sample.region != region or not sample.m_per_px
+                or getattr(self, "_transfer_pending", False) or self._in_combat()
+                or probe_avoided(region, sample.x, sample.y, sample.m_per_px)
+                or over_water(region, sample.x, sample.y)):
+            self._hold_forward(True)
+            return False
+        result, held, sample = self._descend_probe(nav, sample, region)
+        if result in ("下探已触地", "下探未触地"):
+            # 未触地 = 按满 22 秒还没认出落地：也已经降了 170 多米，按在地面附近处理。
+            flight.ground_time = time.monotonic()
+            flight.grounded += 1
+            flight.height = 0.
+            nav.takeoff_pending = True
+            if result == "下探已触地":
+                self._takeoff_if_landed(sample, confirmed=True)
+        else:
+            self._hold_forward(True)
+        return held > 0
 
     def _descend_probe(self, nav, sample, region, point=None, probe=None, areas=None, points=None, on_frame=None):
         stationary = point is None
@@ -4698,6 +4732,8 @@ class KiboRouteTask(AIControlMixin, BaseTask):
             nav.camera_level = lambda: bool(getattr(self, "_camera_leveled", False))
             nav.camera_flat = lambda: self._level_camera(owner=False) if vars(self).get("_owner_pitch_px") else None
             debug.nav = nav
+            if flying:
+                nav.owner_touch = lambda: self._owner_touch(nav)  # 只在回放的「偏高」处理里用到
             probe = TouchProbe()
             self._probe_ground_recorded = False
             if flying and self.config.get("按需点地校准高度", True):

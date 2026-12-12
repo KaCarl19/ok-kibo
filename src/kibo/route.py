@@ -499,6 +499,17 @@ OWNER_CLIMB_MAX_S = 3.
 OWNER_CLIMB_GAP_S = 8.
 OWNER_VISUAL_FRESH_S = 6.
 OWNER_LIFT_LIMIT = 3  # 两次主人爬升之间最多补升几次
+OWNER_SIDE_ESCAPES = 2      # 抬升无效后，同一航点最多侧绕几次（左、右各一次）
+OWNER_SIDE_BACK_S = 1.25
+OWNER_SIDE_ANGLE = 60.
+OWNER_SIDE_FORWARD_S = 2.
+OWNER_TOUCH_AFTER = 2       # 「远高于」连降这么多次仍偏高 → 落地重新起飞
+OWNER_TOUCH_LIMIT = 10      # 每段最多落地重来几次
+OWNER_TOUCH_GAP_S = 40.
+OWNER_FAR_M = 60.           # 比该处目标高度高出这么多算「远高于」
+OWNER_SETTLE_FAR_STEP_S = 4.
+OWNER_SETTLE_FAR_GAP_S = 6.
+OWNER_SETTLE_FAR_LIMIT = 12  # 两次主人爬升之间「远高于」最多补降几次
 OWNER_SETTLE_LIMIT = 6  # 两次主人爬升之间最多补降几次（读数偏高时防止一路降到地面）
 PROBE_RETURN_MARGIN_M = 10.
 LEVEL_M = 12.
@@ -1161,6 +1172,7 @@ class Navigator:
         # 定期触地校准（2026-12-08）：估计高度靠地形层级推算，谷地/湖面上空会严重偏低于真实高度
         # （主人反馈「飞的太高」）。每隔 probe_period 秒按住下降直到落地提示，落地后任务自动起飞并把高度归零。
         self.touch_probe = None
+        self.owner_touch = None  # 回放：持续偏高时落地重新起飞（任务侧提供，返回是否做了）
         self.probe_period = 0.
         self.probe_max = 30.
 
@@ -1192,6 +1204,8 @@ class Navigator:
         # 每段重新开始：上一段留下的比例尺会让「丢定位就抬升」在本段还没定位过时触发，爬升记事件用到空坐标而报错
         self.owner_scale = None
         self.owner_wall_lifts = (None, 0)
+        self.owner_side_escapes = (None, 0)
+        self.owner_touches = self.owner_far_settles = 0
         self.terrain_ready = self.descent_ready = -math.inf
         self.terrain_anchor = None
         self.probe_start = None
@@ -1642,6 +1656,13 @@ class Navigator:
                     history.clear()
                     anchor = window = None
                     continue
+                if (self.owner_replay and still >= OWNER_WALL_STILL_S
+                        and now - getattr(self, "owner_wall_t", -1e9) >= OWNER_WALL_GAP_S
+                        and self._owner_side_escape(state, point, scale)):
+                    frozen, last_raw, frozen_since = 0, None, None
+                    history.clear()
+                    anchor = window = pin = None  # 绕开后重新计「原地不动」，给这次绕行完整的时间
+                    continue
                 if now-frozen_since >= LOST_SECONDS:
                     return "stuck"
                 if map_still:
@@ -1780,7 +1801,7 @@ class Navigator:
                     self.flight.floor_pending = self.flight.floor = self.flight.hit_floor = 0.
                     takeoff_goal = OWNER_TAKEOFF_M
                     self._owner_forget_height()
-                    self.owner_settles = self.owner_lifts = 0
+                    self.owner_settles = self.owner_lifts = self.owner_far_settles = 0
                     self.owner_floor_back = None
                     self.owner_takeoff_s = getattr(self, "owner_progress", 0.)
                     duration = max(0., self.flight.raw_goal(takeoff_goal) - self.flight.height) / self.flight.up
@@ -2274,8 +2295,7 @@ class Navigator:
         if float(a["dur"]) >= .5:
             self._owner_forget_height()
         if a["key"] == "up":
-            self.owner_lost_debt = 0.
-            self.owner_settles = self.owner_lifts = 0
+            self.owner_settles = self.owner_lifts = self.owner_far_settles = 0
             self.owner_floor_back = None  # 主人自己要爬升，补升的那点不用再降
         duration = max(.05, min(8., float(a["dur"])))
         if a["key"] == "up":
@@ -2293,25 +2313,52 @@ class Navigator:
         return True
 
     def _owner_settle(self, scale):
-        """回放时离地明显偏高（视觉测高中位 ≥60 米）且前方 60 米内没有主人爬升：降回约 25 米。"""
+        """回放时离地明显偏高（视觉测高中位 ≥60 米）：降回主人这里的高度（没有主人读数时约 25 米）。
+        高出 60 米以上算「远高于」：一次最多降 4 秒、隔 6 秒，不占 6 次的次数上限，前方有主人爬升时也降（留 25 米余量）。
+        主人 2026-12-12：「还是会飞的太高导致扫不到特殊奇波」——弗利斯第 1 段 6 次用完后停在 100–200 米不再降。"""
         flight = self.flight
         median = getattr(flight, "visual_median", None) if flight else None
         owner = owner_height_at(getattr(self, "owner_heights", None) or [], self.owner_progress, scale)
         if median is None or median < max(OWNER_HIGH_M, (owner or 0.) + 35.):
             return False
-        now = self.clock()
-        if now - getattr(self, "owner_settle_t", -1e9) < OWNER_SETTLE_GAP_S:
-            return False
-        if getattr(self, "owner_settles", 0) >= OWNER_SETTLE_LIMIT:
-            return False
-        # 前方有主人的长下降（≥1.5 秒）也让路：实跑 2026-12-12 弗利斯第 3 段先「偏高」降 2 秒、紧接主人降 4.5 秒，落地后原地 40 秒被困。Claude
-        if self._owner_key_ahead(scale, key="up") or self._owner_key_ahead(scale, key="down", min_dur=OWNER_SETTLE_YIELD_DOWN_S):
-            return False
         floor = max(OWNER_CLEAR_M, owner or 0.)  # 降到主人这里的高度，不一律降到 25 米（否则马上又补升）
-        # 一次最多降 2 秒，隔 10 秒再按新读数接着降：单个偏高读数一口气降 5 秒曾把人压到废墟地面（04:30 新芽第 1 段）
-        seconds = max(.3, min(OWNER_SETTLE_STEP_S, (median - floor) / max(1., flight.down)))
+        excess = median - floor
+        far = excess >= OWNER_FAR_M
+        now = self.clock()
+        if now - getattr(self, "owner_settle_t", -1e9) < (OWNER_SETTLE_FAR_GAP_S if far else OWNER_SETTLE_GAP_S):
+            return False
+        # 原录制即将长降时，补降和落地重飞都要让路，防止叠加下降。
+        if self._owner_key_ahead(scale, key="down", min_dur=OWNER_SETTLE_YIELD_DOWN_S):
+            return False
+        if far:
+            # 已经连着降过两次还远高于目标：按秒数降不准（地势在下降、实际下降速度也不稳），直接落地重来。
+            # 实跑 2026-12-12 弗利斯第 1 段：4 秒一次的补降连做 10 多次，读数仍在 90–120 米。
+            if (getattr(self, "owner_far_settles", 0) >= OWNER_TOUCH_AFTER and getattr(self, "owner_touch", None)
+                    and getattr(self, "owner_touches", 0) < OWNER_TOUCH_LIMIT
+                    and now - getattr(self, "owner_touch_t", -1e9) >= OWNER_TOUCH_GAP_S
+                    and not self._owner_key_ahead(scale, key="up")):
+                self.owner_touch_t = now
+                if self.owner_touch():
+                    self.owner_touches = getattr(self, "owner_touches", 0) + 1
+                    self.owner_far_settles = 0
+                    self.owner_settle_t = self.clock()
+                    self._owner_forget_height()
+                    return True
+            if getattr(self, "owner_far_settles", 0) >= OWNER_SETTLE_FAR_LIMIT:
+                return False
+        elif getattr(self, "owner_settles", 0) >= OWNER_SETTLE_LIMIT:
+            return False
+        if self._owner_key_ahead(scale, key="up"):
+            if not far:
+                return False
+            excess -= OWNER_CLEAR_M  # 主人马上要爬升（前面有障碍）：只降到比主人高 25 米
+        # 一次最多降 2 秒（远高于时 4 秒），隔几秒再按新读数接着降：单个偏高读数一口气降 5 秒曾把人压到废墟地面（04:30 新芽第 1 段）
+        seconds = max(.3, min(OWNER_SETTLE_FAR_STEP_S if far else OWNER_SETTLE_STEP_S, excess / max(1., flight.down)))
         self.owner_settle_t = now
-        self.owner_settles = getattr(self, "owner_settles", 0) + 1
+        if far:
+            self.owner_far_settles = getattr(self, "owner_far_settles", 0) + 1
+        else:
+            self.owner_settles = getattr(self, "owner_settles", 0) + 1
         self._owner_forget_height()
         self.log(f"视觉测高 {median:.0f} 米偏高（主人贴地飞），下降 {seconds:.1f} 秒")
         self.forward(True)
@@ -2411,11 +2458,45 @@ class Navigator:
         self._owner_forget_height()
         return True
 
+    def _owner_side_escape(self, state, point, scale):
+        """抬升 3 次还顶在原地（多半在树冠/岩檐下面，往上抬没用）：后退一点、再抬 2 秒、斜着绕开，左右各试一次，
+        都不行才交给传送。主人 2026-12-12：不希望撞墙受困，万一受困要聪明地脱困（实跑新芽第 2 段起点前抬升 3 次无效后干等 20 秒传送）。"""
+        flight = self.flight
+        if not flight or not state.located or state.heading is None:
+            return False
+        key = getattr(self, "remaining_index", None)
+        count = self.owner_side_escapes[1] if getattr(self, "owner_side_escapes", (None, 0))[0] == key else 0
+        if count >= OWNER_SIDE_ESCAPES:
+            return False
+        self.owner_side_escapes = (key, count + 1)
+        side = "左" if count == 0 else "右"
+        self.log(f"回放：抬升后仍顶住，后退并从{side}侧绕开（第 {count + 1} 次）")
+        self.forward(False)
+        if self.reverse:
+            self.reverse(OWNER_SIDE_BACK_S)
+        self._climb(OWNER_WALL_LIFT_S, hover=True)
+        self.owner_lost_debt += self.last_climb_m
+        self.owner_repay_at = self.owner_progress + 50 / scale
+        sample = self.state()
+        if (not sample.located or sample.heading is None
+                or getattr(sample, "region", None) != getattr(state, "region", None)):
+            self.owner_wall_t = self.clock()
+            self._owner_forget_height()
+            self.log("回放：侧绕时定位或朝向失效，停止前进并重新定位")
+            return True
+        offset = -OWNER_SIDE_ANGLE if count == 0 else OWNER_SIDE_ANGLE
+        self.turn(angle_diff(bearing(sample.x, sample.y, point.x, point.y) + offset, sample.heading))
+        self.forward(True)
+        self.sleep(OWNER_SIDE_FORWARD_S)
+        self.owner_wall_t = self.clock()
+        self._owner_forget_height()
+        return True
+
     def _owner_lift_back(self, scale):
         """「贴树太低」补升过的高度，飞过 50 米后降回去；主人录制里接着要爬升就不再降。"""
         if getattr(self, "owner_lost_debt", 0.) > 0:
             if self._owner_key_ahead(scale, key="up"):
-                self.owner_lost_debt = 0.
+                pass  # 主人马上要爬升：先不还，过了再还（之前直接清零，抬升的高度就一直留着，主人 2026-12-12 反馈飞太高）
             elif self.owner_repay_at is not None and self.owner_progress >= self.owner_repay_at:
                 recent = self.flight.visual_recent
                 if recent and self.clock() - recent[0] <= OWNER_VISUAL_FRESH_S and recent[1] >= 45:

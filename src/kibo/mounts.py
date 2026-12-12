@@ -258,7 +258,8 @@ def highlighted(frame):
 
 def flight_hud(text):
     text = "".join(text.split()).lower()
-    if "双击" in text and "起飞" in text and not any(s in text for s in ("不能起飞", "无法起飞")):
+    if "双击" in text and "起飞" in text and not any(s in text for s in (
+            "不能起飞", "无法起飞", "不可起飞", "起飞できません", "起飞できない", "起飞不可")):
         return "地面"
     if "提升高度" in text or "降低高度" in text:
         return "空中"

@@ -333,7 +333,7 @@ class AIControlTask(AIControlMixin, BaseTask):
         last_ping = 0.
         try:
             while self.enabled and not self.exit_is_set() and time.monotonic() - self._ai_last < limit:
-                if any(t is not self and t.enabled for t in list(getattr(vars(self).get("executor"), "onetime_tasks", ()))):
+                if any(t is not self and t.enabled for t in list(getattr(getattr(self, "executor", None), "onetime_tasks", ()))):  # executor 是属性，不在 vars 里（2026-12-12 实测从不让出）
                     self.log_info("其他任务开始，AI 通道先让出，任务结束后自动再打开")
                     break
                 op = self.ai_serve()

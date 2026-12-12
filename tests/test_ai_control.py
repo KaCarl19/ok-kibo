@@ -141,6 +141,21 @@ class ControlTest(unittest.TestCase):
         t.mouse_up.assert_called_once_with(key="right")
         self.assertFalse((self.directory / "session.json").exists())
 
+    def test_auto_open_yields_to_other_task(self):
+        # 真实 BaseTask 的 executor 是属性（存在 _executor 里），不在 vars(self) 里；2026-12-12 实测曾因此从不让出。
+        class Real(Task):
+            executor = property(lambda self: self._executor)
+        t = Real()
+        t.__dict__.update({k: v for k, v in vars(self.task).items()})
+        t.config["程序打开时自动打开 AI 通道"] = True
+        route = SimpleNamespace(enabled=True)
+        t._executor = SimpleNamespace(onetime_tasks=[t, route])
+        t.ai_serve = Mock(return_value=None)
+        with patch("src.kibo.map_service.uses_child_session", return_value=False):
+            t.run()
+        t.ai_serve.assert_not_called()
+        self.assertTrue(any("让出" in str(c) for c in t.log_info.call_args_list))
+
     def test_session_and_cli(self):
         def cli(*argv):
             output = io.StringIO()
