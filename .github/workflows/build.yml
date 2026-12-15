@@ -141,7 +141,7 @@ jobs:
             $hits = @(Get-ChildItem $out -Recurse -Filter game_locale.py | Where-Object { $_.FullName -like '*\src\kibo\game_locale.py' })
             if ($hits.Count -ne 1) { throw 'Missing or ambiguous app source' }
             $root = $hits[0].Directory.Parent.Parent.FullName
-            foreach ($file in 'src/config.py','src/ui/GuideTab.py','src/ui/FeedbackPanel.py','src/kibo/beta_feedback.py','src/kibo/game_locale.py','src/kibo/route.py','src/tasks/KiboRouteTask.py','ok/__init__.py','pyappify/__init__.py') {
+            foreach ($file in 'src/config.py','src/ui/GuideTab.py','src/ui/FeedbackPanel.py','src/kibo/beta_feedback.py','src/kibo/beta_upload.py','src/kibo/game_locale.py','src/kibo/route.py','src/tasks/KiboRouteTask.py','ok/__init__.py','pyappify/__init__.py') {
               $actual = Get-Content -Raw -Encoding utf8 (Join-Path $root $file) -ErrorAction Stop
               $expected = Get-Content -Raw -Encoding utf8 $file -ErrorAction Stop
               if (($actual -replace '\r\n', "`n") -cne ($expected -replace '\r\n', "`n")) { throw "Unexpected $file" }
