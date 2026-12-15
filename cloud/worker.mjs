@@ -28,7 +28,7 @@ export default {
     const url = new URL(req.url);
     if (url.pathname === "/" && ["GET","HEAD"].includes(req.method)) {
       const page = await fetch("https://raw.githubusercontent.com/KaCarl19/ok-kibo/codex/feat/beta-feedback/public/progress.html",
-        {redirect:"error", cf:{cacheEverything:true, cacheTtl:300}});
+        {redirect:"manual", cf:{cacheEverything:true, cacheTtl:300}});
       if (!page.ok) return reply(503);
       return new Response(req.method === "GET" ? page.body : null, {headers:{
         "Content-Type":"text/html; charset=utf-8",
