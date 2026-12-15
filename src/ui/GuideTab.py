@@ -79,10 +79,20 @@ class GuideTab(CustomTab):
 
     def __init__(self):
         super().__init__()
+        from src.config import version
+        from src.kibo.beta_feedback import is_beta
+        beta = is_beta(version)
+        if beta:
+            from src.kibo.map_service import MapService
+            from src.ui.FeedbackPanel import FeedbackPanel
+            self.feedback = FeedbackPanel(version, MapService.instance())
+            self.add_card("Beta 共建计划 · 自愿参与", self.feedback)
         title = QLabel("<h2>新手教程</h2>第一次使用照着做一遍，就和开发测试时的运行条件一样。")
         title.setWordWrap(True)
         self.add_widget(title)
         for head, text in STEPS:
+            if beta and head == "⑥ 出问题":
+                text = "定位异常时可在本页顶部预览并自行分享统计报告。请勿发送原始日志、截图或个人信息。"
             label = QLabel(f"<b>{head}</b>　{text}")
             label.setWordWrap(True)
             label.setTextFormat(Qt.RichText)

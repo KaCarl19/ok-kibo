@@ -57,7 +57,7 @@ class TestEdl(unittest.TestCase):
 
     def test_local_paths(self):
         with tempfile.TemporaryDirectory() as tmp:
-            base = Path(tmp)
+            base = Path(tmp).resolve()
             folder = base/"video"
             folder.mkdir()
             (base/"outside.jpg").touch()
@@ -112,7 +112,7 @@ class TestEdl(unittest.TestCase):
 
     def test_clip_in_out_and_hold(self):
         with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
-            base = Path(tmp)
+            base = Path(tmp).resolve()
             filename = base/"sample.avi"
             writer = cv2.VideoWriter(str(filename), cv2.VideoWriter_fourcc(*"MJPG"), 10, (64, 48))
             self.assertTrue(writer.isOpened())
