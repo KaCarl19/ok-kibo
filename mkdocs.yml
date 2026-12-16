@@ -1,9 +1,9 @@
-site_name: ok-script-app
-site_description: Build Windows, Android emulator, and browser automation apps with ok-script.
-repo_name: ok-oldking/ok-script-app
-repo_url: https://github.com/ok-oldking/ok-script-app
-edit_uri: edit/master/docs/
-
+site_name: ok-kibo
+site_description: 《蓝色星原：旅谣》大地图、自动跑图与特殊奇波记录助手
+site_url: https://kacarl19.github.io/ok-kibo/
+repo_name: KaCarl19/ok-kibo
+repo_url: https://github.com/KaCarl19/ok-kibo
+edit_uri: edit/main/docs/
 docs_dir: docs
 site_dir: site
 use_directory_urls: true
@@ -16,33 +16,25 @@ plugins:
   - search
 
 markdown_extensions:
-  - admonition
-  - attr_list
   - tables
   - toc:
       permalink: true
 
-validation:
-  nav:
-    omitted_files: warn
-    not_found: warn
-  links:
-    not_found: warn
-    anchors: warn
-    unrecognized_links: warn
+# Only the player guides and their artwork belong on the public site.
+exclude_docs: |
+  /*
+  !/index.md
+  !/en/
+  /en/*
+  !/en/index.md
+  !/zh-TW/
+  /zh-TW/*
+  !/zh-TW/index.md
+  !/images/
+  /images/*
+  !/images/ok-kibo.svg
 
 nav:
-  - 中文:
-      - 首页: index.md
-      - 快速开始: getting-started.md
-      - 应用配置: configuration.md
-      - 任务开发: tasks.md
-      - 打包与发布: release.md
-      - 文档网站: documentation.md
-  - English:
-      - Home: en/index.md
-      - Quick Start: en/getting-started.md
-      - App Configuration: en/configuration.md
-      - Task Development: en/tasks.md
-      - Packaging and Release: en/release.md
-      - Documentation Site: en/documentation.md
+  - 简体中文: index.md
+  - English: en/index.md
+  - 繁體中文: zh-TW/index.md

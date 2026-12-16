@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="ok-kibo 是《蓝色星原：旅谣》的 Windows 地图助手。查看位置和朝向，沿航线探索新芽山谷与弗利斯城邦，记录异色与闪光奇波。">
+<title>ok-kibo · 蓝色星原：旅谣地图助手</title>
+<link rel="icon" href="icon.png">
+<style>
+*{box-sizing:border-box}
+:root{font:16px/1.7 "Segoe UI","Microsoft YaHei",sans-serif;color:#162847;background:#f3f7fc;--blue:#1759ad;--line:#dce6f2}
+body,h1,h2,h3,p{margin:0}
+body{background:radial-gradient(ellipse at 80% 0,#d9eeff,transparent 60%)}
+.wrap{max-width:1176px;width:92%;margin:auto}
+a{color:var(--blue);text-decoration:none}
+a:hover{text-decoration:underline;text-underline-offset:4px}
+a:focus-visible,summary:focus-visible{outline:3px solid #da832d;outline-offset:4px}
+header,nav,.brand,.actions,footer,.links{display:flex;align-items:center;gap:24px;flex-wrap:wrap}
+header,footer{justify-content:space-between;padding:22px 0}
+.brand{gap:10px;color:#11284d;font-size:24px;font-weight:750;letter-spacing:-1px}
+.brand img{width:45px;height:45px}
+nav a,footer a{color:#334968;font-size:15px;font-weight:550}
+.hero{background:#101f48;position:relative;isolation:isolate;overflow:hidden;border-radius:28px;color:white;padding:52px 5%;box-shadow:0 16px 36px #1d365525}
+.hero:before,.hero:after{content:"";position:absolute;inset:0;z-index:-1}
+.hero:before{background:url(ok-kibo.svg) right center/auto 103% no-repeat;right:-38px}
+.hero:after{background:linear-gradient(90deg,#0c1a3c 0%,#102555 32%,#10255500 55%)}
+.kicker{color:#94e5ef;font-weight:650;letter-spacing:2px;font-size:14px}
+h1{font-size:clamp(34px,4vw,54px);letter-spacing:-.04em;line-height:1.24;margin:14px 0}
+h1 span{color:#ffe4a0}
+.intro{max-width:27em;color:#e1edff;font-size:16px}
+.actions{gap:12px;margin-top:26px}
+.button{display:inline-flex;align-items:center;justify-content:center;gap:12px;border-radius:12px;padding:11px 20px;font-weight:650;color:white;border:1px solid #a9c6ec80;background:#122d5ee0}
+.primary{color:#0c234c;background:#ffdf92;border-color:#ffdf92}
+.button:hover{filter:brightness(1.08);text-decoration:none}
+.links{font-size:14px;gap:16px;margin:20px 0 0;color:#d0e2ff}
+.links a{color:white;text-decoration:underline;text-underline-offset:4px}
+.grid{display:grid;grid-template-columns:1.55fr 1fr;gap:22px;margin:28px 0}
+.panel{background:#fff;border:1px solid var(--line);border-radius:20px;padding:26px 30px}
+h2{font-size:22px;letter-spacing:-.5px;margin-bottom:18px}
+.steps{list-style:none;counter-reset:steps;padding:0;margin:0}
+.steps li{counter-increment:steps;position:relative;padding-left:46px;margin-top:18px}
+.steps li:before{content:counter(steps,decimal-leading-zero);position:absolute;left:0;top:1px;background:#e8f3ff;color:#205799;border-radius:10px;width:34px;line-height:34px;text-align:center;font-weight:700;font-size:14px}
+h3,summary{font-size:17px;font-weight:650}
+.panel p{font-size:15px;color:#4d607b;margin-top:5px}
+code{color:#264b79;background:#eef4fa;border-radius:5px;padding:1px 4px;overflow-wrap:anywhere}
+details{padding:12px 0;border-bottom:1px solid var(--line)}
+details:first-of-type{padding-top:0}
+summary{cursor:pointer;color:var(--blue)}
+aside{display:flex;flex-direction:column}
+aside .notice{margin-top:20px;border-radius:12px;background:#fff6e4;padding:13px 16px;color:#754513;font-size:14px}
+footer{gap:12px;font-size:14px;color:#526681;border-top:1px solid var(--line)}
+footer div{display:flex;gap:16px;flex-wrap:wrap}
+@media(max-width:950px){.grid{grid-template-columns:1fr}.hero:after{background:linear-gradient(90deg,#102555 0%,#102555ec 38%,#10255511 100%)}.hero:before{right:-124px}.intro{max-width:46%}nav{gap:15px}}
+@media(max-width:720px){
+header{padding:15px 0;gap:10px}.brand{font-size:21px}.brand img{width:34px;height:34px}nav{gap:12px}nav a{font-size:14px}
+.hero{padding:24px 22px 194px;border-radius:20px}
+.hero:before{inset:auto -4px -3px 0;height:200px;background-size:auto 100%}
+.hero:after{background:linear-gradient(#101f48 calc(100% - 200px),#101f4800 calc(100% - 144px))}
+.intro{max-width:100%}.kicker{letter-spacing:1px;font-size:12px}
+.actions{gap:8px;margin-top:20px}.button{font-size:14px;padding:10px 14px}
+.links{gap:10px;font-size:13px;margin-top:16px}
+.grid{gap:14px;margin:16px 0}.panel{padding:20px}h2{font-size:20px}
+}
+@media(max-width:540px){nav .wide{display:none}.hero:before{background-size:auto 100%}.button{flex:1;padding:10px 6px;gap:6px}h1{font-size:clamp(27px,8.3vw,36px)}}
+@media(min-width:410px) and (max-width:720px){.hero:before{height:clamp(210px,49vw,354px)}.hero{padding-bottom:clamp(207px,48vw,347px)}.hero:after{background:linear-gradient(#101f48 calc(100% - clamp(210px,49vw,354px)),#101f4800 calc(100% - 30vw))}}
+</style>
+</head>
+<body>
+<header class="wrap">
+  <a class="brand" href="./"><img src="icon.png" alt="">ok-kibo</a>
+  <nav aria-label="项目导航">
+    <a class="wide" href="#guide">使用指南</a>
+    <a href="https://ok-kibo-feedback.shimakazebz.workers.dev/">开发进度</a>
+    <a class="wide" href="https://github.com/KaCarl19/ok-kibo/blob/main/docs/en/index.md" lang="en">English</a>
+    <a href="https://github.com/KaCarl19/ok-kibo">GitHub ↗</a>
+  </nav>
+</header>
+<main class="wrap">
+  <section class="hero">
+    <p class="kicker">蓝色星原：旅谣　 /　 WINDOWS 地图助手</p>
+    <h1>沿着航线，<br><span>记录每一次相遇。</span></h1>
+    <p class="intro">在新芽山谷和弗利斯城邦查看位置与朝向，<br>把异色、闪光奇波的坐标保存在本机。</p>
+    <div class="actions">
+      <a class="button primary" href="https://github.com/KaCarl19/ok-kibo/releases/latest">下载正式版 <span aria-hidden="true">↓</span></a>
+      <a class="button" href="https://qm.qq.com/q/8X1QPu2DQc">加入 QQ 群 <span aria-hidden="true">↗</span></a>
+    </div>
+    <div class="links">备用下载 <a href="https://pan.quark.cn/s/7aa0ce7d0f54">夸克网盘</a><a href="https://pan.baidu.com/s/1tpqgMSrLvlp39xEDYxCauA?pwd=kbb4">百度网盘 · kbb4</a></div>
+  </section>
+  <div class="grid" id="guide">
+    <section class="panel">
+      <h2>第一次使用</h2>
+      <ol class="steps">
+        <li><h3>安装助手</h3><p>支持 Windows 10 / 11（64 位）和国服、日服 PC 客户端。下载名称含 <code>China-setup</code> 或 <code>Global-setup</code> 的安装包。便携版解压后运行 <code>ok-kibo.cmd</code>。</p></li>
+        <li><h3>打开「大地图」</h3><p>进入大世界，让小地图完整可见。推荐 1920×1080 或 2560×1440。只看地图无需授权键鼠，助手仅读取游戏截图。</p></li>
+        <li><h3>按需开启跑图</h3><p>先查看坐骑要求和风险说明。首次建议只选一张图，选择「记录并停止」。结束后可在本次运行目录的 <code>summary.md</code> 查看发现坐标和覆盖范围。</p></li>
+      </ol>
+    </section>
+    <aside class="panel">
+      <h2>跑图前怎么选坐骑？</h2>
+      <details open><summary>整图全覆盖</summary><p>开跑前骑上蝴蝶飞行坐骑。助手沿用当前坐骑，其他坐骑可能因升降幅度不同而撞上地形。</p></details>
+      <details><summary>自己的路线或自动规划</summary><p>把「使用坐骑格」设为「自动」。轮盘里要有一只同时带绿色陆地和橙色飞行图标的坐骑。请在开阔平地试骑。</p></details>
+      <details><summary>回放我的录制</summary><p>使用录制时的同一只坐骑。先录一小段再试回放，录制时避免落地、开菜单或战斗。</p></details>
+      <p class="notice"><strong>自动跑图会模拟键鼠，存在封号风险。</strong>请自行确认风险，保持游戏在前台。需要操作电脑时先停止任务。</p>
+    </aside>
+  </div>
+</main>
+<footer class="wrap">
+  <div><a href="https://qm.qq.com/q/8X1QPu2DQc">QQ 群 1125272810</a><a href="https://github.com/KaCarl19/ok-kibo/issues">问题反馈</a><a href="https://github.com/KaCarl19/ok-kibo#readme">完整说明</a></div>
+  <div><a href="https://github.com/KaCarl19/ok-kibo/blob/main/docs/zh-TW/index.md">繁體中文</a><a href="https://github.com/KaCarl19/ok-kibo/blob/main/docs/en/index.md">English</a><a href="https://github.com/KaCarl19/ok-kibo/blob/main/LICENSE">使用许可</a><a href="https://ok-script.com/">ok-script ↗</a></div>
+</footer>
+</body>
+</html>

@@ -1,66 +1,64 @@
-# ok-script-app
+<p align="center">
+  <img src="docs/images/ok-kibo.svg" width="100%" alt="ok-kibo · Map and Kibo sighting tracker for 蓝色星原：旅谣">
+</p>
 
-English | [中文](README.md)
+<p align="center">
+  <strong>Map and Kibo sighting tracker for 《蓝色星原：旅谣》</strong><br>
+  Check your heading, follow a flight route and save the coordinates of rare Kibo sightings locally.
+</p>
 
-ok-script-app is a Python automation project template built on [ok-script](https://github.com/ok-oldking/ok-script). It supports GUI automation apps for native Windows games, Android emulators, and browser games.
+<p align="center">
+  <a href="https://github.com/KaCarl19/ok-kibo/releases/latest"><strong>Download</strong></a> ·
+  <a href="https://kacarl19.github.io/ok-kibo/">Website</a> ·
+  <a href="https://ok-kibo-feedback.shimakazebz.workers.dev/">Progress</a> ·
+  <a href="https://github.com/KaCarl19/ok-kibo/issues">Issues</a> ·
+  <a href="README.md">简体中文</a>
+</p>
 
-The template includes task examples, OCR, template matching, configuration widgets, tests, i18n, EXE packaging, and update/release configuration. It is a starter project and feature demo, not a finished automation tool for a specific game.
+## Quick start
 
-## Documentation
+1. Open the [latest stable release](https://github.com/KaCarl19/ok-kibo/releases/latest). Under **Assets**, choose the `.exe` installer with `Global-setup` or `China-setup` in its name. For a portable copy, extract the entire `.7z` archive and run `ok-kibo.cmd`.
+2. Enter the open world with the minimap fully visible. Open **大地图** in ok-kibo and check your position and heading. The map reads screenshots only. It sends no input and never reads or writes game memory.
+3. For optional route automation, review the requirements below. Start with a single region and choose **记录并停止** to stop when the app records a new sighting.
 
-The complete documentation is organized as an MkDocs site:
+## Requirements
 
-- [Documentation home](docs/en/index.md)
-- [Quick start](docs/en/getting-started.md)
-- [App and runtime target configuration](docs/en/configuration.md)
-- [Task development](docs/en/tasks.md)
-- [Packaging and release](docs/en/release.md)
-- [Build the documentation site](docs/en/documentation.md)
-- [中文文档](docs/index.md)
+| Item | Supported in 1.0 |
+| --- | --- |
+| Platform | 64-bit Windows 10 or 11, Chinese or Japanese PC game client |
+| Regions | 新芽山谷 and 弗利斯城邦 |
+| Game client area | 1920×1080 and 2560×1440 tested in game |
+| Other sizes | 1280×720 and 1600×900 tested in offline replays only. Ultrawide layouts are unsupported. |
 
-## Quick Preview
+> [!CAUTION]
+> **Automated routes simulate mouse and keyboard input and may result in an account ban.** Only enable them if you accept the risk by checking 我已了解键鼠模拟的封号风险. This is optional for map users. Keep the game in the foreground and stop the task before using your mouse or keyboard.
 
-```powershell
-py -3.12 -m venv .venv
-.\.venv\Scripts\Activate.ps1
-$PypiIndex = "https://pypi.org/simple/"
-python -m pip install --index-url $PypiIndex --upgrade pip
-python -m pip install --index-url $PypiIndex --no-deps --upgrade -r requirements.txt
-python main_debug.py
-```
+Leave paid options and separate AI controls disabled. Stop the task if a shop, price prompt or unfamiliar dialog appears. Handle launcher updates and daily reward screens manually.
 
-Direct dependencies are managed in `pyproject.toml`. `requirements.txt` is the
-compiled Qt profile for ok-script `3.0.0b3`; do not edit this generated lock
-directly. ok-script 3 removed the web frontend. `requirements-web.txt`, the
-`web` extra, and the web launchers remain aliases for the desktop app.
-The official PyPI index URL for pip
-must include `/simple/`; `https://pypi.org/` is not a valid package index URL.
+## Choosing a mount
 
-See the [Quick start](docs/en/getting-started.md) for repository initialization, runtime target configuration, the first task, and tag-based packaging.
+Open **自动跑图记录特殊奇波**, check your key bindings, unlock the teleport points along your route and pack mount food. Feeding is automatic. The task pauses if food runs out.
 
-## Build the Documentation Site
+| Route mode | Mount |
+| --- | --- |
+| 整图全覆盖 | Start on the butterfly mount used to record the route. The task keeps your current mount. Other mounts may climb at different rates and hit terrain. |
+| Route file or automatic planning | Set 使用坐骑格 to 自动. Place a mount with both the green ground and orange flight icons on the wheel. Use open, level terrain for the first trial. |
+| 回放我的录制 (experimental) | Use the same mount as in your recording. Record a short flight with 录制路线, then select the saved `.json`. Avoid landing, menus and combat while recording. |
 
-```powershell
-python -m pip install --index-url https://pypi.org/simple/ -r requirements-docs.txt
-python -m mkdocs serve
-```
+## Reviewing a run
 
-Open `http://127.0.0.1:8000/` to preview the site. Build static HTML with:
+Open **`user_data/runs/<Beijing time>/summary.md`** after the route ends. It lists segments, skipped waypoints, coverage and sighting coordinates. Check uncertain markers in game. Edge-only sightings can have large position errors.
 
-```powershell
-python -m mkdocs build --strict
-```
+- Estimated coverage includes targets confirmed using the upper height bound. Do not add the two counts.
+- Follow-up flights take up to 20 minutes by default. Set 跑完后补飞(分钟) to `0` to skip them.
+- If positioning fails, check the minimap and client size first. Once positioning is stable, use 仅校准转向 in a safe area if the camera turns too far.
 
-The output is written to `site/`. `.github/workflows/docs.yml` can publish it automatically to GitHub Pages; see the [documentation-site guide](docs/en/documentation.md) for setup.
+[Join the QQ group (1125272810)](https://qm.qq.com/q/8X1QPu2DQc) or [open an issue](https://github.com/KaCarl19/ok-kibo/issues) with your app version, client size, route mode and steps to reproduce. Keep raw logs, recordings and personal markers private.
 
-## Community
+## Development and license
 
-- QQ user group: `1097603920`
-- QQ developer group: `938132715`
-- [Discord](https://discord.gg/vVyCatEBgA)
+See the [source setup instructions](README.md#从源码运行) for Windows and Python 3.12. Built with [ok-script](https://github.com/ok-oldking/ok-script) and APbetterMap.
 
-## Credits
+ok-kibo is free to use. [GitHub Sponsors](https://github.com/sponsors/KaCarl19) and [爱发电](https://ifdian.net/a/kacarl) support development without unlocking extra features.
 
-- [ok-script](https://github.com/ok-oldking/ok-script)
-- [OnnxOCR](https://github.com/ok-oldking/OnnxOCR)
-- [PyQt-Fluent-Widgets](https://github.com/zhiyiYo/PyQt-Fluent-Widgets)
+[Apache License 2.0 with the Commons Clause and additional terms](LICENSE) applies. **Selling the software is prohibited.** Third-party map tiles, point data, game imagery and the separately distributed proprietary height model are excluded.
