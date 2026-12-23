@@ -3,7 +3,11 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from pathlib import Path
 
-from src.kibo.game_launcher import decision, prepare
+import numpy as np
+
+from src.kibo.game_launcher import (LaunchPaused, UpdateRequired, block_sensitive, decision,
+                                    home_confirm_box, home_text, launcher_decision, launcher_labels,
+                                    prepare, review_launcher, _launcher_target_boxes, START_WORDS)
 
 
 def boxes(*texts):
@@ -18,6 +22,76 @@ class GameLauncherTests(unittest.TestCase):
         self.assertEqual([(state, target and target.name) for state, target in actual],
                          [("等待", None), ("点击", "×"), ("点击", "点击进入"), ("就绪", None)])
 
+    def test_boot_health_notice_waits_but_never_hides_real_prompts(self) -> None:
+        notice = ("警告：游戏前详阅读", "有极少数的人在观看一些视觉影像时可能会突然癫痫发作，这些影像包括电子游戏中出现的闪光或图形",
+                  "游戏，并且请您于再次进行本游戏之前咨询您的医生", "后，症状仍没有减退，请立即寻求医生的诊疗。")
+        self.assertEqual(decision(boxes(*notice), False), ("等待", None))
+        self.assertEqual(decision(boxes(*notice, "确定"), False)[0], "需要人工确认弹窗")
+        self.assertEqual(decision(boxes("警告", "确定"), False)[0], "需要人工确认弹窗")
+        self.assertEqual(decision(boxes(*notice, "立即更新"), False)[0], "需要手动处理游戏更新")
+
+    def test_studio_splash_advice_is_not_a_dialog(self) -> None:
+        # 2026-12-21 实测：开场厂商画面的健康忠告含「拒绝盗版游戏」，被当成弹窗按钮而暂停。
+        advice = ("MANJUU", "NETWORK TECHNOLOGY", "抵制不良游戏，拒绝盗版游戏。注意自我保护，谨防受骗上当。",
+                  "适度游戏益脑，沉迷游戏伤身。合理安排时间，享受健康生活。")
+        state, box = decision(boxes(*advice), False)
+        self.assertIn(state, ("等待", "未知"))
+        self.assertIsNone(box)
+        self.assertEqual(decision(boxes(*advice, "拒绝"), False)[0], "需要人工确认弹窗")
+        self.assertEqual(decision(boxes(*advice, "确定"), False)[0], "需要人工确认弹窗")
+        self.assertEqual(decision(boxes("是否拒绝", "同意"), False)[0], "需要人工确认弹窗")
+
+    def test_faint_resource_version_line_does_not_block_the_title(self) -> None:
+        # 2026-12-21 实测：左上角第二行资源版本号很淡，OCR 丢了「ResVer」前缀，只剩数字、点和冒号，
+        # 被当成未知文字，停在「需要人工确认标题画面」。
+        page = ("AppVer:1.0.0.30", ":2868078.35614636.35614636.35614636:3561", "蓝色星原", "16+", "适龄提示",
+                "游戏著作权人：上海积咪网络科技有限公司运营单位：上海积咪网络科技有限公司",
+                "审批文号：国新出审〔2023〕1787号著作权登记号：2023SR0534580", "ICP备案:沪ICP备2025121680号-2A")
+        state, box = decision(boxes(*page, "开始旅程"), False)
+        self.assertEqual((state, box.name), ("点击", "开始旅程"))
+        # 短数字、带货币或带文字的不算版本号。
+        for other in ("648.00", "¥648.00", "30.5:1", "剩余12.30.45.60.70", "2868078.35614636确认"):
+            self.assertEqual(decision(boxes(*page, "开始旅程", other), False)[0] == "点击", False, other)
+
+    def test_welcome_back_banner_waits_and_is_never_clicked(self) -> None:
+        # 2026-12-21 实测：自动登录成功后顶部闪过「138****0000 欢迎回来」和「切换账号」，
+        # 「账号」被当成登录页，停在「需要手动登录」。横幅会自己消失，只等，不点。
+        for banner in (("138****0000欢迎回来", "切换账号"), ("138****0000", "欢迎回来", "切换账号")):
+            state, box = decision(boxes(*banner), False)
+            self.assertIn(state, ("等待", "未知"), banner)
+            self.assertIsNone(box)
+        # 真正的登录页照旧停下。
+        for page in (("切换账号",), ("欢迎回来", "切换账号", "请输入密码"), ("欢迎回来", "账号登录"),
+                     ("欢迎回来", "切换账号", "登录"), ("手机号", "验证码", "登录")):
+            self.assertEqual(decision(boxes(*page), False)[0], "需要手动登录", page)
+
+    def test_update_status_without_a_button_only_waits(self) -> None:
+        # 2026-12-21 实测：进标题页前依次出现「正在检查更新…(98.00%)」「更新完毕，即将进入游戏！」，
+        # 都被当成更新提示而暂停。主人：「加载时间不是一直一模一样的，只要你识别到开始旅程就点击进入游戏」。
+        # 没有按钮的进度和提示只等，不点、不暂停。
+        for line in ("正在检查更新…(98.00%)", "正在检查更新…（0%）", "正在检查更新…", "正在校验资源(12.5%)",
+                     "更新完毕，即将进入游戏！", "正在下载更新(98.00%)", "正在更新资源，请稍候", "资源更新中 3/120"):
+            self.assertEqual(decision(boxes("蓝色星原", line), False), ("等待", None), line)
+            self.assertEqual(decision(boxes(line), False), ("等待", None), line)
+        self.assertEqual(decision(boxes("蓝色星原", "发现新版本", "正在检查更新…(98.00%)"), False), ("等待", None))
+        # 有按钮要玩家点的更新照旧停下，不代点。
+        for page in (("正在检查更新…(98.00%)", "确定"), ("正在检查更新…(98.00%)", "立即更新"),
+                     ("发现新版本，是否更新", "确定", "取消"), ("本地资源需要更新", "确定"),
+                     ("检查更新失败", "重试"), ("更新",), ("立即更新",), ("下载",), ("需要修复", "修复")):
+            self.assertNotEqual(decision(boxes("蓝色星原", *page), False)[0], "等待", page)
+        # 标题入口旁边出现更新字样时不点入口。
+        self.assertNotIn(decision(boxes("AppVer:1.0.0.30", "开始旅程", "本地资源需要更新"), False)[0], ("点击", "等待"))
+
+    def test_half_drawn_version_label_does_not_block_the_title(self) -> None:
+        # 2026-12-21 实测：标题页淡入时左上角版本号只读出「App」，被当成未知文字而暂停。
+        footer = "游戏著作权人：上海积咪网络科技有限公司运营单位：上海积咪网络科技有限公司"
+        for part in ("App", "AppV", "AppVer", "Res", "ResVer:", "AppVer:1.0"):
+            state, box = decision(boxes(part, "蓝色星原", "开始旅程", "16+", footer), False)
+            self.assertEqual((state, getattr(box, "name", None)), ("点击", "开始旅程"), part)
+        for other in ("Apple", "Pay", "VIP", "Buy", "Appx"):
+            state, _ = decision(boxes(other, "蓝色星原", "开始旅程", "16+", footer), False)
+            self.assertNotEqual(state, "点击", other)
+
     def test_title_start_journey_is_clicked(self):
         # 2026-12-10 1.0.4 实测：标题画面按钮是「开始旅程」，OCR 带装饰点
         for word in ("开始旅程", "·开始旅程", "开始旅程·"):
@@ -30,6 +104,207 @@ class GameLauncherTests(unittest.TestCase):
         self.assertEqual((state, box.name, box.base), ("点击", "开始旅程", (1920, 1080)))
         self.assertEqual(decision(boxes("AppVer:1.0.0.30"), False), ("未知", None))
         self.assertEqual(decision(boxes("AppVer:1.0.0.30", "适龄提示", "购买"), False), ("遇到氪金画面", None))
+
+    def test_isolated_checks_only_wait_without_a_target(self) -> None:
+        for word in ("检查中", "正在检查…", "正在校验", "校验中..."):
+            with self.subTest(word=word):
+                block_sensitive([word])
+                block_sensitive([word], launcher=True)
+                self.assertEqual(decision(boxes(word), False), ("等待", None))
+                self.assertEqual(launcher_decision([word]), "等待")
+                for other in ("开始旅程", "启动游戏", "确定", "下载", "重新连接", "支付", "未知内容"):
+                    mixed = [word, other]
+                    with self.assertRaises(LaunchPaused):
+                        block_sensitive(mixed)
+                    if other == "未知内容":
+                        # 主人 2026-12-21：进标题页前没有按钮的文字只等。游戏画面里不再因此暂停，也不点击。
+                        self.assertEqual(decision(boxes(*mixed), False), ("等待", None))
+                    else:
+                        self.assertNotIn(decision(boxes(*mixed), False)[0], ("等待", "点击", "就绪"))
+                    self.assertNotIn(launcher_decision(mixed), ("启动", "等待"))
+
+    def test_title_never_overrides_an_explicit_resource_prompt(self) -> None:
+        # 下载和安装是明确的资源行为。版本号与入口不能证明是否有更新弹窗。
+        for word in ("检查更新", "正在校验", "更新中", "安装中", "正在下载", "资源更新",
+                     "正在安装", "立即修复", "暂停下载", "下载失败", "修复中", "资源合并中"):
+            names = ["AppVer", "ResVer", "开始旅程", word]
+            with self.subTest(word=word):
+                with self.assertLogs("ok.kibo.game_launcher", "INFO") as logs, self.assertRaises(UpdateRequired):
+                    block_sensitive(names)
+                self.assertIn("下载" if word == "下载失败" else word, logs.output[-1])
+                self.assertEqual(decision(boxes(*names), False), ("需要手动处理游戏更新", None))
+
+    def test_title_and_launcher_cannot_override_unknown_dialog_or_split_controls(self) -> None:
+        for extra in (("需", "要更", "新"), ("下", "载"), ("安", "装"), ("修", "复"),
+                      ("付", "款"), ("6", "元"), ("登", "陆"), ("登", "录"), ("确认",),
+                      ("未知内容",), ("继续",), ("我已阅读", "同意"), ("系统提示", "×")):
+            with self.subTest(extra=extra):
+                title = ["AppVer", "ResVer", "开始旅程", *extra]
+                launcher = ["启动游戏", *extra]
+                with self.assertRaises(LaunchPaused):
+                    block_sensitive(title)
+                with self.assertRaises(LaunchPaused):
+                    block_sensitive(launcher, launcher=True)
+                self.assertIsNone(decision(boxes(*title), False, True, True)[1])
+                self.assertNotEqual(launcher_decision(launcher), "启动")
+
+    def test_payment_conflict_wins_over_reward_close_and_notice(self) -> None:
+        for overlay in (("月卡", "关闭"), ("月卡", "今日奖励"), ("获得", "空白处关闭"), ("公告", "×")):
+            for prompt in (("购", "买"), ("充值",), ("验证码",), ("登", "录"), ("更", "新")):
+                with self.subTest(overlay=overlay, prompt=prompt):
+                    self.assertIsNone(decision(boxes(*overlay, *prompt), False, True, True)[1])
+
+    def test_version_labels_without_entry_never_guess_title_click(self):
+        self.assertEqual(decision(boxes("AppVer:1.0.0.30", "ResVer:2868078"), False),
+                         ("未知", None))
+
+    def test_launcher_check_update_stays_manual(self):
+        from src.kibo.game_launcher import launcher_decision
+        self.assertEqual(launcher_decision(["启动游戏", "检查更新"]), "更新")
+
+    def test_launcher_static_update_labels_do_not_block_start(self):
+        self.assertEqual(launcher_decision(["启动游戏", "更新说明", "任务已更新"]), "启动")
+
+    def test_launcher_promo_click_text_is_static_only_in_lower_left_banner(self):
+        frame = SimpleNamespace(shape=(1080, 1920, 3))
+        start = SimpleNamespace(name="启动游戏", x=1520, y=950, width=50, height=35,
+                                confidence=.82)
+        promo = SimpleNamespace(name="云·蓝色星原 点击就玩", x=70, y=880, width=260,
+                                height=30, confidence=.74)
+        notice = SimpleNamespace(name="公告", x=760, y=830, width=40, height=25,
+                                 confidence=.9)
+        self.assertEqual(launcher_labels([start, promo, notice], frame), ["启动游戏"])
+        update = SimpleNamespace(name="检查更新", x=760, y=500, width=100, height=30,
+                                 confidence=.9)
+        self.assertEqual(launcher_labels([start, promo, update], frame),
+                         ["启动游戏", "云·蓝色星原点击就玩", "检查更新"])
+
+    def test_windowed_launcher_promo_allows_lower_right_start(self):
+        frame = SimpleNamespace(shape=(1080, 1920, 3))
+        start = SimpleNamespace(name="启动游戏", x=1320, y=760, width=80, height=35,
+                                confidence=.88)
+        promo = SimpleNamespace(name="云·蓝色星原 点击就玩", x=180, y=780, width=260,
+                                height=30, confidence=.76)
+        tab = SimpleNamespace(name="公告", x=690, y=470, width=45, height=26,
+                              confidence=.9)
+        self.assertEqual(launcher_labels([start, promo, tab], frame), ["启动游戏"])
+
+    def test_windowed_launcher_allows_missing_promo_when_unblocked(self):
+        frame = SimpleNamespace(shape=(1080, 1920, 3))
+        start = SimpleNamespace(name="启动游戏", x=1320, y=760, width=80, height=35,
+                                confidence=.88)
+        desktop = SimpleNamespace(name="桌面", x=70, y=780, width=60, height=25,
+                                  confidence=.9)
+        self.assertEqual(launcher_labels([start, desktop], frame), ["启动游戏"])
+
+    def test_windowed_launcher_still_blocks_confirmation_text(self):
+        frame = SimpleNamespace(shape=(1080, 1920, 3))
+        start = SimpleNamespace(name="启动游戏", x=1320, y=760, width=80, height=35,
+                                confidence=.88)
+        promo = SimpleNamespace(name="云·蓝色星原 点击就玩", x=180, y=780, width=260,
+                                height=30, confidence=.76)
+        modal = SimpleNamespace(name="确认", x=880, y=500, width=45, height=26,
+                                confidence=.9)
+        self.assertEqual(launcher_labels([start, promo, modal], frame),
+                         ["启动游戏", "云·蓝色星原点击就玩", "确认"])
+
+    def test_windowed_launcher_keeps_unknown_text_inside_local_region(self):
+        frame = SimpleNamespace(shape=(1080, 1920, 3))
+        start = SimpleNamespace(name="启动游戏", x=1320, y=760, width=80, height=35,
+                                confidence=.88)
+        unknown = SimpleNamespace(name="未知操作", x=880, y=500, width=80, height=26,
+                                  confidence=.9)
+        self.assertEqual(launcher_labels([start, unknown], frame), ["启动游戏", "未知操作"])
+
+    def test_windowed_launcher_ignores_same_text_outside_local_region(self):
+        frame = SimpleNamespace(shape=(1080, 1920, 3))
+        start = SimpleNamespace(name="启动游戏", x=1320, y=760, width=80, height=35,
+                                confidence=.88)
+        desktop = SimpleNamespace(name="启动游戏", x=80, y=820, width=80, height=35,
+                                  confidence=.9)
+        self.assertEqual(launcher_labels([start, desktop], frame), ["启动游戏"])
+        self.assertEqual(_launcher_target_boxes([start, desktop], frame), [start])
+
+    def test_route_accepts_only_windowed_desktop_blocker_without_front(self):
+        frame = SimpleNamespace(shape=(1080, 1920, 3))
+        window = {"exists": True, "foreground": False, "session": 4, "hwnd": 7,
+                  "width": 1920, "height": 1080,
+                  "foreground_window": {"class": "Progman", "title": ""}}
+        start = SimpleNamespace(name=START_WORDS[0], x=1320, y=760, width=80, height=35,
+                                confidence=.88)
+        agent = Mock()
+        agent.call.side_effect = lambda cmd, **kw: window if cmd == "window_info" else None
+        agent.frame.return_value = frame
+        review_launcher(agent, 4, window, 1360, 777,
+                              lambda _frame: [start], Mock())
+        self.assertNotIn("front", [item.args[0] for item in agent.call.call_args_list])
+
+    def test_route_review_with_a_moved_button_asks_to_look_again(self):
+        # 2026-12-22 实测冷启动停在「启动游戏按钮已移动」：启动器页面还在动，两帧里按钮差了几个像素。
+        # 没点就重新看，不停下
+        from src.kibo.game_launcher import LauncherClickStale
+        frame = SimpleNamespace(shape=(1080, 1920, 3))
+        window = {"exists": True, "foreground": True, "session": 4, "hwnd": 7, "width": 1920, "height": 1080}
+        moved = SimpleNamespace(name=START_WORDS[0], x=1340, y=760, width=80, height=35, confidence=.88)
+        agent = Mock()
+        agent.call.return_value = window
+        agent.frame.return_value = frame
+        with self.assertRaises(LauncherClickStale):
+            review_launcher(agent, 4, window, 1360, 777, lambda _frame: [moved], Mock())
+
+    def test_route_ignores_other_foreground_windows_without_front(self):
+        # 主人 2026-12-21：「游戏启动器以外的窗口直接无视，直接去点击启动游戏」。
+        frame = SimpleNamespace(shape=(1080, 1920, 3))
+        window = {"exists": True, "foreground": False, "session": 4, "hwnd": 7,
+                  "width": 1920, "height": 1080,
+                  "foreground_window": {"class": "#32770", "title": "Dialog"}}
+        start = SimpleNamespace(name=START_WORDS[0], x=1320, y=760, width=80, height=35,
+                                confidence=.88)
+        agent = Mock()
+        agent.call.return_value = window
+        agent.frame.return_value = frame
+        review_launcher(agent, 4, window, 1360, 777,
+                              lambda _frame: [start], Mock())
+        self.assertNotIn("front", [item.args[0] for item in agent.call.call_args_list])
+
+    def test_home_is_a_ready_state_but_requires_explicit_exit(self):
+        self.assertTrue(home_text(["家园中枢"]))
+        self.assertEqual(decision(boxes("家园中枢"), False), ("家园", None))
+        self.assertIsNone(home_confirm_box(boxes("确认")))
+        self.assertIsNone(home_confirm_box(boxes("退出家园", "确认", "确定")))
+        self.assertEqual(home_confirm_box(boxes("是否退出家园", "确认")).name, "确认")
+        self.assertEqual(home_confirm_box(boxes("离开家园", "是否要离开家园？", "确认", "取消")).name, "确认")
+        # 家园画面上一直写着「离开家园」，别的框不能因为凑得出这几个字就被点掉
+        self.assertIsNone(home_confirm_box(boxes("离开家园", "是否退出游戏？", "确认", "取消")))
+        self.assertIsNone(home_confirm_box(boxes("是否退出游戏", "离开家园", "确认", "取消")))
+
+    def test_title_check_update_with_confirmation_still_blocks(self):
+        with self.assertRaises(UpdateRequired):
+            block_sensitive(["AppVer", "ResVer", "开始旅程", "检查更新", "确定"])
+
+    def test_title_explicit_resource_requirement_still_blocks(self):
+        for word in ("本地资源需要更新", "立即更新", "下载资源", "版本过低", "需要修复"):
+            with self.subTest(word=word), self.assertRaises(UpdateRequired):
+                block_sensitive(["AppVer", "ResVer", "开始旅程", word])
+
+    def test_title_explicit_resource_dialog_still_blocks(self):
+        title = boxes("AppVer:1.0.0.30", "ResVer:2868078", "开始旅程", "本地资源需要更新", "确定")
+        with self.assertRaisesRegex(UpdateRequired, "资源更新"):
+            block_sensitive([box.name for box in title])
+
+    def test_log_says_which_words_looked_like_an_update_but_not_the_screen_text(self):
+        for names, launcher, said in ((["本地资源需要更新", "确定", "某某的家园"], False, ("本地资源需要", "确定", "界面=游戏")),
+                                      (["加载中", "下载中", "某某的家园"], True, ("下载中", "界面=启动器"))):
+            with self.subTest(names=names), self.assertLogs("ok.kibo.game_launcher", "INFO") as logs, self.assertRaises(UpdateRequired):
+                block_sensitive(names, launcher=launcher)
+            text = "".join(logs.output)
+            for word in said:
+                self.assertIn(word, text)
+            self.assertNotIn("某某", text)
+
+    def test_check_update_without_title_context_still_blocks(self):
+        with self.assertRaises(UpdateRequired):
+            block_sensitive(["开始旅程", "检查更新"])
 
     def test_esc_main_menu_is_closed_not_paid(self):
         # 2026-12-10 实测：Esc 主菜单右侧有「商城」入口，被当成氪金画面停了整轮
@@ -72,6 +347,8 @@ class GameLauncherTests(unittest.TestCase):
 
 class FakeAgent:
     """子会话代理：按配置的窗口返回启动器或游戏窗口。"""
+    session = 2
+
     def __init__(self, launcher_open=False):
         self.window, self.launcher, self.game, self.calls, self.pressed = None, launcher_open, False, [], []
 
@@ -80,29 +357,45 @@ class FakeAgent:
         if cmd == "configure":
             self.window = kw["window"]["exe"][0]
         elif cmd == "window_info":
-            return {"exists": self.game if self.window.startswith("Azur") else self.launcher}
+            return dict(exists=self.game if self.window.startswith("Azur") else self.launcher, session=self.session, hwnd=9, width=200, height=100)
         elif cmd == "launch":
             self.launcher = True
         return {"ok": True}
 
     try_call = call
 
-    def press(self, x, y):
+    def press(self, x, y, *, window):
         self.pressed.append({"x": x, "y": y})
         self.game = True
 
     def frame(self):
-        return object()
+        return SimpleNamespace(shape=(100, 200, 3))
 
 
 class LauncherTests(unittest.TestCase):
+    def test_launch_stops_on_missing_ack_and_restores_game_target(self):
+        """不知道启动器开没开成，就不再开一次。"""
+        for reply in (None, False, {}, {"ok": False}, {"ok": 1}):
+            class Unclear(FakeAgent):
+                def call(self, cmd, **kw):
+                    value = super().call(cmd, **kw)
+                    return reply if cmd == "launch" else value
+
+            with self.subTest(reply=reply):
+                agent = Unclear()
+                with self.assertRaisesRegex(LaunchPaused, "启动器状态"):
+                    self.run_launcher(agent, ["启动游戏"])
+                self.assertEqual(sum(cmd == "launch" for cmd, _ in agent.calls), 1)
+                self.assertEqual(agent.pressed, [])
+                self.assertTrue(agent.window.startswith("Azur"))
+
     def run_launcher(self, agent, texts, **kw):
         from src.kibo.game_launcher import start_via_launcher
         with patch("src.kibo.game_launcher.launcher_path", return_value=Path("X:/1.0/launcher.exe")), \
                 patch("src.kibo.game_launcher.save_shot"):
             press = kw.pop("press", agent.press)
             return start_via_launcher(agent, Path("X:/g/AzurPromilia.exe"), lambda f: boxes(*texts), Mock(),
-                                      press, sleep=lambda _: None, **kw)
+                                      press, session=agent.session, sleep=lambda _: None, **kw)
 
     def test_opens_launcher_and_clicks_recognised_start(self):
         agent = FakeAgent()
@@ -111,6 +404,31 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual([Path(p).name for p in launched], ["launcher.exe"])
         self.assertEqual(agent.pressed, [{"x": 50, "y": 40}])
         self.assertEqual(agent.calls[-1], ("configure", {"window": __import__("src.kibo.game_launcher", fromlist=["x"]).GAME_WINDOW}))
+
+    def test_stale_click_is_retried_after_looking_again(self):
+        # 审查 2026-12-21：助手关遮挡窗口超过 2 秒，点击请求过期没点。重新看一遍画面再点，不停下
+        from src.kibo.game_launcher import LauncherClickStale
+        agent = FakeAgent()
+        tries = []
+
+        def press(x, y, *, window):
+            tries.append((x, y))
+            if len(tries) == 1:
+                raise LauncherClickStale()
+            agent.press(x, y, window=window)
+        self.assertTrue(self.run_launcher(agent, ["公告", "启动游戏"], press=press))
+        self.assertEqual(len(tries), 2)
+        self.assertEqual(agent.pressed, [{"x": 50, "y": 40}])
+
+    def test_stale_click_does_not_retry_forever(self):
+        from src.kibo.game_launcher import LaunchPaused, LauncherClickStale
+        agent = FakeAgent()
+
+        def press(x, y, *, window):
+            raise LauncherClickStale()
+        with self.assertRaises(LaunchPaused):
+            self.run_launcher(agent, ["公告", "启动游戏"], press=press)
+        self.assertEqual(agent.pressed, [])
 
     def test_update_screen_is_never_clicked(self):
         from src.kibo.game_launcher import LaunchPaused
@@ -127,6 +445,19 @@ class LauncherTests(unittest.TestCase):
         with self.assertRaises(LaunchPaused):
             self.run_launcher(agent, ["启动游戏"], press=None)
         self.assertEqual(agent.pressed, [])
+
+    def test_route_opt_out_stops_before_title_entry(self):
+        manager = Mock()
+        agent = manager.child_session_client.return_value
+        agent.call.return_value = dict(exists=True, session=29, foreground=True,
+                                       hwnd=5, width=1920, height=1080)
+        agent.frame.return_value = SimpleNamespace(shape=(1080, 1920, 3))
+        target = boxes("开始旅程")[0]
+        click = Mock()
+        with self.assertRaises(LaunchPaused):
+            prepare(manager, 29, Mock(), lambda _: ("点击", target), click,
+                    allow_entry=False, sleep=lambda _: None)
+        click.assert_not_called()
 
     def test_finds_newest_launcher_next_to_game(self):
         import tempfile, os
@@ -170,7 +501,174 @@ class LauncherTests(unittest.TestCase):
                 sleep=lambda _: None, notify=notes.append)
         agent.try_call.assert_any_call("front")
         click.assert_called_once()
-        self.assertIn("在标题画面点「开始旅程」", notes)
+        self.assertIn("在标题画面点「开始旅程」", " ".join(notes))
+
+    def loading(self, frames, *, opened=True):
+        """游戏从没开到加载：每看一眼过 6 秒。返回 [(过了几秒, 说的话)] 和点击。"""
+        from src.kibo import game_launcher as g
+        now, notes, click = [0.], [], Mock()
+        manager = Mock()
+        agent = manager.child_session_client.return_value
+        there = dict(exists=True, session=29, foreground=True, hwnd=5)
+        infos = iter([dict(exists=False, session=29)] if opened else [])
+        agent.call.side_effect = lambda cmd, **_: next(infos, there)
+        agent.frame.return_value = np.zeros((108, 192, 3), np.uint8)
+        frames = iter(frames)
+
+        def look(frame):
+            now[0] += 6
+            return next(frames, ("就绪", None))
+        with patch.object(g.time, "monotonic", lambda: now[0]), patch.object(g, "save_shot"), patch.object(g, "game_path"), \
+                patch("src.kibo.game_version.note"), patch.object(g, "start_via_launcher"):
+            prepare(manager, 29, Mock(), look, click, read_text=Mock(), sleep=lambda _: None, notify=lambda text: notes.append((now[0], text)))
+        return notes, click
+
+    def test_nobody_is_told_to_close_menus_while_the_game_is_loading(self):
+        """2026-12-22 实机：游戏窗口刚出来，就叫人「关掉菜单、地图、对话」。那时在加载，本来就什么都没有。"""
+        notes, _ = self.loading([("未知", None)] * 16)
+        asked = [at for at, text in notes if "请到后台桌面看一眼" in text]
+        self.assertTrue(asked)
+        self.assertGreaterEqual(min(asked), 60)
+        self.assertIn("正在加载", notes[0][1])
+
+    def test_slow_loading_after_a_title_read_with_dots(self):
+        """标题按钮有时读成「·开始旅程·」。点过它的，一样多等两分钟。"""
+        dotted = ("点击", boxes("·开始旅程·")[0])
+        notes, click = self.loading([dotted, dotted] + [("未知", None)] * 35, opened=False)       # 三分半钟才进去
+        click.assert_called_once()
+        self.assertIn("继续观察", " ".join(text for _, text in notes))
+
+    def test_loading_game_behind_launcher_keeps_waiting_without_input(self):
+        # 2026-12-21 实测：游戏窗口出现后 15 秒停在「等待期间窗口不在前台」。
+        # 加载期间前台还是启动器；等待不做任何点击，不该因此暂停。
+        from src.kibo.game_launcher import LaunchPaused
+        manager = Mock()
+        agent = manager.child_session_client.return_value
+        back = dict(exists=True, session=29, foreground=False, hwnd=5)
+        front = dict(exists=True, session=29, foreground=True, hwnd=5)
+        infos = iter([back, front, back, front, front, front])
+        agent.call.side_effect = lambda cmd, **_: next(infos)
+        agent.frame.return_value = SimpleNamespace(shape=(1080, 1920, 3))
+        title = boxes("AppVer:1.0.0.30", "游戏著作权人：上海积咪网络科技有限公司")
+        sequence = iter([("等待", None), ("等待", None), ("等待", None),
+                         decision(title, False), decision([], True)])
+        click = Mock()
+        prepare(manager, 29, Mock(), lambda frame: next(sequence), click, sleep=lambda _: None)
+        click.assert_called_once()
+        agent.try_call.assert_not_called()
+
+        # 等待期间换了一个窗口，照旧停下。
+        agent.try_call.reset_mock()
+        infos = iter([back, dict(back, hwnd=6)])
+        with self.assertRaises(LaunchPaused):
+            prepare(manager, 29, Mock(), lambda frame: ("等待", None), Mock(), sleep=lambda _: None)
+
+    def test_dialog_class_window_over_the_title_is_not_a_reason_to_stop(self):
+        # 2026-12-21 实测：标题页出现时子会话前台是一个对话框类窗口（#32770），原来直接暂停。
+        # 主人：启动器以外的窗口无视。把游戏切到前台，确认在前台后才点一次。
+        manager = Mock()
+        agent = manager.child_session_client.return_value
+        dialog = dict(exists=True, session=29, foreground=False, hwnd=5, foreground_window={"class": "#32770"})
+        front = dict(exists=True, session=29, foreground=True, hwnd=5)
+        agent.frame.return_value = SimpleNamespace(shape=(1080, 1920, 3))
+        title = boxes("AppVer:1.0.0.30", "游戏著作权人：上海积咪网络科技有限公司")
+        infos = iter([dialog] * 2 + [front] * 3)
+        agent.call.side_effect = lambda cmd, **_: next(infos)
+        sequence = iter([(title, False)] * 3 + [([], True)])
+        click = Mock()
+        prepare(manager, 29, Mock(), lambda frame: decision(*next(sequence)), click, sleep=lambda _: None)
+        agent.try_call.assert_any_call("front")
+        click.assert_called_once()
+
+    def run_title(self, states, notify=None):
+        manager, agent = Mock(), Mock()
+        agent.call.side_effect = lambda cmd, **_: dict(exists=True, session=29, foreground=True, hwnd=5)
+        agent.frame.return_value = SimpleNamespace(shape=(1080, 1920, 3))
+        sequence, click = iter(states), Mock()
+        with patch("src.kibo.game_launcher.save_shot"):
+            prepare(manager, 29, Mock(), lambda frame: next(sequence), click, sleep=lambda _: None,
+                    bound_agent=agent, notify=notify)
+        return click
+
+    def test_waits_for_the_user_to_log_in_and_then_goes_on(self):
+        """2026-12-22 主人换了一个游戏号：登录页停了不到一分钟软件就放手了，他登好以后没人接着进大世界。"""
+        login = ("需要手动登录", None)
+        title = decision(boxes("AppVer:1.0.0.30", "游戏著作权人：上海积咪网络科技有限公司"), False)
+        world, told = decision([], True), []
+        self.run_title([login] * 60 + [("等待", None), title, title, world], told.append).assert_called_once()
+        said = [text for text in told if "登录" in text]
+        self.assertEqual(1, len(said))                                         # 说一次就够
+        self.assertIn("后台桌面", said[0])
+
+    def test_gives_up_on_the_login_page_after_ten_minutes(self):
+        from src.kibo import game_launcher
+        from src.kibo.game_launcher import LaunchPaused
+        clock = [0.]
+        manager, agent = Mock(), Mock()
+        agent.call.side_effect = lambda cmd, **_: dict(exists=True, session=29, foreground=True, hwnd=5)
+        agent.frame.return_value = SimpleNamespace(shape=(1080, 1920, 3))
+        with patch.object(game_launcher.time, "monotonic", lambda: clock[0]), self.assertRaisesRegex(LaunchPaused, "需要手动登录"):
+            prepare(manager, 29, Mock(), lambda frame: ("需要手动登录", None), Mock(), bound_agent=agent,
+                    sleep=lambda s: clock.__setitem__(0, clock[0] + s))
+        self.assertAlmostEqual(600, clock[0], delta=20)
+
+    def test_title_still_fading_in_is_retried_instead_of_stopping(self):
+        # 2026-12-21 实测：标题页淡入时文字一帧一个样。第一帧认出「开始旅程」，复核帧没认全，
+        # 原来直接停在「标题入口未确认」。复核不一致只是这一轮不点，下一轮重新来。
+        from src.kibo.game_launcher import LaunchPaused
+        title = decision(boxes("AppVer:1.0.0.30", "游戏著作权人：上海积咪网络科技有限公司"), False)
+        world = decision([], True)
+        unclear = ("需要人工确认标题画面", None)
+        for review in (("未知", None), ("等待", None), unclear):
+            click = self.run_title([title, review, title, title, world])
+            click.assert_called_once()
+        # 加载提示里的「提示」「失败」、一闪而过的登录字样同理：两轮以内只等，不点。
+        for passing in (("需要人工确认弹窗", None), ("需要手动登录", None), ("需要手动处理游戏更新", None)):
+            self.run_title([passing, passing, title, title, world]).assert_called_once()
+            if passing[0] == "需要手动登录":                                       # 登录页等用户登好，别的停下
+                continue
+            with self.assertRaisesRegex(LaunchPaused, passing[0]):
+                self.run_title([passing, passing, passing, title, title, world])
+        paid = ("遇到氪金画面", None)                                         # 画面切换的那一两眼会认错：头一眼起就不点，连着三眼都是才停
+        with self.assertRaisesRegex(LaunchPaused, "氪金"):
+            self.run_title([paid, paid, paid, title, title, world])
+        self.run_title([paid, paid, title, title, world]).assert_called_once()
+        # 首帧一时没认全也先等两轮；连续三轮都这样才停下。
+        self.run_title([unclear, unclear, title, title, world]).assert_called_once()
+        with self.assertRaisesRegex(LaunchPaused, "需要人工确认标题画面"):
+            self.run_title([unclear, unclear, unclear, title, title, world])
+        # 复核帧出现登录、弹窗、付费的都不点，回去连着看三眼都是才停（登录是等）；只有那一眼的，当是画面切换。
+        for review in (("需要手动登录", None), ("需要人工确认弹窗", None)):
+            self.run_title([title, review, title, title, world]).assert_called_once()
+        with self.assertRaisesRegex(LaunchPaused, "弹窗"):
+            self.run_title([title, *[("需要人工确认弹窗", None)] * 4, title, title, world])
+        with self.assertRaisesRegex(LaunchPaused, "氪金"):
+            self.run_title([title, paid, paid, paid, paid, title, title, world])
+        self.run_title([title, paid, title, title, world]).assert_called_once()
+
+    def test_title_button_that_moved_is_recognised_again_instead_of_stopping(self):
+        # 2026-12-21 实测：游戏窗口刚切到前台，复核帧里「开始旅程」差了几个像素，
+        # 原来直接停在「标题按钮位置已变化」。旧位置不点，下一轮按新位置重新认、重新复核再点。
+        state, box = decision(boxes("AppVer:1.0.0.30", "游戏著作权人：上海积咪网络科技有限公司"), False)
+        moved = (state, SimpleNamespace(name=box.name, x=box.x + 40, y=box.y, width=box.width,
+                                        height=box.height, base=getattr(box, "base", (1920, 1080))))
+        click = self.run_title([(state, box), moved, moved, moved, decision([], True)])
+        click.assert_called_once()
+        bw = moved[1].base[0]
+        self.assertAlmostEqual(click.call_args.args[0], (moved[1].x + moved[1].width / 2) / bw)
+
+    def test_unresolved_title_review_waits_between_rounds(self):
+        # 审查 2026-12-21：复核不一致时直接进下一轮，不等也不计数，两个 OCR 连着空转到超时
+        state, box = decision(boxes("AppVer:1.0.0.30", "游戏著作权人：上海积咪网络科技有限公司"), False)
+        manager, agent = Mock(), Mock()
+        agent.call.side_effect = lambda cmd, **_: dict(exists=True, session=29, foreground=True, hwnd=5)
+        agent.frame.return_value = SimpleNamespace(shape=(1080, 1920, 3))
+        sequence = iter([(state, box), ("未知", None), (state, box), ("未知", None), (state, box), (state, box),
+                         decision([], True)])
+        naps = []
+        with patch("src.kibo.game_launcher.save_shot"):
+            prepare(manager, 29, Mock(), lambda frame: next(sequence), Mock(), sleep=naps.append, bound_agent=agent)
+        self.assertGreaterEqual(naps.count(1.5), 2)
 
     def test_protected_screen_saves_once_and_stops(self):
         from src.kibo.game_launcher import LaunchPaused
@@ -182,6 +680,159 @@ class LauncherTests(unittest.TestCase):
             prepare(manager, 29, Mock(), lambda _: decision(boxes("月卡", "点击进入"), True), click)
         shot.assert_called_once_with(agent.frame.return_value)
         click.assert_not_called()
+
+
+class DailyLayersTests(unittest.TestCase):
+    def setup_session(self):
+        self.manager = Mock()
+        self.agent = self.manager.child_session_client.return_value
+        self.agent.call.return_value = dict(exists=True, session=29, foreground=True, hwnd=5)
+        self.agent.frame.return_value = SimpleNamespace(shape=(1080, 1920, 3))
+        self.click = Mock()
+
+    def run_sequence(self, sequence):
+        self.setup_session()
+        states = iter(sequence)
+        with patch("src.kibo.game_launcher.save_shot"):
+            prepare(self.manager, 29, Mock(),
+                    lambda _: decision(*next(states), close_monthly=True, lang="zh-CN"),
+                    self.click, sleep=lambda _: None)
+
+    def test_two_layers_visible_over_hud_are_separate_actions(self):
+        card = (boxes("月卡", "今日奖励"), True)
+        items = (boxes("获得", "点击下方空白处关闭"), True)
+        self.run_sequence([card, card, items, items, ([], True), ([], True)])
+        self.assertEqual(self.click.call_count, 2)
+        self.assertLess(self.click.call_args_list[0].args[1], .5)
+        self.assertGreater(self.click.call_args_list[1].args[1], .5)
+
+    def test_one_layer_must_not_force_a_second_click(self):
+        self.run_sequence([(boxes("月卡", "今日奖励"), False), ([], True), ([], True)])
+        self.click.assert_called_once()
+
+    def test_second_layer_does_not_use_previous_target(self):
+        from src.kibo.game_launcher import LaunchPaused
+        for text in ("续费", "购买", "充值", "30元", "前往", "输入账号"):
+            with self.subTest(text=text), self.assertRaises(LaunchPaused):
+                # 登录字样要连续三轮都在才停下（过场横幅一闪而过不算），付费字样当帧就停。
+                self.run_sequence([(boxes("月卡", "今日奖励"), False)]
+                                  + [(boxes("获得", "点击下方空白处关闭", text), True)] * 3)
+            self.click.assert_called_once()
+
+    def test_second_screen_with_unrelated_navigation_is_not_clicked(self):
+        from src.kibo.game_launcher import LaunchPaused
+        with self.assertRaises(LaunchPaused):
+            self.run_sequence([(boxes("月卡", "今日奖励"), False),
+                               (boxes("开始旅程"), False)])
+        self.click.assert_called_once()
+
+    def test_generic_overlay_is_not_enough_or_disable_is_respected(self):
+        self.assertNotEqual(decision(boxes("月卡"), False, close_monthly=True)[0], "点击")
+        for names in (("月卡", "今日奖励"), ("获得", "点击下方空白处关闭")):
+            self.assertNotIn(decision(boxes(*names), True)[0], ("就绪", "点击"))
+            self.assertNotIn(decision(boxes(*names), True, close_monthly=True, lang="ja")[0],
+                             ("就绪", "点击"))
+
+
+    def test_only_reward_then_world(self):
+        self.run_sequence([(boxes("获得", "点击下方空白处关闭"), True), ([], True), ([], True)])
+        self.click.assert_called_once()
+
+    def test_reverse_order_stops(self):
+        from src.kibo.game_launcher import LaunchPaused
+        with self.assertRaises(LaunchPaused):
+            self.run_sequence([(boxes("获得", "点击下方空白处关闭"), True),
+                               (boxes("月卡", "每日奖励"), True)])
+        self.click.assert_called_once()
+
+    def test_window_changed_between_layers_stops(self):
+        from src.kibo.game_launcher import LaunchPaused
+        first = dict(exists=True, session=29, foreground=True, hwnd=5)
+        for changed in (dict(hwnd=6), dict(session=1), dict(foreground=False), dict(exists=False)):
+            self.setup_session()
+            self.agent.call.side_effect = [first, first, dict(first, **changed)]
+            with self.subTest(changed=changed), self.assertRaises(LaunchPaused):
+                prepare(self.manager, 29, Mock(),
+                        lambda _: decision(boxes("月卡", "每日奖励"), False, close_monthly=True),
+                        self.click, sleep=lambda _: None)
+            self.click.assert_called_once()
+
+    def test_between_layers_transient_hud_does_not_end_preparation(self):
+        self.run_sequence([(boxes("月卡", "今日奖励"), False), ([], True),
+                           (boxes("获得", "点击下方空白处关闭"), True), ([], True), ([], True)])
+        self.assertEqual(self.click.call_count, 2)
+
+    def test_home_sends_h_once_then_clicks_contextual_confirmation(self):
+        manager = Mock()
+        agent = manager.child_session_client.return_value
+        info = dict(exists=True, session=29, foreground=True, hwnd=5, width=1920, height=1080)
+        agent.call.return_value = info
+        home = SimpleNamespace(shape=(1080, 1920, 3), marker="home")
+        confirm = SimpleNamespace(shape=(1080, 1920, 3), marker="confirm")
+        world = SimpleNamespace(shape=(1080, 1920, 3), marker="world")
+        agent.frame.side_effect = [home, confirm, world]
+        inspect = Mock(side_effect=[("家园", None), ("就绪", None)])
+        press_home = Mock()
+        click = Mock()
+
+        def confirm_box(frame):
+            return boxes("确认")[0] if getattr(frame, "marker", "") == "confirm" else None
+
+        prepare(manager, 29, Mock(), inspect, click, press_home=press_home,
+                home_confirm=confirm_box, sleep=lambda _: None)
+        press_home.assert_called_once_with()
+        click.assert_called_once()
+        self.assertEqual(inspect.call_count, 2)
+
+    def test_home_without_input_callback_pauses(self):
+        manager = Mock()
+        agent = manager.child_session_client.return_value
+        agent.call.return_value = dict(exists=True, session=29, foreground=True, hwnd=5)
+        agent.frame.return_value = SimpleNamespace(shape=(1080, 1920, 3))
+        with self.assertRaisesRegex(LaunchPaused, "家园"):
+            prepare(manager, 29, Mock(), lambda _: ("家园", None), Mock(), sleep=lambda _: None)
+
+    def test_home_wait_does_not_press_h_twice(self):
+        manager = Mock()
+        agent = manager.child_session_client.return_value
+        agent.call.return_value = dict(exists=True, session=29, foreground=True, hwnd=5)
+        home = SimpleNamespace(shape=(1080, 1920, 3), marker="home")
+        agent.frame.side_effect = [home, home]
+        inspect = Mock(side_effect=[("家园", None), ("家园", None)])
+        press_home = Mock()
+        sleeps = []
+        def stop_after_second_home_wait(_):
+            sleeps.append(True)
+            if len(sleeps) >= 2:
+                raise LaunchPaused("测试停止")
+        with self.assertRaisesRegex(LaunchPaused, "测试停止"):
+            prepare(manager, 29, Mock(), inspect, Mock(), press_home=press_home,
+                    home_confirm=lambda _: None, sleep=stop_after_second_home_wait)
+        press_home.assert_called_once_with()
+
+    def test_home_and_its_question_are_only_pressed_in_front(self):
+        """游戏被别的窗口挡在后面时先放到前台，看到它在前台了才按 H、才点「确认」。"""
+        manager = Mock()
+        agent = manager.child_session_client.return_value
+        front = [False]
+        agent.call.side_effect = lambda cmd: dict(exists=True, session=29, foreground=front[0], hwnd=5)
+        agent.try_call.side_effect = lambda cmd: front.__setitem__(0, cmd == "front")
+        page = ["home"]
+        agent.frame.side_effect = lambda: SimpleNamespace(shape=(1080, 1920, 3), marker=page[0])
+
+        def press_home():
+            self.assertTrue(front[0])
+            page[0], front[0] = "confirm", False                # 按完又被挡住一次
+
+        def click(x, y):
+            self.assertTrue(front[0])
+            page[0] = "world"
+        press_home, click = Mock(side_effect=press_home), Mock(side_effect=click)
+        prepare(manager, 29, Mock(), lambda frame: {"home": ("家园", None), "world": ("就绪", None)}[frame.marker], click, press_home=press_home,
+                home_confirm=lambda frame: boxes("确认")[0] if frame.marker == "confirm" else None, sleep=lambda _: None)
+        press_home.assert_called_once_with()
+        click.assert_called_once()
+        self.assertEqual(2, agent.try_call.call_count)
 
 
 class OkAutoStartTests(unittest.TestCase):
@@ -234,6 +885,82 @@ class InstalledGameTests(unittest.TestCase):
                 g.game_path(manager, lambda: found[1:])
             with self.assertRaisesRegex(g.LaunchPaused, "没找到游戏"):
                 g.game_path(manager, lambda: [])
+
+
+class LookOnceTests(unittest.TestCase):
+    """自己开游戏的人不走 prepare()：软件开着时替他看着，游戏一关就看一眼它是哪一版。进程名单和游戏文件夹都是编的。"""
+
+    def setUp(self):
+        import psutil
+        import tempfile
+        from src.kibo import game_version
+        from src.kibo.game_locale import GAME_EXES
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.running = []
+        self.enterContext(patch.object(game_version, "STORE", self.root / "game_version.json"))
+        self.enterContext(patch.object(psutil, "process_iter", lambda attrs=None: [SimpleNamespace(info={"name": name}) for name in ("explorer.exe", None, *self.running)]))
+        self.seen, self.exe = game_version.last_seen, self.install(GAME_EXES[0])
+        self.manager = SimpleNamespace(device_dict={}, config={"pc_full_path": str(self.exe)})
+
+    def install(self, name, version=35700000):
+        exe = self.root / Path(name).stem / name
+        files = exe.parent / f"{exe.stem}_Data/.res/raw_streaming_package/ManifestFiles"
+        files.mkdir(parents=True)
+        exe.write_bytes(b"")
+        (files / f"00_raw_streaming_package_{version}.bytes").write_bytes(b"")
+        return exe
+
+    def test_only_when_the_game_is_closed(self):
+        from src.kibo import game_launcher as g
+        for name in ("AzurPromilia.exe", "AzurPromiliaJP.exe"):
+            self.running = [name]
+            self.assertEqual((None, None), (g.look_once(self.manager), self.seen()), "游戏开着，不看它的文件夹")
+        self.running = ["AzurPromilia_Setup.exe"]
+        self.assertEqual((35700000, 35700000), (g.look_once(self.manager), self.seen()))
+
+    def test_not_found_is_like_never_seen(self):
+        from src.kibo import game_launcher as g
+        with patch.object(g, "game_path", side_effect=LaunchPaused("没找到游戏")):
+            self.assertEqual((None, None), (g.look_once(self.manager), self.seen()))
+
+    def test_other_servers_are_not_noted(self):
+        """它们的版本号是不是同一套还没见过。软件自己去开游戏那条路也一样。"""
+        from src.kibo import game_launcher as g
+        for name in ("AzurPromiliaJP.exe", "AzurPromiliaTW.exe"):
+            exe = self.install(name)
+            self.manager.config["pc_full_path"] = str(exe)
+            agent = Mock()
+            agent.call.side_effect = [dict(exists=False, session=29), dict(exists=True, session=29)]
+            with self.subTest(name), patch.object(g, "start_via_launcher") as start:
+                self.assertIsNone(g.look_once(self.manager))
+                prepare(self.manager, 29, Mock(), lambda frame: ("就绪", None), Mock(), read_text=lambda f: (), sleep=lambda _: None, bound_agent=agent)
+                start.assert_called_once()
+                self.assertIsNone(self.seen())
+
+    def test_looks_when_the_software_opens_and_each_time_the_game_closes(self):
+        from src.kibo import game_launcher as g
+        game = ["AzurPromilia.exe"]
+        for days, times in (([[], [], game, game, [], []], 2), ([game, game, [], [], game], 1), ([game, game], 0)):
+            looked, rest = [], iter(days[1:])
+            self.running = days[0]
+
+            def wait(_seconds):
+                self.running = next(rest, None)
+                if self.running is None:
+                    leaving.is_set = lambda: True
+                    self.running = []
+            leaving = SimpleNamespace(is_set=lambda: False, wait=wait)
+            with self.subTest(days), patch.object(g, "look_once", looked.append):
+                g.watch_version(lambda: self.manager, leaving)
+            self.assertEqual([self.manager] * times, looked)
+
+    def test_a_failed_look_does_not_end_the_watch(self):
+        from src.kibo import game_launcher as g
+        left = [True, False, False]
+        leaving = SimpleNamespace(is_set=lambda: not left, wait=lambda _s: left.pop())
+        with patch.object(g, "look_once", side_effect=[RuntimeError("设备还没好"), 1]) as look, self.assertLogs(g.logger, "ERROR"):
+            g.watch_version(lambda: None, leaving)
+        self.assertEqual(2, look.call_count, "没看成的，下一次接着看")
 
 
 class WorldTextTests(unittest.TestCase):

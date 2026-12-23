@@ -18,7 +18,7 @@ import numpy as np
 
 
 RATE = 44100
-FFMPEG = Path(r"C:\Users\shima\AppData\Local\Microsoft\WinGet\Links\ffmpeg.exe")
+FFMPEG = Path(r"ffmpeg.exe")
 TAU = 2 * np.pi
 STRINGS = {"guzheng", "gliss", "pipa"}
 PITCHED = {"epiano", "lead", "dizi", "pad", "bass", "arp", "pluck"} | STRINGS

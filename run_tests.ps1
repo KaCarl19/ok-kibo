@@ -8,13 +8,10 @@ $env:PYTHONIOENCODING = 'utf-8'
 
 Push-Location $PSScriptRoot
 try {
-    Get-ChildItem -Path ".\tests\*.py" | ForEach-Object {
-        Write-Host "Running tests in $($_.FullName)"
-        & $taskPython -m unittest $_.FullName
-        if ($LASTEXITCODE -ne 0) {
-            throw "Tests failed in $($_.FullName)"
-        }
-    }
+    & $taskPython .\tools\run_tests.py @args
+    if ($LASTEXITCODE -ne 0) { throw "Project tests failed" }
+    & $taskPython .\tools\run_tests.py --root apmap @args
+    if ($LASTEXITCODE -ne 0) { throw "Map tests failed" }
 } finally {
     Pop-Location
 }

@@ -1,8 +1,11 @@
-"""新手教程：检查项和「恢复开发测试配置」（只改本软件设置，不碰风险确认）。"""
+"""三维只读引导与历史设置隔离。"""
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import types
 import unittest
 
-from src.ui.GuideTab import RISK, checks, stable_config
+from src.tasks.AIControlTask import RISK
+from src.ui.GuideTab import FILES, GuideTip, checks
 
 
 class GuideTests(unittest.TestCase):
@@ -10,29 +13,23 @@ class GuideTests(unittest.TestCase):
         window = types.SimpleNamespace(width=w, height=h, exists=exists)
         return types.SimpleNamespace(hwnd_window=window, uses_child_session=lambda: child)
 
-    def test_stable_config_never_ticks_risk(self):
-        self.assertNotIn(RISK, stable_config())
+    def test_readonly_guide(self):
+        self.assertFalse(hasattr(GuideTip, "apply_stable"))
+        task = types.SimpleNamespace(config={"新芽山谷": True, RISK: False})
+        with TemporaryDirectory() as directory:
+            folder = Path(directory)
+            self.assertFalse(checks(task, self.manager(), folder)[3][0])
+            for filename in (*FILES["xysg"], "apc-network.json"):
+                (folder / filename).touch()
+            self.assertTrue(all(ok for ok, _ in checks(task, self.manager(), folder)))
+            self.assertEqual(task.config, {"新芽山谷": True, RISK: False})
 
-    def test_stable_config_matches_code_defaults_for_tuned_values(self):
-        from src.tasks.KiboRouteTask import KiboRouteTask
-        import inspect
-        init = inspect.getsource(KiboRouteTask.__init__)
-        for key in ("巡航离地高度(米)", "视角放平(像素)", "地势提示(试验)"):
-            self.assertIn(f'"{key}": {stable_config()[key]!r}'.replace("50.0", "50."), init.replace("50.,", "50.,"))
-
-    def test_all_good(self):
-        task = types.SimpleNamespace(config={RISK: True, **stable_config()})
-        self.assertTrue(all(ok for ok, _ in checks(task, self.manager())))
-
-    def test_flags_wrong_size_desktop_mode_and_missing_risk(self):
-        task = types.SimpleNamespace(config=dict(stable_config(), **{"巡航离地高度(米)": 40.}))
-        rows = checks(task, self.manager(w=2560, h=1080, child=False))
-        self.assertEqual([ok for ok, _ in rows], [False, False, False, False])
-        self.assertIn("巡航离地高度", rows[3][1])
+    def test_wrong_size_desktop_and_no_selection(self):
+        rows = checks(None, self.manager(w=2560, h=1080, child=False))
+        self.assertEqual([ok for ok, _ in rows], [False, False], "预检只在开发的电脑上有，别人那里不提它")
 
     def test_windowed_size_close_to_16_9_is_ok(self):
-        task = types.SimpleNamespace(config={RISK: True, **stable_config()})
-        rows = checks(task, self.manager(w=1920, h=1051))
+        rows = checks(None, self.manager(w=1920, h=1051))
         self.assertTrue(rows[0][0])
         self.assertIn("1920×1051", rows[0][1])
 

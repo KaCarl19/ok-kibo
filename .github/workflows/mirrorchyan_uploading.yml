@@ -3,42 +3,31 @@ name: mirrorchyan_release
 on:
   workflow_dispatch:
     inputs:
-        tag:
-            required: true
+      tag:
+        default: ''
+        required: false
 
 jobs:
   mirrorchyan:
-    runs-on: macos-latest
-    if: >-
-      github.repository_owner == 'KaCarl19' && vars.MIRRORCHYAN_ENABLED == 'true' &&
-      (github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'release' && !github.event.release.draft && !github.event.release.prerelease))
-    permissions:
-      contents: read
-    env:
-      RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
-
+    runs-on: ubuntu-latest
+    if: ${{ github.repository_owner == 'KaCarl19' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: win
+            arch: x64
+            filename: 'ok-kibo-setup-*.exe' # 安装程序，给人下载。名字是 build.yml 的 Check and name release files 改的
+          - os: win
+            arch: ''
+            filename: 'ok-kibo-win32-China-full-*.zip' # 更新包，Mirror酱 自己从它算出增量包
     steps:
-      - name: Verify published stable release
-        id: verify
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        shell: pwsh
-        run: |
-          if ($env:RELEASE_TAG -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+\z') { exit 0 }
-          $json = gh release view "$env:RELEASE_TAG" --repo "$env:GITHUB_REPOSITORY" --json tagName,isDraft,isPrerelease,isLatest
-          if ($LASTEXITCODE -ne 0) { throw 'Release lookup failed' }
-          $release = $json | ConvertFrom-Json
-          if ($release.tagName -ceq $env:RELEASE_TAG -and $release.isDraft -eq $false -and $release.isPrerelease -eq $false -and $release.isLatest -eq $true) {
-            'allowed=true' >> $env:GITHUB_OUTPUT
-          }
       - uses: MirrorChyan/uploading-action@v1
-        if: steps.verify.outputs.allowed == 'true'
         with:
           filetype: latest-release
-          filename: "ok-kibo-win32-China-full-*.zip" # update package; MirrorChyan derives incremental zips from it
+          filename: ${{ matrix.filename }}
           mirrorchyan_rid: ok-kibo
-          tag: ${{ env.RELEASE_TAG }}
+          tag: ${{ inputs.tag }}
 
           os: ${{ matrix.os }}
           arch: ${{ matrix.arch }}

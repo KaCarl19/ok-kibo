@@ -31,7 +31,7 @@ class LagGuardTest(unittest.TestCase):
         t._lag_read = Mock(side_effect=list(readings))
         t._child = Mock()
         t.log_info = Mock()
-        t._refresh_paused = 0.
+        t._refresh_paused, t._box_next = 0., float("inf")       # 不演「退出登录」的框，那个在 test_kicked
         return t
 
     def test_pauses_after_two_bad_readings_and_resumes(self):
@@ -46,6 +46,19 @@ class LagGuardTest(unittest.TestCase):
         t._child.call.assert_called_with("release_all")
         self.assertAlmostEqual(t._refresh_paused, 3.)
         self.assertFalse(t._holding)
+
+    def test_flying_forward_is_stopped_the_proper_way(self):
+        """2026-12-22 实飞 230123：网络卡顿时把键全松开了，坐骑却自己又往前飞了 13 秒、115 米——前进按满三秒，光松开不会停。"""
+        t = self.task([965, float("inf"), 300, 250])
+        t._holding, t._hold_forward = True, Mock(side_effect=lambda on: t._child.call.assert_not_called())
+        clock = [100.]
+        with mock.patch("src.tasks.KiboRouteTask.time") as tm:
+            tm.monotonic.side_effect = lambda: clock[0]
+            tm.sleep.side_effect = lambda s: clock.__setitem__(0, clock[0] + s)
+            t._lag_guard()
+            clock[0] += 2.1
+            self.assertTrue(t._lag_guard())
+        t._hold_forward.assert_called_once_with(False)
 
     def test_normal_latency_does_nothing(self):
         t = self.task([206, 210])

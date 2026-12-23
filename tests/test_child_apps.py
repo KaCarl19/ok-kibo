@@ -44,6 +44,9 @@ class ChildAppsTests(unittest.TestCase):
 
         page = Mock()
         page.rows = []
+        page._can_save = True
+        page._scan_session = None
+        self.enterContext(patch.object(ui.win_api, "child_session_id", return_value=None))
         page.status.text.return_value = ""
         section = page.tree.topLevelItem.return_value
         page.tree.topLevelItemCount.return_value = 1
@@ -63,3 +66,29 @@ class ChildAppsTests(unittest.TestCase):
         sync.assert_called_once_with({"test": True})
         page.window.return_value.findChild.return_value.close_apps_edit.setText.assert_called_once_with(
             "AddedElsewhere.exe, New.exe")
+
+    def test_new_session_cannot_inherit_old_cleanup_selection(self):
+        from src.ui import ChildAppsTab as ui
+        page = Mock(_can_save=True, _scan_session=5, rows=[ProcessRow(5, "Old.exe")])
+        page.tree.topLevelItemCount.return_value = 0
+        settings = {"close_apps": ["Keep.exe"]}
+        with patch.object(ui.host, "settings", return_value=settings), \
+                patch.object(ui.win_api, "child_session_id", return_value=6), \
+                patch.object(ui.host, "sync_agent_config") as sync:
+            ui.ChildAppsTab.save(page)
+            self.assertFalse(page._can_save)
+            self.assertEqual(settings["close_apps"], ["Keep.exe"])
+            sync.assert_not_called()
+
+    def test_late_result_ignored_and_refresh_is_single_flight(self):
+        from src.ui import ChildAppsTab as ui
+        page = Mock(_ticket=None, _disposed=False)
+        with patch.object(ui, "QThreadPool") as pool:
+            ui.ChildAppsTab.refresh(page)
+            ui.ChildAppsTab.refresh(page)
+            pool.globalInstance.return_value.start.assert_called_once()
+        token = page._ticket
+        ui.ChildAppsTab._accept(page, object(), None, [], "")
+        ui.ChildAppsTab.dispose(page)
+        ui.ChildAppsTab._accept(page, token, None, [], "")
+        page.display.assert_not_called()

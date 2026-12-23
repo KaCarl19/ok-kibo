@@ -45,6 +45,7 @@ class CityRoutes(unittest.TestCase):
         task.config = {"骑乘方式":"长按空格","长按空格时长(秒)":1,SENSITIVITY:1}
         task._in_combat.return_value = task._cannot_mount_here.return_value = False
         task._flight = None
+        task._mounted.return_value = True
         def sample(x):
             return SimpleNamespace(located=True,region="test",x=x,y=0,heading=90,m_per_px=1)
         task._state.side_effect = [sample(20),sample(35),sample(48)]
@@ -56,4 +57,5 @@ class CityRoutes(unittest.TestCase):
         with patch("src.kibo.no_go.zones",return_value=[self.city]):
             self.assertTrue(KiboRouteTask._mount(task))
         self.assertEqual(actions,["步行","步行","召回","space"])
+        self.assertEqual(task._summon_held, 1.)              # 高度账要从「被带高了多少」算起
         task.log_info.assert_any_call("在城区内，先走出城区")

@@ -37,7 +37,147 @@ class ReplayNavigation(unittest.TestCase):
         frames = iter(range(10000))
         nav.frame = lambda: np.full((180, 320), 255*(next(frames)%2), dtype=np.uint8)
         nav.walk(self.route)
-        self.restart.assert_called_once()
+        self.restart.assert_not_called()
+
+    def test_sustained_freeze_restarts(self):
+        world = SimWorld(obstacle=lambda w: w.time < 8)
+        nav = self.make_nav(world)
+        frames = iter(range(10000))
+        nav.frame = lambda: np.full((180, 320), 255*(next(frames)%2), dtype=np.uint8)
+        times = []
+        self.restart.side_effect = lambda: times.append(world.time)
+        nav.walk(self.route)
+        self.assertEqual(len(times), 1)
+        self.assertGreaterEqual(times[0], 5)
+        self.assertTrue(any("重启定位" in m for m in self.messages))
+
+    def test_cold_loss_blocks_flat_and_lift(self):
+        world = SimWorld()
+        nav = self.make_nav(world)
+        def state():
+            if 3 < world.time < 23:
+                nav.last_restart = 3
+                return replace(world.state(), fix=False)
+            return world.state()
+        nav.state = state
+        nav.camera_flat = Mock()
+        nav._owner_wall_lift = Mock(return_value=False)
+        nav.walk(self.route)
+        nav.camera_flat.assert_not_called()
+        nav._owner_wall_lift.assert_not_called()
+
+    def test_frozen_loss_retries_after_cooldown(self):
+        world = SimWorld(obstacle=lambda w: w.time < 8)
+        nav = self.make_nav(world)
+        frames = iter(range(10000))
+        nav.frame = lambda: np.full((180, 320), 255*(next(frames)%2), dtype=np.uint8)
+        times = []
+        nav.state = lambda: replace(world.state(), fix=not (times and world.time < times[0] + 23))
+        self.restart.side_effect = lambda: times.append(world.time)
+        nav.walk(self.route)
+        self.assertEqual(len(times), 2, (times, self.messages))
+        self.assertGreaterEqual(times[1]-times[0], 20)
+        self.assertTrue(any("定位冻结后丢失" in m for m in self.messages))
+
+    def test_loss_flat_and_relevel(self):
+        for duration, restart, count in [(2, False, 0), (5, False, 1), (5, True, 0)]:
+            world = SimWorld()
+            nav = self.make_nav(world)
+            events = []
+            def state():
+                lost = 3 < world.time < 3 + duration
+                if lost and restart:
+                    nav.last_restart = 3
+                return replace(world.state(), fix=not lost)
+            nav.state = state
+            nav.camera_flat = lambda: events.append(("平", world.time))
+            nav.relevel = lambda: events.append(("低", world.time))
+            nav.walk(self.route)
+            self.assertEqual([e[0] for e in events], ["平", "低"] * count)
+            if count:
+                self.assertGreaterEqual(events[0][1], 6)
+                self.assertAlmostEqual(events[1][1], 8, delta=.31)
+
+    def test_cancelled_climb_cannot_reuse_meters(self):
+        nav = self.make_nav(SimWorld())
+        self.assertEqual(nav.last_climb_m, 0)
+        nav.last_climb_m = 16
+        nav.last_route_position = ("模拟", 0, 0)
+        nav.climb = Mock(side_effect=RuntimeError("取消"))
+        with self.assertRaisesRegex(RuntimeError, "取消"):
+            nav._climb(2)
+        self.assertEqual(nav.last_climb_m, 0)
+
+    def test_debt_tracks_model_gain_and_failed_climb(self):
+        nav = self.make_nav(SimWorld())
+        nav.flight = FlightHeight(up=10, down=6, climb_gain=1.2)
+        nav.last_route_position = ("模拟", 0, 0)
+        nav.owner_lost_debt = 0
+        nav.climb = Mock(return_value=2)
+        self.assertTrue(nav._climb(2))
+        nav._book_owner_debt()
+        self.assertAlmostEqual(nav.owner_lost_debt, 36)
+        nav._pay_owner_debt(1)
+        self.assertAlmostEqual(nav.owner_lost_debt, 30)
+        nav.climb.return_value = .5
+        self.assertFalse(nav._climb(2))
+        self.assertEqual(nav.last_climb_m, 0)
+
+    def test_debt_settle_and_expiry(self):
+        world = SimWorld()
+        nav = self.make_nav(world)
+        nav.flight = FlightHeight()
+        nav.owner_index = nav.owner_progress = nav.owner_lost_debt = 0
+        nav.owner_actions = []
+        nav.last_climb_m = 16
+        nav._book_owner_debt()
+        self.assertEqual(nav.owner_lost_debt, 16)
+        nav.flight.visual_median = 70
+        nav._descend = Mock(return_value=1)
+        self.assertTrue(nav._owner_settle(1))
+        self.assertEqual(nav.owner_lost_debt, 8)
+        nav._pay_owner_debt(2)
+        self.assertEqual(nav.owner_lost_debt, 0)
+        nav._book_owner_debt()
+        self.assertEqual(nav.owner_lost_debt, 0)
+        nav.last_climb_m = 16
+        nav._book_owner_debt()
+        world.sleep(61)
+        nav.owner_repay_at = 0
+        nav.flight.visual_recent = world.time, 55
+        self.assertFalse(nav._owner_lift_back(1))
+        self.assertEqual(nav.owner_lost_debt, 0)
+
+    def test_carry_requires_new_measurement(self):
+        for interrupt in (True, False):
+            book = Coverage([])
+            book.replay_height(5, True, (2, 50))
+            if interrupt:
+                book.interrupt()
+            else:
+                book.invalidate_carry(6)
+            book.replay_height(20, True, (2, 50))
+            self.assertIsNone(book.carried_height)
+            book.replay_height(24, True, (7, 50))
+            self.assertEqual(book.carried_height, 60)
+
+    def test_carried_height_window_and_priority(self):
+        book = Coverage([SimpleNamespace(id=1, x=0, y=0)])
+        def sample(t, stamp):
+            height = book.replay_height(t, True, (stamp, 50))
+            book.observe_bound(t, (0, 0), 1, None, height, "fls", None, None)
+        sample(28.5, 0)
+        self.assertEqual(book.carried_height, 60)
+        sample(30, 0)
+        self.assertEqual(book.rows()[0]["status"], "CARRIED")
+        self.assertIn("估计覆盖 0 个", book.replay_report())
+        self.assertIn("沿用读数估计 1", book.replay_report())
+        sample(31, 0)
+        self.assertIsNone(book.carried_height)
+        sample(32, 32)
+        sample(33.5, 32)
+        self.assertEqual(book.rows()[0]["status"], "ESTIMATED")
+        self.assertFalse(book.carried_only())
 
     def test_canopy_and_blind_lifts(self):
         for blind, pressed in ((True, False), (True, True), (False, False)):
@@ -47,29 +187,38 @@ class ReplayNavigation(unittest.TestCase):
                 nav = self.make_nav(world)
                 nav.flight = FlightHeight()
                 ticks = iter(range(100000))
-                # 盲飞时画面在动 = 只是看不见小地图；画面不动 = 顶在岩壁/树上。Claude
-                nav.frame = ((lambda: np.zeros((180, 320), dtype=np.uint8)) if pressed or not blind else
-                             (lambda: np.random.default_rng(next(ticks)).integers(0, 255, (180, 320), dtype=np.uint8)))
-                nav.state = lambda: replace(world.state(), fix=not (blind and nav.remaining_index == 1 and 3 < world.time < 25))
+                # 画面冻结不能证明撞墙；随机画面刷新也不能证明已经升高。
+                if not blind:
+                    # 定位有效时，树冠受阻仍有画面刷新；完全相同的帧由冻结用例覆盖。
+                    nav.frame = lambda: np.full((180, 320), next(ticks) % 2, dtype=np.uint8)
+                elif pressed:
+                    nav.frame = lambda: np.zeros((180, 320), dtype=np.uint8)
+                else:
+                    nav.frame = lambda: np.random.default_rng(next(ticks)).integers(0, 255, (180, 320), dtype=np.uint8)
+                nav.state = lambda: replace(world.state(), fix=not (blind and nav.remaining_index == 1 and 3 < world.time < 31))
                 lifts = []
-                nav.camera_flat = lambda: (world.forward(False), world.sleep(4))
+                restarts = []
+                self.restart.side_effect = lambda: restarts.append(world.time)
+                flat_end = []
+                nav.camera_flat = lambda: (world.forward(False), world.sleep(4), flat_end.append(world.time))
                 nav.climb = lambda seconds: (lifts.append((world.time, world.holding)), world.sleep(seconds))[-1]
                 nav.descend = world.sleep
                 nav.walk(self.route)
                 if blind:
-                    # 1.0.7 节奏：调平 4 秒后滑行 7 秒抬一次，之后每 7 秒再抬，每点最多 3 次（2026-12-12 实跑恢复）。Claude
-                    lifts = [(t, held) for t, held in lifts if 3 < t < 25]
-                    self.assertGreaterEqual(len(lifts), 2)
-                    self.assertLessEqual(len(lifts), 3)
-                    self.assertGreaterEqual(lifts[0][0], 1 + 4 + 7)
-                    self.assertGreaterEqual(lifts[1][0] - lifts[0][0], 7)
-                    self.assertTrue(lifts[0][1])
-                    self.assertGreater(nav.owner_lost_debt, 0)
+                    lifts = [(t, held) for t, held in lifts if 3 < t < 31]
+                    self.assertEqual(len(lifts), 0 if pressed else 1)
+                    if not pressed:
+                        self.assertGreaterEqual(lifts[0][0], flat_end[0] + 7)
+                        self.assertFalse(lifts[0][1])
+                        self.assertTrue(any("悬停抬升未确认" in m for m in self.messages))
+                    self.assertEqual(len(restarts), 1)
+                    self.assertFalse(any(0 <= t - restarts[0] < 6 for t, _ in lifts))
+                    self.assertEqual(nav.owner_lost_debt, 0)
                 else:
                     self.assertTrue(any("顶住不动" in m for m in self.messages))
 
     def test_side_escape_after_lifts_fail(self):
-        # 主人 2026-12-12：受困要聪明脱困——抬升无效后后退、再抬、斜着绕开，左右各一次，之后才交给传送。
+        # 确认实际短退后左右各试一次，不额外抬升。
         from types import SimpleNamespace
         world = SimWorld()
         nav = self.make_nav(world)
@@ -79,18 +228,24 @@ class ReplayNavigation(unittest.TestCase):
         nav.owner_lost_debt = 0.
         calls = []
         nav.reverse = lambda seconds: calls.append(("back", seconds))
-        nav._climb = lambda seconds, hover=False: (calls.append(("up", seconds, hover)), setattr(nav, "last_climb_m", 16.))
-        nav.turn = lambda angle: calls.append(("turn", round(angle)))
+        nav._climb = lambda seconds, hover=False: (calls.append(("up", seconds, hover)), setattr(nav, "last_climb_m", seconds * 8))
+        direction = [0.]
+        def turn(angle):
+            calls.append(("turn", round(angle)))
+            direction[0] = angle
+        nav.turn = turn
         nav.forward = lambda on: calls.append(("w", on))
         nav.sleep = lambda seconds: calls.append(("sleep", seconds))
-        state = SimpleNamespace(located=True, heading=0., x=0., y=0.)
-        nav.state = lambda: state
+        state = SimpleNamespace(located=True, heading=0., x=0., y=0., mounted=True, region="模拟")
+        nav.state = lambda: SimpleNamespace(**(vars(state) | dict(y=10., heading=direction[0])))
         point = SimpleNamespace(x=0., y=-100.)  # 正前方
         self.assertTrue(nav._owner_side_escape(state, point, 1.))
-        self.assertEqual(calls, [("w", False), ("back", 1.25), ("up", 2., True), ("turn", -60), ("w", True), ("sleep", 2.)])
-        self.assertEqual(nav.owner_lost_debt, 16.)  # 多抬的高度记账，之后降回去
-        self.assertEqual(nav.owner_repay_at, 150.)
+        self.assertEqual(calls, [("w", False), ("back", 1.25), ("sleep", .25), ("sleep", .3),
+                                 ("turn", -60), ("sleep", .25), ("w", True)]
+                                + [("sleep", .5)] * 4 + [("w", False)])
+        self.assertEqual(nav.owner_lost_debt, 0.)
         calls.clear()
+        direction[0] = 0.
         self.assertTrue(nav._owner_side_escape(state, point, 1.))
         self.assertIn(("turn", 60), calls)  # 第二次换另一侧
         self.assertFalse(nav._owner_side_escape(state, point, 1.))  # 同一航点最多两次
@@ -98,10 +253,105 @@ class ReplayNavigation(unittest.TestCase):
         self.assertTrue(nav._owner_side_escape(state, point, 1.))  # 换了航点重新计数
         self.assertFalse(nav._owner_side_escape(SimpleNamespace(located=True, heading=None, x=0., y=0.), point, 1.))
 
+    def test_side_escape_requires_actual_turn_and_releases_on_lost_fix(self):
+        state = SimpleNamespace(located=True, heading=0., region="模拟", x=0., y=0., mounted=True)
+        back = SimpleNamespace(**(vars(state) | dict(y=10.)))
+        turned = SimpleNamespace(**(vars(back) | dict(heading=300.)))
+        for ok in (False, True):
+            nav = self.make_nav(SimWorld())
+            nav.flight, nav.remaining_index = FlightHeight(), 1
+            nav.reverse, nav.turn, nav.sleep, nav.forward = Mock(), Mock(), Mock(), Mock()
+            reads = [back, back, turned, SimpleNamespace(located=False)] if ok else [back]*6
+            nav.state = Mock(side_effect=reads)
+            self.assertTrue(nav._owner_side_escape(state, SimpleNamespace(x=0., y=-100.), 1))
+            self.assertEqual([c.args[0] for c in nav.forward.call_args_list],
+                             [False, True, False] if ok else [False, False])
+
+    def test_high_wall_prefers_side_and_blind_rise_never_represses_forward(self):
+        world = SimWorld()
+        nav = self.make_nav(world)
+        nav.flight = FlightHeight()
+        nav.flight.replay_samples = ((-1., 65.), (-.5, 63.), (0., 62.))
+        nav.remaining_index = 1
+        nav._climb = Mock(return_value=True)
+        nav.forward = Mock()
+        self.assertFalse(nav._owner_wall_lift(1))
+        nav._climb.assert_not_called()
+        nav.forward.assert_called_once_with(False)
+        world.sleep(2)
+        nav.last_climb_m = 10.
+        nav.owner_lost_debt = 0.
+        self.assertTrue(nav._owner_wall_lift(1, blind=True))
+        nav._climb.assert_called_once_with(2., hover=True, check_rise=True)
+        self.assertEqual(nav.owner_lost_debt, 10.)
+        self.assertFalse(any(c.args[0] for c in nav.forward.call_args_list))
+
+    def test_static_arrow_requires_both_background_and_motion(self):
+        from unittest.mock import patch
+        start = SimpleNamespace(located=True, heading=0., region="模拟", x=0., y=0., mounted=True)
+        back = SimpleNamespace(**(vars(start) | dict(y=10.)))
+        point = SimpleNamespace(x=0., y=-100.)
+        for mode, expected in (("valid", 3), ("wrong_way", 2), ("no_update", 1),
+                               ("opposite", 0), ("partial", 0), ("lost", 0)):
+            with self.subTest(mode=mode):
+                nav = self.make_nav(SimWorld())
+                nav.flight, nav.remaining_index = FlightHeight(), 3
+                nav.frame, nav.forward, nav.turn, nav.sleep, nav.reverse = [Mock() for _ in range(5)]
+                moved = SimpleNamespace(**(vars(back) | dict(heading=300., x=2. if mode=="wrong_way" else -2., y=9.)))
+                if mode == "no_update":
+                    moved = back
+                turned = SimpleNamespace(**(vars(back) | dict(heading=moved.heading)))
+                states = [back]*14 + [turned] + [moved]*6
+                texture = np.random.default_rng(157).integers(0, 255, (45, 80), dtype=np.uint8)
+                nav.frame = lambda: np.roll(texture, nav.forward.call_count, axis=1)
+                if mode == "lost":
+                    states[5] = SimpleNamespace(located=False)
+                nav.state = Mock(side_effect=states)
+                shifts = [52.]*8
+                if mode == "partial":
+                    shifts[3] = None
+                if mode == "opposite":
+                    shifts[1] = -52.
+                with patch("src.kibo.route.turn_background"), patch("src.kibo.route.turn_response", side_effect=shifts):
+                    self.assertTrue(nav._owner_side_escape(start, point, 1.))
+                commands = [c.args[0] for c in nav.forward.call_args_list]
+                self.assertFalse(commands[-1])
+                self.assertEqual(commands.count(True), expected)
+                if expected == 3:
+                    self.assertEqual(sum(c.args[0] for c in nav.turn.call_args_list), -60)
+                    self.assertEqual(sum(c.args[0] == .275 for c in nav.sleep.call_args_list), 4)
+
+    def test_background_shift_needs_two_consistent_sides(self):
+        import cv2
+        from src.kibo.route import turn_background, turn_response
+        im = np.random.default_rng(9).integers(0, 256, size=(360, 640), dtype=np.uint8)
+        base = turn_background(im)
+        # 用针孔模型的水平转动做正例，单纯平移两块前景不能给出转向确认。
+        for yaw in (-8., 8.):
+            for focal in (270., 320., 380.):
+                k = np.array([[focal, 0., 320.], [0., focal, 180.], [0., 0., 1.]])
+                rot = cv2.Rodrigues(np.array([0., np.deg2rad(-yaw), 0.]))[0]
+                view = cv2.warpPerspective(im, k @ rot @ np.linalg.inv(k), (640, 360))
+                shift = turn_response(base, turn_background(view))
+                self.assertIsNotNone(shift)
+                self.assertTrue(5 <= -shift / yaw <= 9)
+        for dx in (-52, 52):
+            shifted = np.roll(im, dx, axis=1)
+            self.assertIsNone(turn_response(base, turn_background(shifted)))
+            shifted[:, 258:382] = im[:, 258:382]
+            self.assertIsNone(turn_response(base, turn_background(shifted)))
+        self.assertIsNone(turn_response(base, base))
+        one = im.copy()
+        one[:, :300] = np.roll(im[:, :300], 52, axis=1)
+        self.assertIsNone(turn_response(base, turn_background(one)))
+        one[:, 340:] = np.roll(im[:, 340:], -52, axis=1)
+        self.assertIsNone(turn_response(base, turn_background(one)))
+        self.assertIsNone(turn_response(None, base))
+
     def test_side_escape_rechecks_position_before_advancing(self):
         from types import SimpleNamespace
         from unittest.mock import Mock
-        state = SimpleNamespace(located=True, heading=0., region="A", x=0., y=0.)
+        state = SimpleNamespace(located=True, heading=0., region="A", x=0., y=0., mounted=True)
         for change in (dict(located=False), dict(heading=None), dict(region="B")):
             with self.subTest(change=change):
                 nav = self.make_nav(SimWorld())
@@ -115,8 +365,8 @@ class ReplayNavigation(unittest.TestCase):
                 self.assertTrue(nav._owner_side_escape(state, state, 1.))
                 nav.forward.assert_called_once_with(False)
                 nav.turn.assert_not_called()
-                nav.sleep.assert_not_called()
-                self.assertEqual(nav.owner_lost_debt, 16.)
+                nav._climb.assert_not_called()
+                self.assertEqual(nav.owner_lost_debt, 0.)
 
     def test_repayment_and_recorded_climb(self):
         world = SimWorld()

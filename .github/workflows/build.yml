@@ -11,6 +11,11 @@ permissions:
   contents: write
   actions: write
 
+# 标签挪过以后，旧的那次打包马上停掉：它要是还在等，新提交推上 main 时会把旧的那版也公开
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
 
@@ -18,6 +23,7 @@ jobs:
 
     env:
       PYTHONIOENCODING: 'UTF-8'
+      UPDATE_REPO: https://github.com/KaCarl19/ok-kibo-update.git
 
     strategy:
       matrix:
@@ -34,6 +40,26 @@ jobs:
           } elseif ($env:GITHUB_REF_NAME -cmatch '^v[0-9]+\.[0-9]+\.[0-9]+-(alpha|beta)\.[1-9][0-9]*$') {
             'name=preview' >> $env:GITHUB_OUTPUT
           } else { throw 'Unsupported release tag' }
+
+      - name: Stop before touching a public release # 已经公开的再打一遍，会把大家正在下的文件一个个删掉重传
+        if: steps.channel.outputs.name == 'stable'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          drafts="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.tag_name == \"$GITHUB_REF_NAME\") | .draft")" # 接口出错就停在这里，不当成「还没公开」
+          if grep -qx false <<<"$drafts"; then
+            echo '::error::this release is already public; if only MirrorChyan is missing, run its workflow by hand'
+            exit 1
+          fi
+          # main 上已经有这个提交，打完包就会直接公开，跳过了实机验收；main 后来又多了别的提交，验收完了也推不上去。头一次跑先停；真要这样，点一次重跑
+          if [ "$GITHUB_RUN_ATTEMPT" = 1 ]; then
+            state="$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$GITHUB_SHA" --jq .status)"
+            if [ "$state" != ahead ]; then
+              echo "::error::expected this commit to be ahead of main, it is $state; rebuild the clean commit, or re-run to do this on purpose"
+              exit 1
+            fi
+          fi
 
       - name: Configure git
         run: |
@@ -63,10 +89,26 @@ jobs:
         run: |
           pip install --no-deps -r requirements.txt
 
+      - name: Install test-only packages # 地图那套测试要 mss。安装包不带它，软件没有它也能跑，所以不写进 requirements.txt
+        run: |
+          pip install --no-deps mss==10.2.0
+
+      - name: Unpack bundled game data # 先展开好：几份测试同时头一次展开会抢同一个文件夹，先跑到的那几份会当成没有资料
+        run: |
+          python -X utf8 -c "from src.kibo import data_pack; data_pack.prepare(); assert data_pack.state().kind == 'fits', data_pack.state()"
+
+      - name: Check this machine can run the text engine # 打包机有好几种，偶尔分到一台一认字就崩的（非法指令，12-23 试打碰上过；引擎和 1.0.8 是同一版）。早点停，重跑一次就换一台
+        run: |
+          python -X utf8 -m unittest tests.test_resolution_scaling
+          if ($LASTEXITCODE -ne 0) { throw "This machine cannot run the text engine, rerun the job to get another one" }
+
       - name: Run tests
         run: |
-          python -m unittest discover -s tests -p "test_*.py"
+          # 一份测试一个进程：界面那些测试挤在同一个进程里会互相影响。计时的几条在打包机上偶尔不过，单独再跑一次
+          python tools/run_tests.py --many 4 --retry
           if ($LASTEXITCODE -ne 0) { throw "Project tests failed" }
+          python tools/run_tests.py --root apmap --many 4 --retry
+          if ($LASTEXITCODE -ne 0) { throw "Map tests failed" }
 
       - name: inline_ok_requirements #把ok-script加入源码, 从requirements.txt中删除以提高升级更新速度
         run: |
@@ -78,13 +120,28 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Missing bundled packages" }
           python -m unittest discover -s tests -p "test_check_preview.py"
 
-      - name: Sync Repositories # 同步部分代码(deploy.txt中), 合并tag中间更新日志, 到更新库, 以减少用户更新使用的git库大小
+      # 正式版的先后：更新库先在打包机上改好 → 照它打包 → 核对 → 文件传进草稿 → 推更新库 → 草稿变公开。
+      # 打包要从更新库里取这一版，以前只好先推上去；那样打包一失败，用 git 升级的人就先拿到一个没核对过的版本。
+      - name: Stage update repository
+        if: steps.channel.outputs.name == 'stable'
+        shell: pwsh
+        env:
+          OK_GH: ${{ secrets.OK_GH }}
+        run: |
+          $staged = "$env:RUNNER_TEMP/ok-kibo-update.git" -replace '\\', '/'
+          git clone --bare "$env:UPDATE_REPO" $staged
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot clone the update repository' }
+          # 现在就试一下能不能推，免得打包一个小时以后才发现钥匙过期
+          git -C $staged push --dry-run ($env:UPDATE_REPO -replace '^https://', "https://KaCarl19:$env:OK_GH@") HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot push to the update repository' }
+          "STAGED_REPO=$staged" >> $env:GITHUB_ENV
+
+      - name: Sync Repositories # 只写进打包机上的那一份，不推上去。同步部分代码(deploy.txt中), 合并tag中间更新日志, 到更新库, 以减少用户更新使用的git库大小
         id: sync   # Give the step an ID to access its outputs
         if: steps.channel.outputs.name == 'stable'
         uses: ok-oldking/partial-sync-repo@master
         with:
-          repos: |
-            https://KaCarl19:${{ secrets.OK_GH }}@github.com/KaCarl19/ok-kibo-update.git
+          repos: ${{ env.STAGED_REPO }}
           sync_list: 'deploy.txt'
           tag: ${{ github.ref_name }}
           gitignore_file: '.update_repo_gitignore'
@@ -116,37 +173,95 @@ jobs:
               f.write("\n/*\n")
           subprocess.run(["git", "add", "-f", "--", "ok", "pyappify",
                           ":(exclude)**/__pycache__/**", ":(exclude)**/*.pyc"], check=True)
+          # 测试版没有更新包，只留第一套设置。改名是为了和正式版分开装：
+          # 安装位置、注册表、开始菜单和桌面图标都跟着这个名字走，同名会直接盖到正式版的文件夹里
+          file = pathlib.Path("pyappify.yml")
+          text = file.read_text(encoding="utf8")
+          assert text.startswith('name: "ok-kibo"\n') and text.count('\n  - name: "Global"') == 1
+          text = text.replace('name: "ok-kibo"', 'name: "ok-kibo-beta"', 1)
+          file.write_text(text.split('\n  - name: "Global"')[0] + "\n", encoding="utf8")
           '@ | python -
+          if ($LASTEXITCODE -ne 0) { throw 'Snapshot failed' }
+
+      - name: Package from the staged update repository
+        if: steps.channel.outputs.name == 'stable'
+        shell: pwsh
+        run: |
+          # 打包时照样写原来的网址，git 实际去取打包机上的那一份；装好的软件里记的还是网址
+          git config --global "url.file:///$env:STAGED_REPO.insteadOf" $env:UPDATE_REPO
+          if ((git ls-remote $env:UPDATE_REPO "refs/tags/$env:GITHUB_REF_NAME") -eq $null) { throw 'The staged repository has no such version' }
 
       - name: Build with PyAppify Action
         id: build-app
         uses: ok-oldking/pyappify-action@master #使用pyappify打包exe
         with:
           add_version_name: true
-          package_zip: true # portable archives: they update from the update packages
+          package_zip: true # 安装程序和便携包，正式版、测试版都出（主人 2026-12-23）
           use_git_url: ${{ steps.channel.outputs.name == 'stable' }}
-          build_setup: ${{ steps.channel.outputs.name == 'stable' }}
+          build_setup: true
           package_update: ${{ steps.channel.outputs.name == 'stable' }}
 
-      - name: Check preview archives
-        if: steps.channel.outputs.name == 'preview'
+      - name: Check and name release files
+        shell: pwsh
+        env:
+          CHANNEL: ${{ steps.channel.outputs.name }}
+        run: |
+          $dist, $version = 'pyappify_dist', $env:APP_VERSION
+          if ($env:CHANNEL -eq 'stable') {
+            # 两套设置都打，因为已经装着 Global 的人还要靠 Global 的更新包；给人下载的只放 China 这一套
+            $app = 'ok-kibo'
+            Remove-Item "$dist/$app-win32-Global-setup-$version.exe", "$dist/$app-win32-Global-$version.7z" -ErrorAction Stop
+            $updates = foreach ($p in 'China', 'Global') { "$app-win32-$p-full-$env:GITHUB_REF_NAME.zip"; "$app-win32-$p-update.json" }
+            python tools/flat_update_zip.py "$dist/$app-win32-China-update.json" "$dist/$app-win32-Global-update.json" # 不改这一下，老便携包升不了级
+            if ($LASTEXITCODE -ne 0) { throw 'Update packages failed' }
+          } else {
+            $app, $updates = 'ok-kibo-beta', @()
+          }
+          $setup, $portable = "ok-kibo-setup-$version.exe", "ok-kibo-portable-$version.7z"
+          Rename-Item "$dist/$app-win32-China-setup-$version.exe" $setup -ErrorAction Stop
+          Rename-Item "$dist/$app-win32-China-$version.7z" $portable -ErrorAction Stop
+          $built = @(Get-ChildItem $dist | ForEach-Object Name | Sort-Object)
+          $wanted = @(@($setup, $portable) + $updates | Sort-Object)
+          if (($built -join '|') -cne ($wanted -join '|')) { throw "Expected $wanted, got $built" }
+
+          # 两个都解开，看里面是不是这次的源码，能不能开
+          $sources = @('src/config.py','src/kibo/game_locale.py','src/kibo/route.py','src/tasks/KiboRouteTask.py','ok/__init__.py','pyappify/__init__.py')
+          foreach ($file in $setup, $portable) {
+            $out = Join-Path $env:RUNNER_TEMP "check-$([IO.Path]::GetExtension($file).Trim('.'))"
+            7z x "$dist/$file" "-o$out" -y -bso0
+            if ($LASTEXITCODE -ne 0) { throw "Cannot unpack $file" }
+            $top, $start = if ($file -ceq $setup) { $out, "$app.exe" } else { "$out/$app", "$app.cmd" }
+            $root = "$top/data/apps/$app/working"
+            foreach ($need in "$top/$start", "$top/data/apps/$app/python/pythonw.exe", "$root/main.py") {
+              if (!(Test-Path $need -PathType Leaf)) { throw "$file has no $need" }
+            }
+            foreach ($source in $sources) {
+              $actual = Get-Content -Raw -Encoding utf8 "$root/$source" -ErrorAction Stop
+              $expected = Get-Content -Raw -Encoding utf8 $source -ErrorAction Stop
+              if (($actual -replace '\r\n', "`n") -cne ($expected -replace '\r\n', "`n")) { throw "Unexpected $source in $file" }
+            }
+            if (!(Select-String -SimpleMatch "`"$env:GITHUB_REF_NAME`"" "$root/src/config.py")) { throw "Wrong version in $file" }
+            $packs = @(Get-ChildItem assets/game_data -File)
+            if (!$packs) { throw 'No game data' }
+            foreach ($pack in $packs) {
+              if ((Get-FileHash $pack).Hash -ne (Get-FileHash "$root/assets/game_data/$($pack.Name)" -ErrorAction Stop).Hash) { throw "Unexpected $($pack.Name) in $file" }
+            }
+          }
+
+      - name: Open the packages like a new user
         shell: pwsh
         run: |
-          if ((Get-ChildItem pyappify_dist/*.7z).Count -ne 2) { throw 'Expected two archives' }
-          foreach ($profile in 'China','Global') {
-            $archive = "pyappify_dist/ok-kibo-win32-$profile-$env:APP_VERSION.7z"
-            $out = Join-Path $env:RUNNER_TEMP "preview-$profile"
-            7z x $archive "-o$out" -y -bso0
-            if ($LASTEXITCODE -ne 0) { throw "Invalid $profile archive" }
-            $hits = @(Get-ChildItem $out -Recurse -Filter game_locale.py | Where-Object { $_.FullName -like '*\src\kibo\game_locale.py' })
-            if ($hits.Count -ne 1) { throw 'Missing or ambiguous app source' }
-            $root = $hits[0].Directory.Parent.Parent.FullName
-            foreach ($file in 'src/config.py','src/kibo/game_locale.py','src/kibo/route.py','src/tasks/KiboRouteTask.py','ok/__init__.py','pyappify/__init__.py') {
-              $actual = Get-Content -Raw -Encoding utf8 (Join-Path $root $file) -ErrorAction Stop
-              $expected = Get-Content -Raw -Encoding utf8 $file -ErrorAction Stop
-              if (($actual -replace '\r\n', "`n") -cne ($expected -replace '\r\n', "`n")) { throw "Unexpected $file" }
-            }
-            if (!(Select-String -SimpleMatch $env:GITHUB_REF_NAME (Join-Path $root 'src/config.py'))) { throw 'Wrong version' }
+          # 打包机没装过这个软件，正好当新用户的电脑：安装程序真装一遍，便携包真解开一遍，都用自带的 Python 打开，每一页翻到。
+          # 不过就停在这里，后面的草稿、推更新库、公开都走不到
+          $app = if ($env:GITHUB_REF_NAME -like '*-*') { 'ok-kibo-beta' } else { 'ok-kibo' }
+          $setup, $portable = "$env:RUNNER_TEMP\try-setup", "$env:RUNNER_TEMP\try-portable"
+          $install = Start-Process (Resolve-Path "pyappify_dist/ok-kibo-setup-$env:APP_VERSION.exe") -ArgumentList '/S', "/D=$setup" -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "Installer failed: $($install.ExitCode)" }
+          7z x "pyappify_dist/ok-kibo-portable-$env:APP_VERSION.7z" "-o$portable" -y -bso0
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot unpack the portable archive' }
+          foreach ($folder in $setup, "$portable\$app") {
+            python tools/try_package.py $folder $env:GITHUB_REF_NAME
+            if ($LASTEXITCODE -ne 0) { throw "$folder does not open like a new user" }
           }
 
       - name: Preview draft
@@ -157,35 +272,81 @@ jobs:
           prerelease: true
           make_latest: 'false'
           fail_on_unmatched_files: true
-          files: pyappify_dist/*.7z
+          files: |
+            pyappify_dist/ok-kibo-setup-*.exe
+            pyappify_dist/ok-kibo-portable-*.7z
           body: |
-            测试版，仅提供独立便携包。请解压到单独目录，保留原版。
-            测试版可能收不到后续升级提示。切换到正式版时，请从本仓库 Releases 手动获取正式版。
+            这是测试版。两个文件里面一样，下载一个就行：
+            * ok-kibo-setup 开头的是安装程序，双击安装。
+            * ok-kibo-portable 开头的是便携包，解压到只有英文和数字的文件夹，双击里面的 ok-kibo-beta.cmd。
+            测试版叫 ok-kibo-beta，和正式版分开放，不会动到正式版和它的记录。两个不要同时开。
+            测试版不会自动升级，出了新的请回到本页下载。
             使用前请阅读 README 中的风险说明。自动跑图模拟键鼠，存在账号风险。
 
       - name: Release
         uses: softprops/action-gh-release@v2
         if: steps.channel.outputs.name == 'stable'
         with:
-          draft: false
+          draft: true # 先是草稿，六个文件都传完、更新库也推好了，最后一步才公开
+          fail_on_unmatched_files: true
           body: |
+            ### 先看风险
+              * 自动跑图、捡蛋、打奇波都是软件替你按键盘、动鼠标，可能违反游戏规则。官方查到了可能封号，要你自己承担。在后台跑也一样 / it can get your account banned, also when it runs in the background
+              * 开始用以前，先看 [README](https://github.com/KaCarl19/ok-kibo#readme) 里的风险和[使用要求](https://github.com/KaCarl19/ok-kibo#10-使用要求)
             ###  更新日志 ${{ steps.sync.outputs.start_tag }} -> ${{ steps.sync.outputs.end_tag }}:
               ${{ steps.sync.outputs.changes_with_asterisk }}          
-            ### 下载包说明
-              * [ok-kibo-win32-China-setup-${{ env.APP_VERSION }}.exe](https://github.com/KaCarl19/ok-kibo/releases/download/${{ github.ref_name }}/ok-kibo-win32-China-setup-${{ env.APP_VERSION }}.exe) 完整安装包.
-              * [ok-kibo-win32-Global-setup-${{ env.APP_VERSION }}.exe](https://github.com/KaCarl19/ok-kibo/releases/download/${{ github.ref_name }}/ok-kibo-win32-Global-setup-${{ env.APP_VERSION }}.exe) full package with dependencies, using GitHub and PyPi as update source
-              * ok-kibo-win32-China/Global-${{ env.APP_VERSION }}.7z 便携包 / portable archive: 解压后运行 ok-kibo.cmd, 运行 ok-kibo-updater.cmd 增量更新 / unpack, run ok-kibo.cmd, update with ok-kibo-updater.cmd
-            ### 国内下载慢可以用网盘
-              * [夸克网盘](https://pan.quark.cn/s/7aa0ce7d0f54)
-              * [百度网盘](https://pan.baidu.com/s/1tpqgMSrLvlp39xEDYxCauA?pwd=kbb4) 提取码 kbb4
-              * 只认这两个链接和本页，其他来源的安装包可能被改过
-            ### 使用要求与风险说明
-              见 [README](https://github.com/KaCarl19/ok-kibo#10-使用要求)。自动跑图会模拟键鼠，可能违反游戏规则并导致账号受限，请自行权衡。
+            ### 下载哪个
+              * [ok-kibo-setup-${{ env.APP_VERSION }}.exe](https://github.com/KaCarl19/ok-kibo/releases/download/${{ github.ref_name }}/ok-kibo-setup-${{ env.APP_VERSION }}.exe) 安装版，双击安装。弹出「Windows 已保护你的电脑」，点「更多信息」「仍要运行」 / installer
+              * [ok-kibo-portable-${{ env.APP_VERSION }}.7z](https://github.com/KaCarl19/ok-kibo/releases/download/${{ github.ref_name }}/ok-kibo-portable-${{ env.APP_VERSION }}.7z) 便携版，整个解压，打开里面的 ok-kibo 文件夹，双击 ok-kibo.cmd / portable: unpack, run ok-kibo.cmd
+              * 从盘符开始，整条路径都不能有中文，放 D:\ok-kibo 这样的地方 / use a folder whose whole path is in English letters
+              * 两个下载一个就行，不分国内国外。名字里带 full、update 的是软件自己更新用的，不用下载 / the other files are for the in-app updater
+            ### 已经装着的怎么更新
+              * 从「ok-kibo 启动器」打开，会自己换成新版，不会先问你。从「ok-kibo」图标打开的、用便携版的，点「更新」才换
+            ### 国内下载慢
+              * [夸克网盘](https://pan.quark.cn/s/7aa0ce7d0f54)、[百度网盘](https://pan.baidu.com/s/1tpqgMSrLvlp39xEDYxCauA?pwd=kbb4)（提取码 kbb4）。网盘要晚一点才换成新版，下载前看清文件名里的版本号
+              * [Mirror酱](https://mirrorchyan.com/zh/projects?rid=ok-kibo) 是付费的第三方下载，要自己买 CDK。不买照样能从本页下载
+              * 只认上面这几个链接和本页，别处来的安装包可能被改过
           files: pyappify_dist/*
 
+      - name: Wait for the live check
+        # 打包和实机验收同时做，省一个小时。验收过了，首席才把这个提交推上 main；看到它在 main 上才公开。没等到就停在草稿，谁也下不到
+        if: steps.channel.outputs.name == 'stable'
+        shell: bash
+        run: |
+          for i in $(seq 1 420); do
+            if git fetch -q --depth=50 origin main && git merge-base --is-ancestor "$GITHUB_SHA" FETCH_HEAD; then
+              if git ls-remote origin "refs/tags/$GITHUB_REF_NAME" "refs/tags/$GITHUB_REF_NAME^{}" | cut -f1 | grep -qx "$GITHUB_SHA"; then exit 0; fi
+              echo '::error::the tag points at another commit now; the release is still a draft'
+              exit 1
+            fi
+            sleep 30
+          done
+          echo '::error::main has not got this commit; the release is still a draft'
+          exit 1
+
+      - name: Publish
+        id: publish
+        if: steps.channel.outputs.name == 'stable'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OK_GH: ${{ secrets.OK_GH }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $release = gh release view $tag --repo $env:GITHUB_REPOSITORY --json isDraft,assets | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { throw 'No release' }
+          $sent = @($release.assets | ForEach-Object { "$($_.name) $($_.size) $($_.state)" } | Sort-Object)
+          $built = @(Get-ChildItem pyappify_dist | ForEach-Object { "$($_.Name) $($_.Length) uploaded" } | Sort-Object)
+          if (($sent -join '|') -cne ($built -join '|')) { throw "Release has $sent, expected $built" }
+          $branch = git -C $env:STAGED_REPO symbolic-ref --short HEAD
+          git -C $env:STAGED_REPO push --atomic --force ($env:UPDATE_REPO -replace '^https://', "https://KaCarl19:$env:OK_GH@") $branch "refs/tags/$tag"
+          if ($LASTEXITCODE -ne 0) { throw 'Update repository was not pushed; the release is still a draft' }
+          if ($release.isDraft) { gh release edit $tag --repo $env:GITHUB_REPOSITORY --draft=false --latest } # 有人先在页面上点了公开的，更新库照推，只跳过这一句
+          if ($LASTEXITCODE -ne 0) { throw 'Release is still a draft: publish it by hand on the releases page' }
+
       - name: Trigger MirrorChyanUploading
-        # Mirror酱 1.0.1 接入：拿到 rid 和上传密钥后在仓库 Variables 设 MIRRORCHYAN_ENABLED=true
-        if: steps.channel.outputs.name == 'stable' && vars.MIRRORCHYAN_ENABLED == 'true'
+        # Mirror酱 自己去取最新的发布，所以要等公开以后。测试版没有 Publish，outcome 不会是 success。跑的是 main 分支上的那两个工作流，不是标签上的
+        if: steps.publish.outcome == 'success'
         shell: bash
         run: |
           gh workflow run --repo $GITHUB_REPOSITORY mirrorchyan_uploading.yml -f tag=${{ github.ref_name }}

@@ -33,7 +33,7 @@ class BundledNoGoTests(unittest.TestCase):
 
 
 class BundledProbeAvoidTests(unittest.TestCase):
-    def test_bundle_used_until_local_file_exists(self):
+    def test_bundle_still_used_with_local_file(self):
         from src.tasks import KiboRouteTask as module
         bundled = json.loads((ROOT / "assets/probe_avoid.json").read_text(encoding="utf-8"))
         self.assertTrue(bundled)
@@ -44,7 +44,7 @@ class BundledProbeAvoidTests(unittest.TestCase):
                 self.assertTrue(module.probe_avoided(spot["region"], spot["x"], spot["y"], 1.0))
                 module.add_probe_avoid("xysg", 1, 1)
                 saved = json.loads(local.read_text(encoding="utf-8"))
-                self.assertEqual(len(saved), len(bundled) + 1)  # 首次记录时保留随包的点
+                self.assertEqual(saved, [{"region": "xysg", "x": 1, "y": 1}])
                 self.assertTrue(module.probe_avoided(spot["region"], spot["x"], spot["y"], 1.0))
 
 

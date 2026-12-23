@@ -2,6 +2,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from src.kibo import player_replay
 from src.kibo.route import Route, Waypoint
@@ -41,6 +42,26 @@ class PlayerReplayTests(unittest.TestCase):
         self.assertEqual([a["key"] for a in second.actions], ["down"])
         self.assertIsNone(first.horizon)  # 没有画面：用地图默认低头角度
         self.assertTrue(any("2 段回放路线" in line for line in logs))
+
+    def test_a_file_held_for_a_moment_by_another_program_is_waited_for(self):
+        """2026-12-22 实机：刚写好的几个文件正被杀毒软件扫着，文件夹改不了名，报「Access is denied」就不飞了。等一下就好。"""
+        real, busy = Path.rename, [3]
+
+        def rename(path, target):
+            if busy[0]:
+                busy[0] -= 1
+                raise PermissionError(13, "Access is denied")
+            return real(path, target)
+        with patch.object(Path, "rename", rename), patch.object(player_replay.time, "sleep") as slept:
+            _, paths = player_replay.build(self.recording, log=lambda _: None)
+            self.assertTrue(all(p.is_file() for p in paths))
+            self.assertEqual(3, slept.call_count)
+            busy[0] = 99
+            (self.folder / "我的录制.keys.json").write_text(json.dumps({"events": []}), encoding="utf-8")
+            with self.assertRaises(ValueError) as said:
+                player_replay.build(self.recording, log=lambda _: None)
+        self.assertIn("别的程序", str(said.exception))
+        self.assertNotIn("denied", str(said.exception))
 
     def test_cache_reused_until_recording_changes(self):
         _, paths = player_replay.build(self.recording, log=lambda _: None)

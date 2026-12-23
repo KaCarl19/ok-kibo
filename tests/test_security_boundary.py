@@ -18,7 +18,7 @@ LOCAL_ARCHIVES = {"ai/AIControlTask.bak.py", "ai/AIControlTask.pre_child.py", "a
 INPUT_LIBS = {"pydirectinput", "pyautogui", "interception", "pynput", "mouse", "keyboard"}
 WIN_INPUT = {"SendInput", "keybd_event", "mouse_event", "SetCursorPos"}
 BACKENDS = {"ChildInputClient", "SendInputBackend"}
-INPUT_COMMANDS = {"tap", "key_up", "key_down", "click", "drag", "move_relative", "release_all"}
+INPUT_COMMANDS = {"tap", "key_up", "key_down", "click", "drag", "move_relative", "release_all", "card_page"}
 VM = {"ReadProcessMemory", "WriteProcessMemory", "NtReadVirtualMemory", "NtWriteVirtualMemory"}
 OK_INPUT = set("""send_key send_key_down send_key_up click click_relative click_box click_box_if_name_match
     right_click middle_click middle_click_relative wait_click_box wait_click_feature wait_click_ocr
@@ -174,6 +174,15 @@ def violations(source, filename):
                          ("interaction", "task", "executor", *task_types)))
                 member = isinstance(node.func, ast.Attribute) or "." in fn
                 ui = fn == "shutil.move" or fn in LOCAL_UI.get(filename, ())
+                # 仅识别三个上游 Gradio 示例的回调注册，继续检查参数内的调用。
+                if tail == "click" and fn in {
+                    "third_party/Depth-Anything-V2/app.py": {"submit.click"},
+                    "third_party/Video-Depth-Anything/app.py": {"generate_btn.click"},
+                    "third_party/Depth-Anything-3/src/depth_anything_3/app/gradio_app.py": {
+                        "submit_btn.click", "prev_measure_btn.click", "next_measure_btn.click"},
+                }.get(filename, ()):
+                    keys = {k.arg for k in node.keywords}
+                    ui = {"inputs", "outputs"} <= keys and ("fn" in keys or len(node.args) == 1)
                 unique = OK_INPUT - {"click", "move", "scroll", "drag", "mouse_down", "mouse_up", "move_relative"}
                 simulation = (fn == "world.move_mouse_relative" and filename.startswith("tests/") and
                               "src.kibo.route_sim.SimWorld" in aliases.values())
@@ -199,6 +208,14 @@ class SecurityBoundaryTests(unittest.TestCase):
                     if p.relative_to(ROOT).as_posix() not in LOCAL_ARCHIVES
                     if (hits := violations(p.read_text(encoding="utf-8-sig"), p.relative_to(ROOT).as_posix()))]
         self.assertEqual(failures, [])
+
+    def test_gradio_registration_only(self):
+        path = "third_party/Depth-Anything-V2/app.py"
+        code = "submit.click(on_submit, inputs=[], outputs=[])"
+        self.assertFalse(violations(code, path))
+        self.assertTrue(violations(code, "apmap/app.py"))
+        self.assertTrue(violations("submit.click(1, 2)", path))
+        self.assertTrue(violations(code.replace("on_submit", "other.click()"), path))
 
     def test_task_entry_checks_risk_before_control(self):
         for path in ("src/tasks/KiboRouteTask.py", "src/tasks/AIControlTask.py"):
@@ -240,3 +257,13 @@ class SecurityBoundaryTests(unittest.TestCase):
         self.assertFalse(violations("op = bind(k, 'OpenProcess', int)\nop(0x1000, False, pid)",
                                     "apmap/bsm/capture.py"))
         self.assertFalse(violations("import pydirectinput as p\np.click()", "src/kibo/camera.py"))
+
+    def test_source_literals_have_no_placeholder_question_marks(self):
+        failures = []
+        for path in (ROOT / "src").rglob("*.py"):
+            source = path.read_text(encoding="utf-8-sig")
+            tree = ast.parse(source, filename=str(path))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Constant) and isinstance(node.value, str) and "???" in node.value:
+                    failures.append((path.relative_to(ROOT).as_posix(), node.lineno, node.value))
+        self.assertEqual(failures, [])

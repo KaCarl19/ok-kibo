@@ -29,6 +29,33 @@ class RunRecorderTest(unittest.TestCase):
             self.assertEqual(rows[1]["event"], "受阻")
             self.assertEqual(len(list((rec.folder / "frames").glob("*.jpg"))), 2)
 
+    def test_listener_gets_every_saved_row_with_its_time(self):
+        with tempfile.TemporaryDirectory() as d:
+            rec, heard = RunRecorder(d, clock=lambda: 2.), []
+            rec.start, rec.listen = 0., heard.append
+            rec.flight(x=1.)
+            rec.event("受阻")
+            rec.close()
+            rec.flight(x=2.)                                # 关了以后没写进去的，也不说给别人听
+            rows = [json.loads(line) for line in (rec.folder / "log.jsonl").read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(rows, heard)
+        self.assertEqual([2., 2.], [row["t"] for row in heard])
+
+    def test_broken_listener_is_dropped_and_the_log_goes_on(self):
+        with tempfile.TemporaryDirectory() as d:
+            rec, calls = RunRecorder(d), []
+
+            def broken(row):
+                calls.append(row)
+                raise ValueError("坏了")
+            rec.listen = broken
+            with self.assertLogs("src.kibo.run_recorder", "WARNING"):
+                rec.event("甲")
+            rec.event("乙")
+            rec.close()
+            self.assertEqual(2, len((rec.folder / "log.jsonl").read_text(encoding="utf-8").splitlines()))
+        self.assertEqual(1, len(calls))
+
 
 if __name__ == "__main__":
     unittest.main()

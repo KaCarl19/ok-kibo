@@ -469,9 +469,10 @@ class MountTests(unittest.TestCase):
     def test_bad_params_are_not_overwritten(self):
         path = self.root / "params.json"
         path.write_text("[", "utf-8")
-        with self.assertRaises(ValueError):
+        with self.assertLogs("src.kibo.mounts", "WARNING"):
             m.save_params(self.root, "上", m.DEFAULTS)
-        self.assertEqual(path.read_text("utf-8"), "[")
+        kept, = self.root.glob("params.broken-*.json")
+        self.assertEqual(("[", {"上": m.DEFAULTS}), (kept.read_text("utf-8"), m.read_params(self.root)), "坏的收到一边，新量的照存")
 
     def test_two_completed_mounts_keep_independent_fits_and_probe_timing(self):
         task = self.task
@@ -534,6 +535,49 @@ class GroundBadgeTests(unittest.TestCase):
         icons = {d: "00" * 32 * 32 * 3 for d in ("上", "右上", "右下")}
         order = [d for _, d, _ in m.profile_order(icons, {}, {"上", "右下"})]
         self.assertEqual(sorted(order), sorted(["上", "右下"]))
+
+
+class WheelMovedTests(unittest.TestCase):
+    """2026-12 中旬游戏改版，整个轮盘往下挪了 64 像素（1080p），上面的页签没动。两种位置都要认得：老服、没更新的还是原来那样。"""
+
+    def wheel(self, down, lit=None):
+        frame, rng = np.zeros((1080, 1920, 3), np.uint8), np.random.default_rng(7)
+        if lit is not None:
+            angle = 45 * m.DIRECTIONS.index(lit) - 90
+            cv2.ellipse(frame, (960, 518 + down), (170, 170), 0, angle - 14, angle + 14, (220, 220, 220), -1)
+        for x, y in ((960, 292 + down), (1198, 518 + down), (960, 745 + down)):
+            frame[y-30:y+30, x-30:x+30] = rng.integers(0, 255, (60, 60, 3), dtype=np.uint8)
+            cv2.circle(frame, (x+54, y-45), 8, (0, 160, 255), 2)
+            frame[y-75:y-65, x+48:x+60] = (60, 200, 40)
+        return frame
+
+    def test_both_places_are_read(self):
+        (old, old_icons), (new, new_icons) = (m.live_slots(self.wheel(down)) for down in (0, 64))
+        self.assertEqual((["上", "右", "下"],) * 2, (list(old), list(new)))
+        for name in old:
+            self.assertAlmostEqual(64 / 1080, new[name].y - old[name].y, places=3)
+            self.assertEqual((old[name].x, old[name].orange, old[name].ground), (new[name].x, new[name].orange, new[name].ground))
+            self.assertLessEqual(m.icon_distance(old_icons[name], new_icons[name]), .027, "同一只，换了位置还认得是它")
+
+    def test_the_lit_sector_in_both_places(self):
+        for down in (0, 64):
+            for name in m.DIRECTIONS:
+                with self.subTest(down=down, name=name):
+                    self.assertEqual(name, m.highlighted(self.wheel(down, name)))
+            self.assertIsNone(m.highlighted(self.wheel(down)))
+
+    def test_a_saved_wheel_may_have_either_place(self):
+        def saved(down, slip=0.):
+            with TemporaryDirectory() as folder:
+                cv2.imwrite(str(Path(folder) / "wheel.png"), self.wheel(round(down * 1080)))
+                rows = [dict(dir="上", x=.5, y=.27 + down + slip, badges=["橙"]), dict(dir="下", x=.5, y=.69 + down, badges=["橙"])]
+                (Path(folder) / "wheel.json").write_text(json.dumps(dict(screen=[1920, 1080], image="wheel.png", slots=rows)), encoding="utf-8")
+                return m.load_wheel(Path(folder))[0]
+        for down in (0., 64 / 1080):
+            self.assertEqual({"上", "下"}, set(saved(down)))
+        for slip in (-.05, .12):
+            with self.assertRaises(ValueError):
+                saved(0., slip)
 
 
 class ReplayMountTest(unittest.TestCase):

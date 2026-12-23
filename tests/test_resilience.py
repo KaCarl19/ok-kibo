@@ -20,6 +20,7 @@ class ResilienceTests(unittest.TestCase):
         self.task.config = {"从第几段开始": 1}
         self.task._skipped = []
         self.task.log_info = Mock()
+        self.task._box_next = float("inf")                  # 不演「退出登录」的框，那个在 test_kicked
         self.task._full_segments = lambda region: [Path("1"), Path("2")]
         self.opt = Mock()
         self.opt.apply.return_value = False
@@ -141,13 +142,29 @@ class ResilienceTests(unittest.TestCase):
         self.task._close_map_ui.assert_called_once()
         self.task.log_info.assert_called_with("连续五次传送失败，暂停跑图", notify=True)
 
-    def test_landing_without_fix_does_not_count_as_transfer_failure(self):
+    def test_landing_without_fix_counts_as_transfer_failure(self):
         from src.tasks.KiboRouteTask import LandingUnlocated
         self.task._transfer_failures = 4
         self.task._teleport_to_start = Mock(side_effect=LandingUnlocated())
         with self.assertRaises(LandingUnlocated):
             self.task._transfer(self.route,Mock())
-        self.assertEqual(self.task._transfer_failures,0)
+        self.assertEqual(self.task._transfer_failures,5)
+
+    def test_repeated_unlocated_landings_recover_then_pause(self):
+        from src.tasks.KiboRouteTask import LandingUnlocated
+        self.task._full_segments = lambda r: [Path(str(i)) for i in range(9)]
+        self.task._last_transfer = ("fls", 1, 1)
+        self.task._teleport_to_start = Mock(side_effect=LandingUnlocated())
+        self.task._close_map_ui = Mock()
+        self.task.sleep = Mock()
+        self.task._await_world_after_transfer = Mock()
+        state = Mock(return_value=SimpleNamespace(located=False))
+        with patch("src.tasks.KiboRouteTask._alternate_station", return_value=object()):
+            self.assertFalse(self.task._run_full(["fls"], lambda *a:
+                self.task._segment_start(self.route, state), self.opt))
+        self.assertEqual(self.task._teleport_to_start.call_count, 8)
+        self.task._close_map_ui.assert_called_once()
+        self.task.log_info.assert_called_with("连续五次传送失败，暂停跑图", notify=True)
 
     def test_success_resets_count(self):
         run = Mock(side_effect=[RuntimeError(), True, RuntimeError(), RuntimeError()])
@@ -166,13 +183,17 @@ class ResilienceTests(unittest.TestCase):
         self.assertIn("第 2 点（传送失败", self.task._skipped[-1])
         self.assertTrue(self.task._teleport_to_start.call_args.kwargs["force"])
 
-    def test_config_and_user_stop_propagate_without_retry(self):
-        for exc in (ValueError("配置错误"), TaskDisabledException()):
-            self.task._teleport_to_start = Mock(side_effect=exc)
-            with self.assertRaises(type(exc)):
-                self.task._run_full(["fls"], lambda *a: self.task._segment_start(self.route, Mock()), self.opt)
-            self.task._teleport_to_start.assert_called_once()
-            self.assertFalse(self.task._skipped)
+    def test_user_stop_ends_it_and_a_bad_segment_is_skipped_without_retry(self):
+        def run(error):
+            self.task._teleport_to_start = Mock(side_effect=error)
+            return self.task._run_full(["fls"], lambda *a: self.task._segment_start(self.route, Mock()), self.opt)
+        with self.assertRaises(TaskDisabledException):
+            run(TaskDisabledException())
+        self.task._teleport_to_start.assert_called_once()
+        self.assertFalse(self.task._skipped)
+        run(ValueError("这一段的文件写坏了"))
+        self.assertEqual(self.task._teleport_to_start.call_count, len(self.task._skipped))       # 有几段就跳过几段，没有哪段试第二次
+        self.assertTrue(self.task._skipped)
 
     def test_escape_requires_new_map_title_each_time(self):
         self.task.next_frame = Mock(return_value=np.zeros((100, 200, 3)))

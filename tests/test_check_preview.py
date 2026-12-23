@@ -11,8 +11,8 @@ class PreviewTests(unittest.TestCase):
         self.preview = dict(tagName=self.beta, isLatest=False, isDraft=True, isPrerelease=True, assets=[])
         self.latest = dict(tagName=self.base, isLatest=True, isDraft=False, isPrerelease=False, assets=[])
         self.indexes = {}
+        self.preview["assets"] += [dict(name="ok-kibo-setup-1.0.9-beta.1.exe"), dict(name="ok-kibo-portable-1.0.9-beta.1.7z")]
         for p in ("China", "Global"):
-            self.preview["assets"].append(dict(name=f"ok-kibo-win32-{p}-1.0.9-beta.1.7z"))
             full = f"ok-kibo-win32-{p}-full-1.0.8.zip"
             self.latest["assets"].append(dict(name=full))
             self.indexes[p] = dict(version=self.base, full=dict(file=full))
@@ -25,6 +25,16 @@ class PreviewTests(unittest.TestCase):
 
     def test_no_update_assets(self):
         self.preview["assets"].append(dict(name="index.json"))
+        self.assertRaises(ValueError, self.verify)
+
+    def test_both_files_required(self):
+        both = self.preview["assets"]
+        for left in both:
+            self.preview["assets"] = [left]
+            self.assertRaises(ValueError, self.verify)
+        self.preview["assets"] = both[::-1]                 # 谁先传上去都行
+        self.verify()
+        self.preview["assets"] = [both[0], dict(name="ok-kibo-portable-1.0.9-beta.2.7z")]
         self.assertRaises(ValueError, self.verify)
 
     def test_latest_flags_required(self):

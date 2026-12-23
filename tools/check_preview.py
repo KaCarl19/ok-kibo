@@ -1,4 +1,4 @@
-"""只读检查本地保存的 gh release view 元数据和 China/Global 最新索引。"""
+"""只读检查本地保存的 gh release view 元数据和 China/Global 最新索引。测试版放两个文件：安装程序和便携包。"""
 import argparse
 import json
 from pathlib import Path
@@ -18,9 +18,8 @@ def check(preview, latest, indexes, expected, stable):
         raise ValueError("正式版 Latest 已改变")
     names = [a["name"] for a in preview["assets"]]
     profiles = ("China", "Global")
-    wanted = {f"ok-kibo-win32-{profile}-{expected[1:]}.7z" for profile in profiles}
-    if len(names) != len(wanted) or set(names) != wanted:
-        raise ValueError("测试版应仅含两个对应版本的便携包")
+    if sorted(names) != [f"ok-kibo-portable-{expected[1:]}.7z", f"ok-kibo-setup-{expected[1:]}.exe"]:
+        raise ValueError("测试版应该正好两个文件：对应版本的安装程序和便携包")
     stable_files = {a["name"] for a in latest["assets"]}
     for profile in profiles:
         index = indexes[profile]

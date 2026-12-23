@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 from src.kibo.apmap_client import parse_state
-from src.kibo.camera import turn_steps
+from src.kibo.camera import pieces
 from src.kibo.records import RecordBook
 from src.kibo.route import Route, Waypoint, angle_diff, bearing, steer
 
@@ -110,10 +110,13 @@ class RecordTest(unittest.TestCase):
 
 
 class CameraTest(unittest.TestCase):
-    def test_turn_steps(self):
-        self.assertEqual(sum(turn_steps(90, 8)), 720)
-        self.assertTrue(all(abs(s) <= 120 for s in turn_steps(-90, 8)))
-        self.assertEqual(turn_steps(0, 8), [])
+    def test_turns_are_pushed_in_small_pieces(self):
+        """拆开推，每一下真转多少的出入才平均得掉；大转弯最多拆 12 下，不能慢。"""
+        for dx, dy, count in ((100, 0, 5), (-100, 0, 5), (7, 0, 1), (0, -865, 12), (1125, 0, 12), (-2250, 31, 12), (0, 0, 0)):
+            with self.subTest(dx=dx, dy=dy):
+                got = pieces(dx, dy)
+                self.assertEqual((count, dx, dy), (len(got), sum(x for x, _ in got), sum(y for _, y in got)))
+                self.assertLessEqual(max((abs(x) for x, _ in got), default=0) - min((abs(x) for x, _ in got), default=0), 1)
 
 
 
@@ -185,6 +188,113 @@ class ClimbGainTests(unittest.TestCase):
             f.learn_touchdown(20., 200.)
         self.assertEqual(f.climb_gain, 3.)
 
+class ObservationTests(unittest.TestCase):
+    def test_frame_read_outside_record_lock_and_revisit_saves_no_image(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock, patch
+        import numpy as np
+        from src.kibo.apmap_client import MapState
+        from src.kibo.records import _FILE_LOCK
+        from src.tasks.KiboRouteTask import KiboRouteTask
+
+        class Task:
+            @property
+            def frame(self):
+                if _FILE_LOCK.locked():
+                    raise AssertionError("持有记录簿文件锁时读取了任务帧")
+                return np.zeros((16, 20, 3), dtype=np.uint8)
+
+        with tempfile.TemporaryDirectory() as folder, patch("src.kibo.kibo_marks.KiboMarks.shared") as shared:
+            book = RecordBook(Path(folder) / "book.jsonl")
+            book.add("fls", 0, 0, None, "map_minimap", mark_id="a")
+            shared.return_value.clock.return_value = 100
+            shared.return_value.marks.return_value = [
+                dict(id=k, x=x, y=0, last=99, precise_hits=2) for k, x in (("a", 0), ("b", 300))]
+            state = MapState("fls", 0, 0, 0, 1, True, .5, None, 100)
+            for route in ("首次", "重见"):
+                task = Task()
+                task.book, task.config, task.log_info = book, {}, Mock()
+                KiboRouteTask._check_kibo(task, state, SimpleNamespace(name=route))
+                images = set((Path(folder) / "kibo_screenshots").glob("*.jpg"))
+                self.assertEqual(len(images), 2)
+                self.assertEqual(images, {Path(row.screenshot) for row in book.all()})
+
+    def test_loss_frame_propagates_task_cancellation(self):
+        from unittest.mock import Mock
+        from ok.task.exceptions import TaskDisabledException
+        from src.kibo.run_recorder import RunRecorder
+
+        with tempfile.TemporaryDirectory() as folder:
+            recorder = RunRecorder(folder)
+            try:
+                cancelled = Mock(side_effect=TaskDisabledException)
+                recorder.loss_sample(0, True, cancelled)
+                recorder.loss_sample(1, False, cancelled)
+                with self.assertRaises(TaskDisabledException):
+                    recorder.loss_sample(4, False, cancelled)
+            finally:
+                recorder.close()
+
+    def test_duplicate_never_requests_capture(self):
+        from unittest.mock import Mock
+        with tempfile.TemporaryDirectory() as folder:
+            book = RecordBook(Path(folder) / "book.jsonl")
+            capture = Mock(return_value="saved.jpg")
+            book.add("fls", 1, 1, None, "map_minimap", mark_id="a")
+            added = book.add("fls", 1, 1, "第一次", "apmap_notice", mark_id="a", screenshot_factory=capture)
+            self.assertEqual(added.screenshot, "saved.jpg")
+            self.assertIsNone(book.add("fls", 1, 1, "重见", "apmap_notice", mark_id="a",
+                                       screenshot_factory=capture))
+            capture.assert_called_once_with()
+            self.assertEqual(len(book.all()), 1)
+            book.add("fls", 800, 800, "新建", "apmap_notice", mark_id="b", screenshot_factory=capture)
+            self.assertEqual(capture.call_count, 2)
+            book.add("fls", 1800, 1800, None, "map_minimap", mark_id="c", screenshot="old.jpg")
+            book.add("fls", 1800, 1800, "补路线", "apmap_notice", mark_id="c", screenshot_factory=capture)
+            self.assertEqual(capture.call_count, 2)
+
+    def test_lost_map_crops_require_continuous_observation_and_are_bounded(self):
+        from unittest.mock import Mock
+        import numpy as np
+        from src.kibo.run_recorder import RunRecorder
+        frame = np.zeros((720, 1280, 3), np.uint8)
+        get_frame = Mock(return_value=frame)
+        with tempfile.TemporaryDirectory() as folder:
+            recorder = RunRecorder(folder)
+            try:
+                for t in range(8):
+                    recorder.loss_sample(t, False, get_frame)
+                recorder.loss_sample(8, True, get_frame)
+                recorder.loss_sample(9, False, get_frame)
+                recorder.loss_sample(13, False, get_frame)
+                get_frame.assert_called_once_with()  # 9→13 放平镜头的间隔仍算连续
+                for t in (15, 19):
+                    recorder.loss_sample(t, False, get_frame)
+                self.assertEqual(get_frame.call_count, 3)
+                recorder.loss_sample(20, True, get_frame)
+                for t in (21, 27, 33.1, 37, 41):
+                    recorder.loss_sample(t, False, get_frame)
+                self.assertEqual(get_frame.call_count, 4)  # 6 秒保留，超过 6 秒解除，等重新定位
+                for t in range(42, 140):
+                    recorder.loss_sample(t, t % 14 == 0, get_frame)
+                self.assertEqual(get_frame.call_count, 12)
+                self.assertEqual(len(list(recorder.folder.glob("loss_map_*.jpg"))), 12)
+            finally:
+                recorder.close()
+
+    def test_notice_logs_only_current_batch_evidence(self):
+        from unittest.mock import Mock
+        from src.kibo.map_service import MapService
+        svc = Mock(generation=1)
+        for edge, precise, confirmed, expected in (
+                (None, [], [], "本帧无可信定位"), (True, [], [], "仅边缘方向"),
+                (None, [1], [], "候选待核"), (None, [1], [1], "有坐标，精确确认")):
+            svc.apply_sightings.return_value = confirmed
+            with self.assertLogs("ok", level="INFO") as logs:
+                MapService._kibo_batch(svc, 1, 0, edge, precise, True)
+            self.assertIn(expected, logs.output[0])
+
+
 class AutoRecordTests(unittest.TestCase):
     def test_eligible_marks_recorded_once_with_image(self):
         from unittest.mock import Mock, patch
@@ -210,7 +320,7 @@ class AutoRecordTests(unittest.TestCase):
             self.assertEqual(task._kibo_recorded, {0, 1})
             self.assertEqual(task.book.add.call_count, 2)
             for call in task.book.add.call_args_list:
-                path = Path(call.kwargs["screenshot"])
+                path = Path(call.kwargs["screenshot_factory"]())
                 self.assertEqual(cv2.imdecode(np.fromfile(path, np.uint8), 1).shape, (16, 20, 3))
 
     def test_near_miss_logs_only_and_is_throttled(self):

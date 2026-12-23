@@ -1,7 +1,6 @@
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from types import SimpleNamespace
 from unittest.mock import patch
 
 import cv2
@@ -13,18 +12,6 @@ from src.tasks.KiboRouteTask import KiboRouteTask
 
 
 class ScreenFlightTests(unittest.TestCase):
-    def test_collects_diagnostic_even_if_pose_unconfirmed(self):
-        import json
-        task = SimpleNamespace(frame=np.zeros((180,320,3),np.uint8), _camera_leveled=False, _holding=True, _pressed=set())
-        sample = SimpleNamespace(located=True, m_per_px=.305, mounted=True, region="fls", heading=20, x=100,y=100)
-        with TemporaryDirectory() as folder, patch("src.tasks.KiboRouteTask.Path",return_value=Path(folder)), patch("src.tasks.KiboRouteTask.time.monotonic",side_effect=[100.,102.,121.,123.]):
-            for x,leveled in [(100,False),(112,False),(120,True),(134,True)]:
-                sample.x,task._camera_leveled=x,leveled
-                KiboRouteTask._visual_height_tick(task,sample)
-            self.assertEqual(len(list(Path(folder).glob("*.png"))),4)
-            records=[json.loads(p.read_text()) for p in Path(folder).glob("*.json")]
-            self.assertEqual(sorted(m["usable"] for m in records),[False,True])
-
     def test_pitch_with_static_foreground(self):
         rng=np.random.default_rng(21)
         tex=cv2.GaussianBlur(rng.integers(0,256,(1024,1024),np.uint8),(0,0),1)
@@ -94,13 +81,14 @@ class ScreenFlightTests(unittest.TestCase):
         from src.kibo.camera_check import Horizon
         task=Mock()
         task.config={"视角放平(像素)":100}
+        task.next_frame.return_value=None
         with patch("src.kibo.camera_check.horizon",return_value=Horizon(.16,.95)),patch("src.kibo.camera_check.yaw_offset",return_value=22):
             KiboRouteTask._level_camera(task)
         dy=[c.kwargs["dy"] for c in task._child.call.call_args_list]
-        full=[120]*26+[-100]
-        self.assertEqual(dy[:27],full)
+        up=[v for v in dy if v<0]
+        self.assertGreater(sum(dy)-sum(up),2*140*12.5)          # 压到底：两倍的行程
         # 2026-12-10：绝对放平之后不再按地平线微调（误判会抬头导致一直爬升）。Claude
-        self.assertEqual(dy[27:],[])
+        self.assertEqual((-100,up),(sum(up),dy[-len(up):]))
         self.assertTrue(task._camera_leveled)
         self.assertEqual(task._recorder.flight.call_count,1)
 

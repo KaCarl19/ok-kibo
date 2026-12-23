@@ -200,7 +200,7 @@ class CruiseTests(unittest.TestCase):
                                  _refresh_reference=lambda:ref,_in_navigation=True,_child=None,
                                  _force_release=Mock(),_pressed={"ctrl"},_holding=True,
                                  _game_front=lambda:True,config={"允许处理氪金相关画面":enabled},
-                                 _checking_refresh=False,executor=Mock(),click=Mock(),
+                                 _checking_refresh=False,executor=Mock(),click=Mock(),_box_next=float("inf"),
                                  next_frame=Mock(side_effect=[ref,ref,world,world]))
             service=Mock()
             from src.kibo.map_service import MapService
@@ -211,4 +211,5 @@ class CruiseTests(unittest.TestCase):
             task._force_release.assert_any_call("ctrl")
             self.assertFalse(task._holding)
             self.assertEqual([c.args[0] for c in service.set_flight_status.call_args_list],
-                             ["4 点刷新弹窗，请点一下关闭",""])
+                             ["4 点刷新已暂停，请依次关闭月卡和奖励提示，返回大世界",""])
+            self.assertEqual(task.next_frame.call_count, 4)

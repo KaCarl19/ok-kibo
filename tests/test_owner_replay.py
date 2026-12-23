@@ -212,24 +212,42 @@ class OwnerReplayTest(unittest.TestCase):
 
 
 class OwnerPitchTest(unittest.TestCase):
-    def test_horizon_to_pixels(self):
-        from src.tasks.KiboRouteTask import horizon_pitch_px
-        self.assertEqual(horizon_pitch_px(.5), 0)
-        self.assertEqual(horizon_pitch_px(.375), 98)
-        self.assertLess(horizon_pitch_px(.6), 0)
-
-    def test_cruise_camera_skips_down_correction_when_owner_pitched(self):
+    def test_cruise_camera_skips_correction_after_replay_flat(self):
         from types import SimpleNamespace
         from unittest.mock import patch
         from src.tasks.KiboRouteTask import KiboRouteTask
         import time
-        task = SimpleNamespace(_owner_pitch_px=98, _holding=True, _last_full_level=time.monotonic(),
+        task = SimpleNamespace(_owner_replay=True, _owner_pitch_px=0, _holding=True, _last_full_level=time.monotonic(),
                                next_frame=Mock(), _level_camera=Mock(), _pressed=set())
         with patch("src.tasks.KiboRouteTask._flight_settings", return_value={"视角放平(像素)": 1100}):
             KiboRouteTask._cruise_camera(task)
         task.next_frame.assert_not_called()
         task._level_camera.assert_not_called()
 
+
+    def test_segment_mount_levels_once(self):
+        from src.tasks.KiboRouteTask import KiboRouteTask
+        for mounted, mode in ((True, "长按空格"), (False, "长按空格"), (False, "连续跳跃")):
+            task = Mock(config={"骑乘方式": mode})
+            def mount():
+                if mode == "长按空格":
+                    task._level_camera()
+                return True
+            task._mount.side_effect = mount
+            KiboRouteTask._segment_mount(task, Mock(), mounted, True)
+            task._level_camera.assert_called_once()
+            self.assertEqual(task._mount.call_count, int(not mounted))
+
+    def test_replay_level_resets_timer(self):
+        from unittest.mock import patch
+        from src.tasks.KiboRouteTask import KiboRouteTask
+        task = Mock(_owner_replay=True, _holding=False, config={}, _debug=None, _recorder=None, next_frame=lambda: None)
+        with (patch("src.tasks.KiboRouteTask._flight_settings", return_value={"视角放平(像素)": 1100}),
+              patch("src.kibo.camera_check.horizon"),
+              patch("src.kibo.camera_check.yaw_offset", return_value=None),
+              patch("time.monotonic", return_value=100)):
+            KiboRouteTask._level_camera(task)
+        self.assertEqual(task._last_full_level, 100)
 
 class OwnerHeightTest(unittest.TestCase):
     def test_owner_height_window_and_lift(self):

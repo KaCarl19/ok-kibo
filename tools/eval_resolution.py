@@ -16,7 +16,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "apmap")]
-from bsm import kibo_screen, special_kibo
+from bsm import special_kibo
 from bsm.calibrate import crop_roi, prior_circle, roi_bounds
 from bsm.heading import estimate_heading
 from bsm.imageio import atomic_write, imread_any
@@ -349,7 +349,7 @@ def marker_eval(paths, labels=None):
             raise ValueError("清单中有不可读帧")
         source = dimensions(frame.shape[1::-1])
         base = resize(frame, BASE)
-        reference = kibo_screen.marker(base, template, minimap_circle=prior_circle(*BASE))
+        reference = screen_marker.marker(base, template, minimap_circle=prior_circle(*BASE))
         if labels is not None:
             labels.append({"frame": path.relative_to(RUNS).as_posix(), "source": source,
                            "positive_1080p": reference is not None, "compared": {}})

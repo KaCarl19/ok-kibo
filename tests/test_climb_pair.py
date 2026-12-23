@@ -51,12 +51,13 @@ class ClimbPairTests(unittest.TestCase):
         self.assertEqual(result["k_forward"], "不足")
         self.assertEqual(result["paired_sd"], "不足")
 
-    def run_experiment(self, folder, *, bad_second_b=False, interrupt=False, miss_return=False):
+    def run_experiment(self, folder, *, bad_second_b=False, interrupt=False, miss_return=False, offset=0.):
         task = Mock()
         task.config = {SENSITIVITY: 10, "前进键": "w"}
         task._child = None
         task._holding = False
         task._last_takeoff_method = "双击"
+        task._align_mount_camera.return_value = offset
         task._tap_interrupted = None
         task._landed.return_value = True
         task._in_combat.return_value = False
@@ -113,6 +114,12 @@ class ClimbPairTests(unittest.TestCase):
                 KiboRouteTask._climb_pair(task, nav, s)
         self.assertFalse(task._holding)
         return json.loads(path.read_text(encoding="utf8")), task
+
+    def test_unknown_camera_offset_uses_arrow(self):
+        with TemporaryDirectory() as tmp:
+            result, task = self.run_experiment(tmp, offset=None)
+        self.assertTrue(all(r["valid"] for r in result["samples"]))
+        self.assertEqual(sum(abs(c.args[0]) == 1800 for c in task._pixels.call_args_list), 4)
 
     def test_actions_roundtrips_and_result(self):
         with TemporaryDirectory() as tmp:

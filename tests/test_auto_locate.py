@@ -66,6 +66,24 @@ class EnsureLocatedTests(unittest.TestCase):
         self.assertFalse(task._ensure_located(state, first_wait=0, retry_wait=0, required=False))
         self.assertEqual(log[-1], "小地图认不出当前位置，改为打开地图直接传送到起点")
 
+    def test_another_map_is_open_goes_straight_to_the_teleport(self):
+        """2026-12-22 实跑：人卡在新芽，要飞弗利斯。原来在原地挪三次、白等一分多钟才去传送。"""
+        task, state, log, keys = self.make([False])
+        task._map_region = lambda: "xysg"
+        self.assertFalse(task._ensure_located(state, first_wait=0, retry_wait=0, required=False, going_to="fls"))
+        self.assertEqual(keys, ["m", "close"])
+        self.assertEqual(task._cross_target, "fls")
+        self.assertIn("新芽山谷", log[-1])
+
+    def test_right_map_but_unreadable_spot_teleports_without_wandering(self):
+        for shown in ("fls", None):
+            task, state, log, keys = self.make([False])
+            task._map_region = lambda shown=shown: shown
+            self.assertFalse(task._ensure_located(state, first_wait=0, retry_wait=0, required=False, going_to="fls"))
+            self.assertEqual(keys, ["m", "close"])
+            self.assertIsNone(vars(task).get("_cross_target"))
+            self.assertEqual(log[-1], "小地图认不出当前位置，改为打开地图直接传送到起点")
+
     def test_last_known_region_from_recordings(self):
         import json, tempfile
         from pathlib import Path
@@ -144,6 +162,18 @@ class StuckEscapeTests(unittest.TestCase):
 
 
 class StaleFixTests(unittest.TestCase):
+    def test_same_source_frame_keeps_stamp_between_queries(self):
+        import time
+        from src.kibo import map_service as ms
+        service = ms.MapService(marks=types.SimpleNamespace(version=0, ensure_day=lambda: None))
+        fix = types.SimpleNamespace(region="fls", x=1, y=2, score=.9)
+        captured = time.time() - .1
+        for _ in range(2):
+            service._apply("frame", (service.generation, fix, "已定位", 0, 8, 90., captured, False))
+            self.assertEqual(service.state().fix_at, captured)
+        service._apply("frame", (service.generation, None, "定位中", 0, 8, None))
+        self.assertIsNone(service.state().fix_at)
+
     def test_old_fix_is_not_located(self):
         import time
         from src.kibo import map_service as ms

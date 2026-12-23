@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock
 
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QEvent, QPoint, Qt
 from PySide6.QtGui import QColor, QIcon, QPixmap
 from PySide6.QtWidgets import QApplication, QPushButton, QWidget
 
@@ -53,7 +53,9 @@ class MascotTests(unittest.TestCase):
         canvas.resize(360, 260)
         tab = SimpleNamespace(executor=None)
         pet = Mascot(canvas, tab, root)
+        self.addCleanup(self.app.sendPostedEvents, None, QEvent.DeferredDelete)
         self.addCleanup(canvas.deleteLater)
+        self.addCleanup(canvas.close)
         return canvas, tab, pet
 
     def test_art_and_mouse_passthrough(self):
@@ -97,6 +99,9 @@ class MascotTests(unittest.TestCase):
         from ok.ui.qt.kit import Button
         old = Button("今日特殊奇波 0 只")
         decorated = MapButton(old.text(), "kibo_butterfly")
+        self.addCleanup(self.app.sendPostedEvents, None, QEvent.DeferredDelete)
+        self.addCleanup(old.deleteLater)
+        self.addCleanup(decorated.deleteLater)
         for label in (old.text(), "今日特殊奇波 12 只（另有 2 处疑似未显示）"):
             old.setText(label)
             decorated.setText(label)

@@ -7,6 +7,146 @@ from src.kibo.map_service import MapService, load_apmap
 
 
 class ChildCaptureTests(unittest.TestCase):
+    def test_child_capture_uses_current_session_registration_when_checkout_has_junction(self):
+        from pathlib import Path
+        from src.kibo import map_service
+
+        roots = {
+            str(Path.cwd()): {"session": 36, "port": 60023},
+            str(map_service.APMAP_DIR.parent): {"session": 33, "port": 63601},
+        }
+        with (patch("ok.child_session.win_api.child_session_id", return_value=36),
+              patch("ok.child_session.protocol.agent_file", side_effect=lambda root: root),
+              patch("ok.child_session.protocol.read_json", side_effect=lambda path: roots.get(path))):
+            self.assertEqual(map_service._child_project_dir(), str(Path.cwd()))
+
+    def test_no_picture_is_asked_for_while_the_game_is_being_opened(self):
+        """开游戏那一会儿，助手看的是启动器窗口，画面不动就好几秒才有一张：别处要走一张，那边就等不到了。"""
+        from src.kibo import game_launcher, map_service
+        client = Mock()
+        with patch("ok.child_session.client.AgentClient", return_value=client), patch.object(map_service, "_child_project_dir", return_value="x"):
+            eye = map_service.child_capture()
+        with game_launcher.LOCK:
+            self.assertIsNone(eye.read_frame())
+        client.frame.assert_not_called()
+        self.assertIs(client.frame.return_value, eye.read_frame())
+
+    def test_the_latest_picture_is_kept_for_whoever_asks(self):
+        """AI 问停在哪一屏时看的就是它。画面不动时没有新的一张，手里那张还是现在的样子；助手断了、好一会儿没去要过的，不能再当成现在的。"""
+        from ok.child_session.protocol import AgentError
+        from src.kibo import map_service
+        client, clock = Mock(), [100.]
+        with patch("ok.child_session.client.AgentClient", return_value=client), patch.object(map_service, "_child_project_dir", return_value="x"), \
+                patch.object(map_service, "_seen", (None, 0., 0.)), patch.object(map_service.time, "monotonic", lambda: clock[0]), patch.object(map_service.helpers_alive, "KEEPER"):
+            eye = map_service.child_capture()
+            self.assertIsNone(map_service.latest())
+            client.frame.return_value = "甲"
+            self.assertEqual("甲", eye.read_frame())
+            client.frame.return_value = None
+            for _ in range(3):
+                clock[0] += 9
+                self.assertIsNone(eye.read_frame())
+                self.assertEqual("甲", map_service.latest())
+            clock[0] += 11
+            self.assertIsNone(map_service.latest())
+            eye.read_frame()
+            client.frame.side_effect = AgentError("断了")
+            with self.assertRaises(AgentError):
+                eye.read_frame()
+            self.assertIsNone(map_service.latest())
+            method = Mock(get_frame=Mock(side_effect=["乙", None, RuntimeError("截不到"), "丙"]))
+            desk = map_service.desktop_capture(Mock(), source=lambda: method)
+            got = [(desk.read_frame(), map_service.latest()) for _ in range(4)]
+            self.assertEqual([("乙", "乙"), (None, "乙"), (None, None), ("丙", "丙")], got)
+            gone = [method, None]
+            desk = map_service.desktop_capture(Mock(), source=lambda: gone.pop(0) if gone else None)
+            desk.read_frame()                                                 # 游戏关掉了：最后那张不是现在的样子
+            self.assertIsNone(map_service.latest())
+
+    def test_whoever_got_the_newer_picture(self):
+        """跑图和定位各要各的画面，一张只给一边。问最后那张是什么样，取两边里晚的那张；画面没变、又去要过一次的，不算更晚。"""
+        from src.kibo import map_service
+        client, clock = Mock(), [100.]
+        task = lambda frame, at: Mock(_last_frame=frame, _last_frame_time=at)
+        with patch("ok.child_session.client.AgentClient", return_value=client), patch.object(map_service, "_child_project_dir", return_value="x"), \
+                patch.object(map_service, "_seen", (None, 0., 0.)), patch.object(map_service.time, "time", lambda: clock[0]):
+            eye = map_service.child_capture()
+            self.assertEqual("跑图的", map_service.newest(task("跑图的", 50.)))
+            self.assertIsNone(map_service.newest(task(None, 0.)))
+            client.frame.return_value = "定位的"
+            eye.read_frame()
+            client.frame.return_value = None
+            clock[0] = 300.
+            eye.read_frame()
+            self.assertEqual(["定位的", "跑图的", "定位的"], [map_service.newest(task(*one)) for one in (("跑图的", 99.), ("跑图的", 101.), (None, 0.))])
+
+    def test_child_capture_falls_back_to_host_path_when_no_current_registration(self):
+        from pathlib import Path
+        from src.kibo import map_service
+
+        with (patch("ok.child_session.win_api.child_session_id", return_value=36),
+              patch("ok.child_session.protocol.agent_file", side_effect=lambda root: root),
+              patch("ok.child_session.protocol.read_json", return_value=None)):
+            self.assertEqual(map_service._child_project_dir(), str(Path.cwd()))
+
+    def test_daily_marking_only_starts_in_existing_child_session(self):
+        service = MapService(Mock())
+        with patch("src.kibo.map_service.uses_child_session",return_value=False), \
+                patch("src.kibo.map_service.load_apmap") as loader:
+            service.start(native_only=True)
+            self.assertIsNone(service.worker)
+            loader.assert_not_called()
+            self.assertIn("已停止",service.status)
+
+    def test_native_marking_restart_and_device_switch_never_create_desktop_capture(self):
+        app = load_apmap()
+        for restart in (False,True):
+            service = MapService(Mock())
+            with self.subTest(restart=restart), patch.object(app.LiveWorker,"start") as started, \
+                    patch("src.kibo.map_service.uses_child_session",return_value=True) as source, \
+                    patch("src.kibo.map_service.child_capture") as capture:
+                service.start(native_only=True)
+                self.assertIs(service.worker.capture_factory, capture)
+                service.worker.sweep_active.set()
+                old = service.worker
+                service.restart_requested = True
+                service.poll()
+                self.assertIsNot(old, service.worker)
+                self.assertTrue(old.stop.is_set())
+                self.assertIs(service.worker.capture_factory, capture)
+                self.assertTrue(service.worker.sweep_active.is_set())
+                old = service.worker
+                source.return_value = False
+                service.restart_requested = restart
+                service.poll()
+                self.assertIsNone(service.worker)
+                self.assertTrue(old.stop.is_set())
+                self.assertIn("已停止",service.status)
+                self.assertEqual(started.call_count,2)
+                capture.assert_not_called()
+
+    def test_only_recent_same_generation_detail_defers_replay_loss_restart(self):
+        from src.kibo.route import Navigator
+        service = MapService(Mock())
+        service.worker = Mock()
+        service._locator_region = "fls"
+        nav = Navigator.__new__(Navigator)
+        nav.owner_replay = True
+        nav.recent_route_detail = service.recent_route_detail
+        with patch("src.kibo.map_service.time.perf_counter", return_value=100):
+            service.worker.route_detail = service.generation, 99.
+            self.assertFalse(nav._lost_restart_due(12))
+            self.assertTrue(nav._lost_restart_due(18))
+            nav.owner_replay = False
+            self.assertTrue(nav._lost_restart_due(5))
+            nav.owner_replay = True
+            for signal in (None, (service.generation - 1, 100.), (service.generation, 98.)):
+                service.worker.route_detail = signal
+                self.assertTrue(nav._lost_restart_due(12))
+            service.worker.route_detail = service.generation, 99.
+            service._locator_region = None
+            self.assertTrue(nav._lost_restart_due(12))
+
     def test_route_scope_survives_restarts_and_ignores_late_old_frames(self):
         from types import SimpleNamespace
         from src.kibo.route import Route, Waypoint

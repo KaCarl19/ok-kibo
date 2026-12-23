@@ -74,6 +74,7 @@ mirrorchyan-cdk.txt
 user_data/
 .venv/
 ai/
+!/src/kibo/ai/
 .venv312/
 .venv_store/
 .convenv/
@@ -89,3 +90,7 @@ models/height/
 
 # 宣传素材（视频/图片）只留本地
 dist_promo/
+.venv-spatial/
+third_party/
+models/spatial/
+.agents/WORKBOARD.md

@@ -12,7 +12,7 @@ from src.kibo.planner import flight_edge_check, safe_drawing
 from src.kibo.route import Route, Waypoint, avoid_field_obstacles
 
 
-from route_avoid_cloud import in_cloud  # noqa: E402  同目录工具
+from tools.route_avoid_cloud import in_cloud  # noqa: E402  写全名，单独导入本文件时也找得到
 
 from src.kibo.player_replay import assign_actions, nearest, owner_actions  # noqa: E402  与「回放我的录制」同一套
 

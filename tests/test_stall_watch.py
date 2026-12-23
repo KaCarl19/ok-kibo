@@ -1,0 +1,135 @@
+"""看门狗：没有进展时只触发一次，暂停不计时。"""
+
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
+from unittest.mock import Mock
+
+from src.kibo.stall_watch import MESSAGE, StallWatch
+
+
+class StallWatchTest(unittest.TestCase):
+    def make(self, **kwargs):
+        self.now, self.hits = 0.0, []
+        return StallWatch(self.hits.append, clock=lambda: self.now, limit=180, **kwargs)
+
+    def test_fires_once_after_the_limit(self) -> None:
+        watch = self.make()
+        self.now = 179
+        self.assertFalse(watch.check())
+        self.now = 181
+        self.assertTrue(watch.check())
+        self.now = 500
+        self.assertFalse(watch.check())
+        self.assertEqual(self.hits, [181])
+
+    def test_beat_restarts_the_count(self) -> None:
+        watch = self.make()
+        self.now = 170
+        watch.beat()
+        self.now = 340
+        self.assertFalse(watch.check())
+        self.now = 351
+        self.assertTrue(watch.check())
+
+    def test_pause_does_not_count(self) -> None:
+        state = {"paused": True}
+        watch = self.make(paused=lambda: state["paused"])
+        self.now = 1000
+        self.assertFalse(watch.check())
+        state["paused"] = False
+        self.now = 1100
+        self.assertFalse(watch.check())
+        self.now = 1181
+        self.assertTrue(watch.check())
+
+    def test_repeated_status_and_noisy_or_missing_fixes_cannot_hide_stall(self):
+        watch = self.make()
+        watch.travel("xysg", 10, 8, .25)
+        for self.now in range(1, 180):
+            watch.beat()
+            watch.travel("xysg", 10 + self.now % 8, 8, .25)
+            watch.travel("xysg", float("nan"), 8, .25)
+            watch.travel(None, None, None, None)
+            self.assertFalse(watch.check())
+        self.now = 180
+        self.assertTrue(watch.check())
+        self.assertIn("位移", watch.reason)
+        self.assertEqual(self.hits, [180])
+
+    def test_motion_rest_and_new_region_each_require_a_new_anchor(self):
+        watch = self.make()
+        for self.now, region, x in ((0, "fls", 0), (170, "fls", 8), (340, "xysg", 8)):
+            watch.travel(region, x, 8, .25)
+            self.assertFalse(watch.check())
+        watch.rest()
+        self.now = 520
+        watch.beat()
+        self.assertFalse(watch.check())
+        self.now = 700
+        self.assertTrue(watch.check())
+        self.assertIn("线程", watch.reason)
+
+    def test_pause_failure_does_not_kill_monitor(self):
+        watch = self.make(paused=Mock(side_effect=[RuntimeError(), False]))
+        with self.assertLogs("src.kibo.stall_watch", level="ERROR"):
+            self.assertFalse(watch.check())
+        self.now = 180
+        self.assertTrue(watch.check())
+
+    def test_concurrent_timeout_is_delivered_once(self):
+        watch = self.make()
+        self.now = 182
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            hits = list(pool.map(lambda _: watch.check(), range(64)))
+        self.assertEqual(sum(hits), 1)
+        self.assertEqual(self.hits, [182])
+
+    def test_stop_during_pause_probe_prevents_stale_timeout(self):
+        entered, resume = Event(), Event()
+
+        def paused():
+            entered.set()
+            resume.wait(2)
+            return False
+
+        watch = self.make(paused=paused)
+        self.now = 360
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            result = pool.submit(watch.check)
+            self.assertTrue(entered.wait(1))
+            watch.stop()
+            resume.set()
+            self.assertFalse(result.result(timeout=1))
+        self.assertFalse(self.hits)
+
+    def test_start_and_stop_are_idempotent(self):
+        watch = self.make().start()
+        self.addCleanup(watch.stop)
+        thread = watch._thread
+        self.assertIs(watch.start()._thread, thread)
+        watch.stop()
+        self.assertFalse(thread.is_alive())
+        watch.stop()
+        self.now = 360
+        self.assertFalse(watch.start().check())
+        self.assertFalse(watch._thread.is_alive())
+
+    def test_message_is_plain_chinese(self) -> None:
+        text = MESSAGE.format(seconds=200)
+        self.assertIn("自动松开按键并停止", text)
+        self.assertIn("开始跑图", text)
+
+    def test_route_task_wires_the_watchdog(self) -> None:
+        from pathlib import Path
+
+        source = Path("src/tasks/KiboRouteTask.py").read_text(encoding="utf-8")
+        self.assertIn("KiboRouteTask._on_stall(self, seconds)", source)
+        self.assertIn("self._stall.stop()", source)
+        body = source.split("def _on_stall", 1)[1].split("def log_info", 1)[0]
+        self.assertIn('child.call("release_all")', body)
+        self.assertIn("self.disable()", body)
+
+
+if __name__ == "__main__":
+    unittest.main()

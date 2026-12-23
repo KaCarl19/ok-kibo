@@ -69,6 +69,7 @@ class RouteV4Tests(unittest.TestCase):
         self.assertEqual([c.args for c in task._pixels.call_args_list], [(500,), (350,)])
 
     def test_filled_fan_needs_consistent_inner_rings(self):
+        from src.kibo import boundary  # noqa: F401  （把 apmap 加进 sys.path）
         from src.kibo.camera_check import _filled_fan
         from bsm.locator import CENTER, FRAME_SIZE
         y, x = np.indices(FRAME_SIZE[::-1])

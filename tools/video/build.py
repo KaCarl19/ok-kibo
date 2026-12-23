@@ -23,7 +23,7 @@ from tools.video import edl
 from tools.video.hud import AMBER, DIM, INK, MINT, PAPER, Telemetry, clock, label, render_hud
 
 W, H, FPS = edl.WIDTH, edl.HEIGHT, edl.FPS
-FFMPEG = Path(r"C:\Users\shima\AppData\Local\Microsoft\WinGet\Links\ffmpeg.exe")
+FFMPEG = Path(r"ffmpeg.exe")
 FLAGS = 0x08000000 | subprocess.BELOW_NORMAL_PRIORITY_CLASS if sys.platform == "win32" else 0
 HOLD = 1.6
 

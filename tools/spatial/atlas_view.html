@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OK-KIBO · 全图参考缺口</title>
+<style>
+*{box-sizing:border-box}body{background:#0a121d;color:#e3edf9;font:16px/1.7 system-ui,"Microsoft YaHei",sans-serif;margin:0 auto;padding:4vw;max-width:1250px}
+h1{font-size:clamp(23px,3vw,36px);margin:6px 0 16px}small,p{color:#a6bad0}
+main{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(290px,1fr);gap:24px}
+section,aside{background:#101e2e;border:1px solid #27394e;border-radius:16px;padding:20px}
+button{padding:9px 16px;border:1px solid #38516b;border-radius:9px;background:#142338;color:inherit;font:inherit;margin:0 6px 10px 0;cursor:pointer}
+button[aria-pressed=true]{background:#68e2cf;color:#081921}canvas{display:block;width:100%;image-rendering:pixelated;margin-top:16px}
+i{display:inline-block;width:12px;height:12px;margin-right:10px}
+strong{color:#68e2cf;font-size:24px}b{color:#ffca84}#info{min-height:60px}hr{border:0;border-top:1px solid #2a4055}
+@media(max-width:780px){main{grid-template-columns:1fr}section,aside{padding:12px}}
+</style>
+<small>OK-KIBO　/　离线证据索引　/　每格 25 米</small>
+<h1>哪些地方还缺手飞参考？</h1>
+<nav aria-label="区域"></nav>
+<main><section>
+<label><input id="toggle" type="checkbox" checked> 标出缺少近距离示范的栖息地所在格</label>
+<canvas aria-label="手飞经过与补采候选分布图"></canvas>
+<div id="info">指向或点选网格，查看该格的证据数量。</div>
+</section><aside>
+<strong id="stat"></strong><p id="detail"></p>
+<div><i style="background:#293b51"></i>未见合格手飞帧</div>
+<div><i style="background:#bfa9ff"></i>仅有手飞参考</div>
+<div><i style="background:#579bed"></i>找到一趟回放</div>
+<div><i style="background:#68e2cf"></i>找到至少两趟回放</div>
+<div><i style="background:#ffb266"></i>有栖息地距手飞采样超过 15 米</div>
+<p id="priority"></p><hr>
+<b>所有格子的实际离地高度仍待验证</b>
+<p>只匹配平距 8 米内、朝向差 12° 内的帧。手飞经过与栖息地距离均按水平面计算，崖顶、桥下、谷底可能重叠。橙点用于安排补采，不能推断漏检。</p>
+<small>本地生成的静态快照。含水域和地图边缘，未对未观测区域推算高度。每张图按自身范围缩放。</small>
+</aside></main>
+<script>
+const data=__ATLAS__;
+const el=s=>document.querySelector(s), c=el('canvas'), ctx=c.getContext('2d');
+let current='xysg', index, x0, y0;
+function draw(){
+ const {summary:s,cells}=data.regions[current];
+ for (const b of document.querySelectorAll('button')) b.setAttribute('aria-pressed',b.value===current);
+ x0=Math.min(...cells.map(a=>a.col)); y0=Math.min(...cells.map(a=>a.row));
+ c.width=10*(1+Math.max(...cells.map(a=>a.col))-x0);
+ c.height=10*(1+Math.max(...cells.map(a=>a.row))-y0);
+ index=new Map();
+ for(const a of cells){
+  const x=(a.col-x0)*10,y=(a.row-y0)*10;
+  index.set(x+','+y,a);
+  ctx.fillStyle=a.replay_runs>1?'#68e2cf':a.replay_runs?'#579bed':a.demo_frames?'#bfa9ff':'#293b51';
+  ctx.fillRect(x,y,9,9);
+  if(a.gaps && el('#toggle').checked){ctx.fillStyle='#ffb266';ctx.fillRect(x+2,y+2,6,6)}
+ }
+ el('#stat').textContent=s.demo_cells+' / '+s.mask_cells+' 格有手飞参考';
+ el('#detail').textContent=s.demo_frames+' 帧通过元数据初筛，'+s.paired_cells+' 格有回放可比，其中 '+s.repeated_cells+' 格至少有两趟。';
+ el('#priority').textContent=s.habitats?'已收录的 '+s.habitats+' 个栖息地中，有 '+(s.habitats-s.near_demo)+' 个附近缺少手飞采样。':'本地没有这张图的栖息地点位，无法统计。';
+ el('#info').textContent='指向或点选网格，查看该格的证据数量。';
+}
+for(const [r,label] of Object.entries({xysg:'新芽山谷',fls:'弗利斯城邦',xll:'夏露露村'})){
+ const b=document.createElement('button'); b.value=r;b.textContent=label;
+ b.onclick=()=>{current=r;draw()};el('nav').append(b);
+}
+el('#toggle').onchange=draw;
+c.onpointermove=c.onclick=e=>{
+ const x=Math.floor(e.offsetX*c.width/c.clientWidth/10)*10,y=Math.floor(e.offsetY*c.height/c.clientHeight/10)*10;
+ const a=index.get(x+','+y);
+ el('#info').textContent=a?'手飞 '+a.demo_frames+' 帧 · 回放 '+a.replay_runs+' 趟 · 待补采栖息地 '+a.gaps+' 个 · 高度未知':'无底图';
+};
+draw();
+</script></html>

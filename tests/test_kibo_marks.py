@@ -1,4 +1,6 @@
 from datetime import datetime
+import json
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -8,12 +10,75 @@ from unittest.mock import patch
 from src.kibo.map_service import MapService
 
 from apmap.bsm.locator import CENTER, RADIUS
+from apmap.bsm.render import METERS_PER_PIXEL
 from apmap.bsm.special_kibo import icon_to_map
-from src.kibo.kibo_marks import KiboMarks, record_position
+from src.kibo.kibo_marks import CROSSED, KiboMarks, flown, is_likely, judge, record_position
 from src.kibo.records import BEIJING
 
 
 class MarksTests(unittest.TestCase):
+    def test_new_notice_rejects_stale_foreign_or_future_feedback(self):
+        with TemporaryDirectory() as d:
+            now = 1800000000
+            svc = MapService(KiboMarks(Path(d) / "marks", lambda: now))
+            for age, region, fresh in [(1, "fls", True), (1.01, "fls", False),
+                                       (-1, "fls", False), (0, "xysg", False)]:
+                with self.subTest(age=age, region=region):
+                    svc.region = region
+                    svc._apply("special_kibo_seen", ("fls", 100, 100, True, .9))
+                    now += age
+                    svc._apply("special_kibo", 0)
+                    now = max(now, now - age)
+                    self.assertEqual("只看到个方向" in svc.mark_notice("fls"), fresh)
+
+    def test_stop_clears_notice_but_preserves_mark(self):
+        with TemporaryDirectory() as d:
+            svc = MapService(KiboMarks(Path(d) / "marks"))
+            svc._apply("special_kibo_seen", ("fls", 100, 100, False, .9))
+            svc._apply("special_kibo", 0)
+            svc.stop()
+            self.assertEqual(svc.special_kibo_at, 0)
+            self.assertNotIn("看清了", svc.mark_notice("fls"))
+            self.assertEqual(len(svc.kibo_marks.marks()), 1)
+
+    def test_first_interior_hit_replaces_optimistic_edge_estimate(self):
+        with TemporaryDirectory() as d:
+            path = Path(d) / "marks"
+            store = KiboMarks(path)
+            first = store.observe("fls", 100, 100, True, radius=12)
+            self.assertFalse(store.marks())
+            store.observe("fls", 110, 100, False, radius=28)
+            mark, = KiboMarks(path).marks()
+            self.assertEqual((mark["id"], mark["edge"], mark["x"]), (first["id"], False, 110))
+            self.assertEqual((mark["best_radius"], mark["samples"]), (28, [[110, 100]]))
+            store.observe("fls", 111, 100, True, radius=12)
+            self.assertEqual(store.marks()[0]["x"], 110)
+
+    def test_map_explains_edge_then_confirmed_without_double_counting(self):
+        with TemporaryDirectory() as d:
+            now = 1800000000
+            store = KiboMarks(Path(d) / "marks", lambda: now)
+            svc = MapService(store)
+            edge = ("fls", 100, 100, True, .9)
+            exact = ("fls", 102, 100, False, .9)
+            svc._apply("special_kibo_seen", edge)
+            self.assertIn("只看到个方向", svc.mark_notice("fls"))
+            self.assertNotIn("只看到个方向", svc.mark_notice("xysg"))
+            self.assertFalse(store.marks())
+            svc._apply("special_kibo_seen", exact)
+            self.assertIn("看清了", svc.mark_notice("fls"))
+            svc._apply("special_kibo_seen", exact)
+            self.assertIn("位置更准了", svc.mark_notice("fls"))
+            svc._apply("special_kibo_seen", edge)
+            self.assertIn("就是标过的那一只", svc.mark_notice("fls"))
+            mark, = store.marks()
+            store.delete(mark["id"])
+            svc._apply("special_kibo_seen", exact)
+            self.assertIn("说过看错了", svc.mark_notice("fls"))
+            self.assertFalse(store.marks())
+            now += 10
+            self.assertNotIn("说过看错了", svc.mark_notice("fls"))
+
     def test_coordinates(self):
         cx, cy = CENTER
         def convert(dx, dy):
@@ -98,6 +163,305 @@ class MarksTests(unittest.TestCase):
             self.assertTrue(store.ensure_day(now))
             self.assertFalse(store.marks(include_suspect=True))
             self.assertIsNotNone(store.observe("xysg", 21, 40, True))
+
+
+class RestoreOneTests(unittest.TestCase):
+    """地图卡片上的「撤销」：只找回刚删掉的那一只，别的删掉的不动。"""
+
+    def setUp(self):
+        self.path = Path(self.enterContext(TemporaryDirectory())) / "marks.json"
+        self.store = KiboMarks(self.path, lambda: 1800000000)
+        self.one, self.two = (self.store.observe("xysg", x, 40, False, now=1800000000) for x in (100, 3000))
+
+    def ids(self, store=None):
+        return {mark["id"] for mark in (store or self.store).marks(include_suspect=True)}
+
+    def test_only_that_one_comes_back(self):
+        self.store.delete(self.one["id"])
+        self.store.delete(self.two["id"])
+        version = self.store.version
+        self.assertTrue(self.store.restore(self.one["id"]))
+        self.assertEqual({self.one["id"]}, self.ids())
+        self.assertGreater(self.store.version, version)
+        self.assertEqual({self.one["id"]}, self.ids(KiboMarks(self.path, lambda: 1800000000)))          # 存盘了
+        self.assertEqual([self.two["id"]], [mark["id"] for mark in self.store.data["deleted"]])
+
+    def test_comes_back_exactly_as_it_was(self):
+        before, = [mark for mark in self.store.marks() if mark["id"] == self.one["id"]]
+        self.store.delete(self.one["id"])
+        self.store.restore(self.one["id"])
+        after, = [mark for mark in self.store.marks() if mark["id"] == self.one["id"]]
+        self.assertEqual(before, after)
+
+    def test_seen_again_joins_it(self):
+        """删掉以后同一个地方不再记；撤销以后要能接着记，而且还是原来那只。"""
+        self.store.delete(self.one["id"])
+        self.assertIsNone(self.store.observe("xysg", 101, 40, False, now=1800000000))
+        self.store.restore(self.one["id"])
+        self.assertEqual(self.one["id"], self.store.observe("xysg", 101, 40, False, now=1800000000)["id"])
+
+    def test_unknown_or_twice_changes_nothing(self):
+        self.store.delete(self.one["id"])
+        self.store.restore(self.one["id"])
+        version = self.store.version
+        self.store.data["deleted"].append({"region": "fls", "x": 1, "y": 2})           # 旧版只存坐标，没有编号
+        for mark_id in (self.one["id"], self.two["id"], "没有这只", None, ""):
+            self.assertFalse(self.store.restore(mark_id))
+        self.assertEqual(version, self.store.version)
+
+    def test_yesterday_is_gone(self):
+        self.store.delete(self.one["id"])
+        self.store.clock = lambda: 1800000000 + 86400
+        self.assertFalse(self.store.restore(self.one["id"]))
+
+    def test_mark_under_review_counts_after_the_owner_says_so(self):
+        """待复核的被人亲手找回来，就是人说它是真的，和「全部找回」一个道理。"""
+        self.store.data["marks"][0]["review"] = "历史零散命中"
+        self.store.delete(self.one["id"])
+        self.store.restore(self.one["id"])
+        mark, = [mark for mark in self.store.marks() if mark["id"] == self.one["id"]]
+        self.assertTrue(mark["restored"])
+        self.assertNotIn("review", mark)
+
+
+class PointTests(unittest.TestCase):
+    """标记对到登记的刷新点：坐标原样留着，另外记下是哪个点；同一个点只算一只。"""
+    T = 1800000000
+
+    def store(self, *rows, path=None):
+        from src.kibo import snap
+        from tests.test_snap import table
+        book = table(*rows)
+        self.now = getattr(self, "now", self.T)
+        self.path = path or Path(self.enterContext(TemporaryDirectory())) / "marks.json"
+        return KiboMarks(self.path, lambda: self.now, lambda region, spots: snap.fix(region, spots, book))
+
+    def look(self, store, east, south=0., after=1., **kwargs):
+        from tests.test_snap import seen
+        self.now += after
+        return store.observe("xysg", *seen(east, south), kwargs.pop("edge", False), now=self.now, **kwargs)
+
+    def test_point_is_added_and_the_coordinates_stay(self):
+        from tests.test_snap import seen, spawn
+        store = self.store(spawn(7, 0), spawn(8, 60))
+        mark = self.look(store, 0)
+        self.assertEqual((7, "群落1"), (mark["snap"]["id"], mark["snap"]["site"]))
+        self.assertEqual(seen(0), (mark["x"], mark["y"]))
+        saved, = json.loads(self.path.read_text(encoding="utf-8"))["marks"]
+        self.assertEqual(7, saved["snap"]["id"])
+
+    def test_first_look_of_each_approach_outweighs_wandering(self):
+        """图标一开始停在刷新点正中，之后跟着奇波走到别的点旁边：还是原来那个点。再飞近一次就更有把握。"""
+        from tests.test_snap import spawn
+        store = self.store(spawn(7, 0), spawn(8, 5))
+        self.look(store, 0)
+        for _ in range(12):
+            mark = self.look(store, 4.6)
+        self.assertEqual((1, 7), (len(mark["arrivals"]), mark["snap"]["id"]))
+        mark = self.look(store, 0, after=60)               # 离开又回来，第一眼再记一次
+        self.assertEqual((2, 7), (len(mark["arrivals"]), mark["snap"]["id"]))
+        self.assertGreater(mark["snap"]["sure"], .95)
+
+    def test_two_icons_on_one_point_are_one_kibo(self):
+        from tests.test_snap import spawn
+        store = self.store(spawn(7, 0, stand=[(6, 0), (-6, 0)]), spawn(8, 60))
+        first, second = self.look(store, 0, frame_key=1), self.look(store, 6, after=0, frame_key=1)
+        self.assertNotEqual(first["id"], second["id"])
+        self.assertEqual([first["id"]], [m["id"] for m in store.marks(include_suspect=True)])
+        self.assertEqual(2, len(store.data["marks"]))       # 记录都留着
+        store.delete(first["id"])
+        self.assertEqual([], store.marks(include_suspect=True))
+
+    def test_two_points_are_two_kibo(self):
+        from tests.test_snap import spawn
+        store = self.store(spawn(7, 0), spawn(8, 8))
+        self.look(store, 0, frame_key=1)
+        self.look(store, 8, after=0, frame_key=1)
+        self.assertEqual({7, 8}, {m["snap"]["id"] for m in store.marks()})
+
+    def test_old_file_gets_points_and_loses_nothing(self):
+        from tests.test_snap import spawn
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "marks.json"
+            self.now = self.T
+            plain = KiboMarks(path, lambda: self.now)
+            self.look(plain, 0)
+            before, = json.loads(path.read_text(encoding="utf-8"))["marks"]
+            self.assertNotIn("snap", before)
+            after, = self.store(spawn(7, 0), path=path).marks()
+            self.assertEqual(7, after.pop("snap")["id"])
+            self.assertEqual(before, after)
+
+    def test_direction_only_has_no_point_until_the_lines_cross(self):
+        from tests.test_snap import spawn
+        store = self.store(spawn(7, 0), spawn(8, 60))
+        self.assertNotIn("snap", self.look(store, 0, edge=True))
+        mark = self.look(store, 0, edge=True, source="小地图多方位交会", radius=8)
+        self.assertEqual(7, mark["snap"]["id"])
+        self.assertEqual([], store.marks())                 # 没有近处看准过，照样不计数
+        mark = self.look(store, 30)                         # 看准了，原来在两个点中间：不能还说是方向线交出来的那个
+        self.assertNotIn("id", mark["snap"])
+
+
+class LikelyTests(unittest.TestCase):
+    """没看清、但像真的：地图上才写「可能还有」，跑图最后才专程飞过去看一眼。"""
+    T = 1800000000
+    OFTEN = {"id": "看了很多眼", "region": "xysg", "x": 1000., "y": 1000., "edge": True, "precise_hits": 0, "source": "小地图多方位交会",
+             "radius": 8, "hits": 52, "first": T, "last": T}
+
+    def store(self, *changes):
+        path = Path(self.enterContext(TemporaryDirectory())) / "marks.json"
+        store = KiboMarks(path, lambda: self.T)
+        store.data["marks"] = [{**self.OFTEN, **change} for change in changes]
+        return store
+
+    def test_only_what_was_seen_often_and_from_several_sides(self):
+        store = self.store({}, {"id": "闪了一下", "source": "画面测距＋小地图", "hits": 1}, {"id": "交会过但只有几眼", "hits": 3},
+                           {"id": "只知道方向", "radius": 40}, {"id": "近处看准了", "edge": False, "precise_hits": 5, "source": "小地图图标推算"},
+                           {"id": "看错了的", "doubt": "多半看错了"}, {"id": "和别的是同一只", "same_as": "近处看准了"}, {"id": "别的图上的", "region": "fls"})
+        self.assertEqual(["看了很多眼"], [m["id"] for m in store.likely("xysg")])
+        self.assertEqual({"看了很多眼", "别的图上的"}, {m["id"] for m in store.likely()})
+
+    def test_a_few_good_lines_that_meet_on_a_spawn_point_are_enough(self):
+        """2026-12-22 新号 (3171, 5172)：只看到 5 眼，几条线却交得准、正好落在一个刷新点上。软件不去看；专门飞过去，真有一只。"""
+        few = dict(region="xysg", x=3000., y=1000., hits=5, precise_hits=0, source=CROSSED, radius=8, rays=[[0, 0, 0]] * 5)
+        self.assertTrue(is_likely({**few, "snap": {"id": 4500243}}))
+        for weak in (few, {**few, "snap": {"why": "太远"}}, {**few, "snap": {"id": 1}, "rays": [[0, 0, 0]] * 3}, {**few, "snap": {"id": 1}, "radius": 14},
+                     {**few, "snap": {"id": 1}, "source": "小地图边缘方向"}):
+            self.assertFalse(is_likely(weak), weak)
+
+    def test_changing_what_comes_back_does_not_change_the_store(self):
+        store = self.store({})
+        store.likely()[0]["x"] = 0
+        self.assertEqual(1000., store.likely()[0]["x"])
+
+
+class SaveTests(unittest.TestCase):
+    """2026-12-21 实飞时别的程序正读着这个文件，换名被拒，界面线程抛了没人接的错。"""
+    def setUp(self):
+        self.path = Path(self.enterContext(TemporaryDirectory())) / "marks.json"
+        self.store = KiboMarks(self.path, lambda: 1800000000)
+
+    def test_a_moment_of_being_read_by_someone_else(self):
+        from apmap.bsm import fsutil
+        real, tries = os.replace, []
+
+        def busy(*args):
+            tries.append(1)
+            if len(tries) < 3:
+                raise PermissionError("别的程序正开着")
+            real(*args)
+        with patch.object(fsutil.os, "replace", busy):
+            self.store.observe("xysg", 100, 100, False)
+        self.assertEqual(1, len(KiboMarks(self.path, lambda: 1800000000).marks()))
+
+    def test_still_busy_is_only_a_note_and_the_next_save_has_it(self):
+        from apmap.bsm import fsutil
+        with patch.object(fsutil.os, "replace", side_effect=PermissionError("一直占着")), patch.object(fsutil.time, "sleep"), \
+                self.assertLogs("src.kibo.kibo_marks", "WARNING"):
+            self.assertIsNotNone(self.store.observe("xysg", 100, 100, False))
+        self.assertEqual(1, len(self.store.marks()))
+        self.store.observe("xysg", 900, 900, False)
+        self.assertEqual(2, len(KiboMarks(self.path, lambda: 1800000000).marks()))
+
+
+class JudgeTests(unittest.TestCase):
+    """只在小地图边上看到过的，后来从旁边飞过又没看到：多半看错了。"""
+    T = 1800000000
+    MARK = {"region": "xysg", "x": 4096., "y": 4096., "edge": True, "precise_hits": 0, "radius": 8, "last": T}
+
+    def fly(self, away, seconds=6., after=60., clear=True, region="xysg", step=.5):
+        """从标记旁边 away 米处直着飞过去，每秒 12 米。"""
+        scale = METERS_PER_PIXEL["xysg"]
+        ticks = int(seconds / step) + 1
+        return [(self.T + after + i * step, region, 4096 + (i - ticks / 2) * step * 12 / scale, 4096 + away / scale, clear)
+                for i in range(ticks)]
+
+    def test_flew_past_and_saw_nothing(self):
+        self.assertIn("多半看错了", judge(self.MARK, [self.fly(300), self.fly(54)]))
+
+    def test_not_enough_to_say(self):
+        mark = self.MARK
+        lost = [(t, r, None, None, False) if i % 4 == 0 else (t, r, x, y, c) for i, (t, r, x, y, c) in enumerate(self.fly(20))]
+        for name, passes in {"没再飞过": [], "太远": [self.fly(70)], "一晃而过": [self.fly(20, seconds=2)],
+                             "小地图看不见": [self.fly(20, clear=False)], "在另一张图": [self.fly(20, region="fls")],
+                             "就是看到它的那次": [self.fly(20, after=-3)], "刚看到": [self.fly(20, after=2)],
+                             "老是认不出位置": [lost], "两拍隔太久": [self.fly(20, step=3)]}.items():
+            with self.subTest(name):
+                self.assertEqual("", judge(mark, passes))
+
+    def test_only_doubts_what_was_never_seen_up_close(self):
+        passes = [self.fly(20)]
+        self.assertTrue(judge(self.MARK, passes))
+        self.assertEqual("", judge({**self.MARK, "precise_hits": 1, "edge": False}, passes))
+        self.assertEqual("", judge({**self.MARK, "restored": True}, passes))
+
+    def test_rough_position_needs_a_closer_look(self):
+        """只有一个方向时，标的位置可能差几十米，离标记 50 米不等于离它 50 米。"""
+        rough = {**self.MARK, "radius": 40}
+        self.assertEqual("", judge(rough, [self.fly(50)]))
+        self.assertTrue(judge(rough, [self.fly(20)]))
+
+    def doubted(self):
+        self.now = self.T
+        self.path = Path(self.enterContext(TemporaryDirectory())) / "marks.json"
+        store = KiboMarks(self.path, lambda: self.now)
+        self.real = store.observe("xysg", 1000, 1000, False, now=self.now)
+        self.fake = store.observe("xysg", 4096, 4096, True, now=self.now, radius=8)
+        version = store.version
+        self.now += 100
+        self.assertEqual(1, store.recheck([self.fly(20)]))
+        self.assertGreater(store.version, version)
+        return store
+
+    def test_doubted_mark_is_hidden_not_counted_and_kept(self):
+        store = self.doubted()
+        for book in (store, KiboMarks(self.path, lambda: self.now)):
+            self.assertEqual([self.real["id"]], [m["id"] for m in book.marks(include_suspect=True)])
+            self.assertEqual(0, book.suspect_count())
+            hidden, = book.doubted()
+            self.assertEqual(self.fake["id"], hidden["id"])
+            self.assertIn("多半看错了", hidden["doubt"])
+        self.assertEqual(0, store.recheck([self.fly(20)]))    # 说过一次就不再说
+
+    def test_owner_can_bring_it_back(self):
+        store = self.doubted()
+        store.restore_deleted()                             # 「全部找回」只管人亲手删的
+        self.assertEqual(1, len(store.doubted()))
+        self.assertTrue(store.restore(self.fake["id"]))
+        self.assertEqual(2, len(store.marks()))
+        self.assertEqual(0, store.recheck([self.fly(20)]))
+        self.assertFalse(store.restore(self.fake["id"]))
+
+    def test_seen_again_reopens_it(self):
+        store = self.doubted()
+        self.assertEqual(self.fake["id"], store.observe("xysg", 4100, 4096, True, now=self.now)["id"])
+        self.assertEqual(1, store.suspect_count())          # 又出现了，重新当线索
+        self.now += 20
+        store.data["marks"][1]["doubt"] = "多半看错了"
+        store.observe("xysg", 4100, 4096, False, now=self.now)
+        self.assertEqual(2, len(store.marks()))             # 近处看准了，就是真的
+
+    def test_doubted_mark_does_not_swallow_a_direction(self):
+        """作废的那条不能把后面真的那只的方向吸走，不然真的也跟着看不见。"""
+        store = self.doubted()
+        x, y = 4096, 4096 - 100 / METERS_PER_PIXEL["xysg"]
+        ray = 4096, 4096 + 20 / METERS_PER_PIXEL["xysg"], 0.
+        seen = store.observe("xysg", x, y, True, now=self.now, radius=30, ray=ray)
+        self.assertNotEqual(self.fake["id"], seen["id"])
+        self.assertEqual(1, store.suspect_count())
+
+    def test_passes_from_a_run_log(self):
+        folder = Path(self.enterContext(TemporaryDirectory())) / "20270115_160000"
+        folder.mkdir()
+        base = {"type": "flight", "region": "xysg", "located_fix": True, "x": 5., "y": 6., "cloud": 0}
+        rows = [{**base, "t": 1.}, {**base, "t": 1.5, "cloud": 2}, {**base, "t": 2., "located_fix": False}, {"t": 3., "event": "别的"}]
+        (folder / "log.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+        start = datetime(2027, 1, 15, 16, tzinfo=BEIJING).timestamp()
+        self.assertEqual([(start + 1, "xysg", 5., 6., True), (start + 1.5, "xysg", 5., 6., False), (start + 2, "xysg", None, None, False)],
+                         flown(folder))
+        for name in ("20270115_170000", "不是时间"):         # 没有日志、名字看不懂的，当没飞过
+            self.assertEqual([], flown(folder.with_name(name)))
 
 
 class FusionTests(unittest.TestCase):

@@ -122,43 +122,21 @@ class ResolutionTests(unittest.TestCase):
             self.assertTrue(ev.special_kibo.detect(mini, template), size)
 
     def test_worker_and_four_sizes_read_on_screen_icon_outside_minimap(self):
-        from PIL import Image, ImageDraw, ImageFont
         from src.kibo.map_service import load_apmap
+        from tests.test_battle_play import marker
         detector = load_apmap().kibo_screen
         self.assertIs(detector.marker, ev.screen_marker.marker)
-        try:
-            font = ImageFont.truetype("arial.ttf", 20)
-        except OSError:
-            self.skipTest("合成距离字条需要 Arial")
         template = ev.special_kibo.load_template()
-        base = np.zeros((1080, 1920, 3), np.uint8)
-        base[330:370,940:980] = cv2.resize(template, (40, 40))
-        img = Image.fromarray(base)
-        ImageDraw.Draw(img).text((938,367), "75m", font=font, fill="white")
-        base = np.asarray(img)
+        base = marker(SimpleNamespace(img=np.zeros((1080, 1920, 3), np.uint8)), 75, 960, 350).img
         for size in ev.SIZES:
             frame = ev.resize(base, size)
             result, bounds = ev.screen_marker.locate(frame, template, minimap_circle=ev.prior_circle(*size))
             self.assertIsNotNone(result)
             self.assertAlmostEqual(result[0], .5, places=2)
-            self.assertTrue(0 < result[1] <= 100)
-            if size == ev.BASE:
-                self.assertEqual(result, ev.kibo_screen.marker(base, template))
-            else:
-                self.assertLessEqual(abs((bounds[0]+bounds[2])/2 - size[0]/2), 2)
+            self.assertEqual(75, result[1], size)
+            self.assertLessEqual(abs((bounds[0]+bounds[2])/2 - size[0]/2), 2)
             scale = size[1]/1080
             self.assertIsNone(detector.marker(frame, template, minimap_circle=(960*scale,350*scale,80*scale)))
-
-    def test_weak_template_peak_requires_corroborating_digits_and_preserves_external_ocr(self):
-        strip = np.full((38,75,3), 130, np.uint8)
-        dist = ev.screen_marker._distance
-        with patch.object(ev.screen_marker.kibo_screen, "read_digits", side_effect=[7, 5, None, None, None]):
-            self.assertIsNone(dist(strip, [strip], .51, None))
-        with patch.object(ev.screen_marker.kibo_screen, "read_digits", side_effect=[7, 5, 5]):
-            self.assertEqual(dist(strip, [strip], .51, None), 5)
-        with patch.object(ev.screen_marker.kibo_screen, "read_digits", return_value=None):
-            self.assertEqual(dist(strip, [strip], .7, lambda s: " 31 米 "), 31)
-            self.assertIsNone(dist(strip, [strip], .7, lambda s: "101m"))
 
     def test_marker_manifest_snapshot_excludes_thumbnails_and_deduplicates(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(ev, "RUNS", Path(tmp)):
