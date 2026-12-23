@@ -193,7 +193,7 @@ class Desk:
         self.starter = dict(session=SESSION, hwnd=81, exists=False, foreground=False, width=1280, height=772,
                             foreground_window={"class": "Notepad", "title": "不应写进日志"})
         self.starter_page, self.answers, self.on_look, self.stopped = launcher(), [], lambda: None, False
-        self.current, self.child = 1, SESSION
+        self.current, self.child, self.own = 1, SESSION, ""
         self.manager = NS(uses_child_session=lambda: True, child_session_client=lambda: self)
         self.task = NS(config={launch.RISK: True}, _game_lang=None, log_info=Mock(), ocr_default_threshold=.2, ocr_fun=lambda lib: self.ocr)
         self.helper = NS(ensure=Mock(return_value=dict(session=SESSION)), call=Mock(side_effect=self.press), close=Mock())
@@ -201,6 +201,7 @@ class Desk:
                      patch.object(launch, "save_shot"), patch("src.kibo.game_version.note"),
                      patch.object(launch, "game_path", return_value=Path("X:/game/AzurPromilia.exe")),
                      patch.object(launch, "launcher_path", return_value=Path("X:/app/launcher.exe")),
+                     patch.object(launch, "on_own_desktop", side_effect=lambda game: self.own),
                      patch.object(camera, "_boot_connection", side_effect=lambda shared, session: nullcontext(shared)),
                      patch("ok.child_session.win_api.current_session_id", side_effect=lambda: self.current),
                      patch("ok.child_session.win_api.child_session_id", side_effect=lambda: self.child),
@@ -285,6 +286,26 @@ class EnterWorldTests(unittest.TestCase):
         desk.enter()
         self.assertEqual([("launch", "launcher.exe"), LAUNCHER_CLICK, TITLE_CLICK], desk.sent)
         self.assertFalse(launch.LOCK.locked())
+
+    def test_open_on_the_own_desktop_is_said_before_anything_is_opened(self):
+        """用户 2026-12-24：自己桌面上开着游戏，后台白等两分半，只说「请手动点」。"""
+        for own in ("game_here", "launcher_here"):
+            desk = Desk(self, WORLD)
+            desk.own = own
+            with self.subTest(own), self.assertLogs("ok.kibo.game_launcher", "INFO") as log, self.assertRaises(launch.LaunchPaused) as stop:
+                desk.enter()
+            self.assertEqual((launch.HERE[own], [], 0.), (str(stop.exception), desk.sent, desk.now))
+            self.assertIn(f"原因={own}", "".join(log.output))
+        opened = Desk(self, WORLD, opened=True)
+        opened.own = "game_here"
+        opened.enter()                                          # 后台那个已经开着，自己桌面上有什么都不管
+
+    def test_not_sure_about_the_own_desktop_is_said_and_goes_on(self):
+        desk = Desk(self, WORLD)
+        desk.own = "maybe_here"
+        desk.enter()
+        self.assertEqual([("launch", "launcher.exe"), LAUNCHER_CLICK], desk.sent)
+        self.assertIn(launch.HERE["maybe_here"], desk.logs)
 
     def test_window_over_the_button_is_closed_and_then_pressed(self):
         """关挡着的窗口要几秒，点击请求过期了没点下去：重新看一遍画面再点，只点成一次。"""
@@ -1205,11 +1226,12 @@ class RouteTests(unittest.TestCase):
         notes = [note for note, _ in launch.WAITS.values()]
 
         def tells(*args, notify, **_):
-            for text in (*notes, launch.SIGN_IN, "游戏开起来了，正在加载"):
+            for text in (*notes, launch.SIGN_IN, launch.HERE["maybe_here"], "游戏开起来了，正在加载"):
                 notify(text)
         self.prepare(tells)
         shown = {one.args[0]: one.kwargs.get("notify", False) for one in self.task.log_info.call_args_list}
-        self.assertEqual({**{text: True for text in (*notes, launch.SIGN_IN)}, "游戏开起来了，正在加载": False}, shown)
+        self.assertEqual({**{text: True for text in (*notes, launch.SIGN_IN, launch.HERE["maybe_here"])}, "游戏开起来了，正在加载": False}, shown)
+        self.assertEqual(launch.HERE["maybe_here"], toast(launch.HERE["maybe_here"]), "首页不写这一句，要弹出来")
         for text in (*notes, launch.SIGN_IN):
             self.assertIn("请", text)
             self.assertEqual("", toast(text))

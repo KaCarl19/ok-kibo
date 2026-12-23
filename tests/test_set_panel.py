@@ -478,6 +478,19 @@ class ConsentTests(Panels):
 
 
 class SoftwareTests(Panels):
+    def setUp(self):
+        super().setUp()
+        from src.ui import app_icons
+        self.icons = app_icons
+        self.enterContext(patch.object(app_icons, "kind", lambda: "setup"))        # 当成安装版开的
+
+    def test_icon_rows_are_not_offered_from_source(self):
+        with patch.object(self.icons, "kind", lambda: ""):
+            body = self.show("software")
+            self.assertFalse(body.menu_line.isVisible() or body.desk_line.isVisible())
+        self.beat()
+        self.assertTrue(body.menu_line.isVisible() and body.desk_line.isVisible())
+
     def test_closing_the_window(self):
         prefs = self.window._kibo_mode.prefs
         body = self.show("software")
@@ -490,9 +503,8 @@ class SoftwareTests(Panels):
                 self.assertEqual(text, body.close_way.currentText())
 
     def test_switches_write_framework_keys(self):
-        from ok.util import shortcut
         body = self.show("software")
-        with patch.object(shortcut, "create_app_shortcut") as create:
+        with patch.object(self.icons, "put") as create:
             for switch, key in ((body.start_game, "Auto Start Game When App Starts"), (body.exit_game, "Exit App when Game Exits"),
                                 (body.menu, "Create Start Menu Shortcut"), (body.desk, "Create Desktop Shortcut")):
                 with self.subTest(key):
@@ -501,7 +513,8 @@ class SoftwareTests(Panels):
                         self.flick(switch, on)
                         self.assertIs(on, self.basic()[key])
                         self.assertIs(on, self.on_disk("Basic Options")[key])
-        self.assertEqual(2, create.call_count, "打开时当场就建，不用等下次打开软件")
+        self.assertEqual(["Create Start Menu Shortcut", "Create Desktop Shortcut"], [call.args[0] for call in create.call_args_list],
+                         "打开时当场就建那一个，不用等下次打开软件")
 
     def test_turning_an_icon_off_says_the_old_one_stays(self):
         self.basic()["Create Desktop Shortcut"] = False

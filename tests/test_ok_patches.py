@@ -238,10 +238,53 @@ class DesktopShortcutDefaultTests(unittest.TestCase):
         self.assertTrue(G._shortcut_options_default[G.CREATE_START_MENU_SHORTCUT])
 
 
+class OldBoxesTests(unittest.TestCase):
+    def test_saved_picture_only_carries_what_was_just_read(self):
+        """GitHub #4：加载画面上的一句提示，画到了后来飞在天上的截图里。"""
+        import time
+        from ok.core.screenshot import Screenshot
+        from src.ui import ok_patches
+        ok_patches.old_boxes_stay_off_new_pictures()
+        ok_patches.old_boxes_stay_off_new_pictures()               # 换语言会再来一回，不能套两层
+        now, queue = time.time(), Mock()
+        shot = SimpleNamespace(ui_dict={"加载时的提示": [[], now - 3, None], "刚认出来的": [[], now, None]}, task_queue=queue)
+        Screenshot.add_task(shot, "画面", "文件夹", "名字", True, None)
+        frame, boxes, *_ = queue.put.call_args.args[0]
+        self.assertEqual(("画面", ["刚认出来的"]), (frame, list(boxes)))
+
+    def test_picture_the_user_takes_leaves_old_boxes_out_too(self):
+        """用户自己点的截图、Ctrl+Alt+S 不排队，框架直接拿现成的框去画。"""
+        import time
+        from PIL import Image, ImageFont
+        from ok.core.screenshot import Screenshot
+        from src.ui import ok_patches
+        ok_patches.old_boxes_stay_off_new_pictures()
+
+        def box(x):
+            return SimpleNamespace(x=x, y=10, width=20, height=20, name="字", confidence=0)
+        red, now, saved = (255, 0, 0), time.time(), {}
+        old, new = [[box(10)], now - 3, red], [[box(100)], now, red]
+        shot = SimpleNamespace(ui_dict={}, pil_font=ImageFont.load_default(10), to_pil_image=lambda frame, processor=None: Image.new("RGB", (200, 100)),
+                               save_pil_image=lambda name, folder, image: saved.update({name.rsplit("_", 1)[1]: image.copy()}))
+
+        def drawn(boxes):
+            """旧的、新的各画上了没有；一个框都没有时框架不存 boxed 那张。"""
+            saved.clear()
+            Screenshot.generate_screen_shot(shot, "画面", boxes, "没有这个文件夹", "名字", True, None, processor=None)
+            self.assertIn("original", saved)
+            return "boxed" in saved and [saved["boxed"].getpixel((x, 10)) == red for x in (10, 100)]
+        shot.ui_dict = {"加载时的提示": old}
+        self.assertFalse(drawn(shot.ui_dict))
+        shot.ui_dict = {"加载时的提示": old, "刚认出来的": new}
+        self.assertEqual([False, True], drawn(shot.ui_dict))
+        self.assertEqual(["加载时的提示", "刚认出来的"], list(shot.ui_dict), "游戏画面上正显示的框不能跟着少")
+        self.assertEqual([True, True], drawn(shot.ui_dict.copy()), "排队的入队时已经筛过，轮到它时等了多久都不再筛")
+
+
 class RouteSelfLaunchTest(unittest.TestCase):
     def controller(self, task, exists, reachable=True, *, reply=None, sessions=None, refresh=None,
                    registrations=None, on_wait=None, on_ping=None, exit_event=None, start_timeout=1,
-                   registration_timeout=1, elevated=True, client_override=None):
+                   registration_timeout=1, elevated=True, client_override=None, own=""):
         from src.ui import ok_patches
 
         calls = []
@@ -286,6 +329,7 @@ class RouteSelfLaunchTest(unittest.TestCase):
                 pass
             return last_session
         with patch.object(ok_patches, "time", monotonic=lambda: self.elapsed, sleep=pause), \
+                patch("src.kibo.game_launcher.on_own_desktop", return_value=own), patch("src.kibo.game_launcher.game_path"), \
                 patch("ok.child_session.host.settings", return_value={"elevate": elevated}), \
                 patch("ok.child_session.win_api.child_session_id", side_effect=next_session), \
                 patch("ok.child_session.win_api.current_session_id", return_value=1), \
@@ -322,6 +366,53 @@ class RouteSelfLaunchTest(unittest.TestCase):
         class RouteTaskProxy(KiboRouteTask):
             config = {risk_key: risk, auto_key: auto}
         return RouteTaskProxy()
+
+    def test_open_on_the_own_desktop_is_said_at_once(self):
+        """用户 2026-12-24：自己桌面上开着游戏，点了开始先等登录、再等两分半，最后只说「请手动点」。"""
+        from src.kibo.game_launcher import HERE
+        for own in ("game_here", "launcher_here"):
+            for task in (self.route(), self.channel()):
+                with self.subTest(own=own, task=type(task).__name__), self.assertLogs("ok.kibo.ok_patches", "INFO") as log:
+                    result, calls, comm = self.controller(task, exists=False, own=own)
+                self.assertEqual((False, [], 0), (result, calls, self.elapsed))
+                comm.starting_emulator.emit.assert_called_once_with(True, HERE[own], 0)
+                comm.child_session_connect.emit.assert_not_called()
+                self.assertIn(f"原因={own}", "".join(log.output))
+        self.assertEqual((True, []), self.controller(self.route(), exists=False, own="maybe_here")[:2])        # 说不准的不拦
+
+    def test_nobody_pressed_start_so_nothing_is_said(self):
+        """软件一打开自己来的那一回，他没点过开始。缘故由后台桌面页写。"""
+        from types import SimpleNamespace as NS
+        with patch("ok.og.executor", NS(get_task_by_class_name=lambda name: self.channel()), create=True):
+            self.assertEqual((True, []), self.controller(None, exists=False, own="game_here")[:2])
+
+    def test_waiting_for_the_sign_in_is_shown_while_it_waits(self):
+        """停在输密码那一步要等两分钟，等的时候首页就得说去哪看。平常十几秒就好，太早说只会吓人。"""
+        from src.kibo.game_launcher import ASKS, DESK_SIGN_IN
+        task, seen = self.route(), []
+        task.asks = ""
+        self.assertIn(DESK_SIGN_IN, ASKS)
+        for left in (None, {"session": 6, "pid": 20}):          # 上一次登录留下的登记，不算登好了
+            seen.clear()
+            self.controller(task, exists=False, registrations=[left] * 400, start_timeout=120, on_wait=lambda: seen.append((self.elapsed, task.asks)))
+            self.assertEqual({""}, {asks for at, asks in seen if at < 20})
+            self.assertEqual({DESK_SIGN_IN}, {asks for at, asks in seen if at > 30})
+        self.assertEqual("", task.asks, "不等了就收掉")
+        new, seen[:] = {"session": 7, "pid": 27, "elevated": True}, []
+        self.controller(task, exists=False, registrations=[None] * 80 + [new] * 3, start_timeout=120, on_wait=lambda: seen.append(task.asks))
+        self.assertEqual((DESK_SIGN_IN, ""), (seen[-1], task.asks))
+
+    def test_what_it_says_is_for_people(self):
+        from src.kibo.plain_words import classify, plain
+        from src.ui.ui_state import _spoken
+        mod = self.patches()
+        for text in (mod._SESSION_WAIT, mod._SESSION_STALE, mod._SESSION_MUTE, mod._SESSION_CHANGED, mod._SESSION_PERMISSION):
+            with self.subTest(text):
+                self.assertNotIn("子会话", text)
+                self.assertIn("「后台桌面」页", text)
+                self.assertEqual(("desk", text), (classify(text), plain(text)))
+                self.assertTrue(all(_spoken(text)))
+        self.assertIn("输密码", mod._SESSION_WAIT)
 
     def test_host_permission_binds_route_wait_when_manager_cache_has_no_elevate(self):
         result, calls, _ = self.controller(self.route(), False, elevated=False)
@@ -451,7 +542,7 @@ class RouteSelfLaunchTest(unittest.TestCase):
         result, calls, comm = self.controller(self.route(), False, reachable=False,
                                               start_timeout=25, registration_timeout=1)
         self.assertEqual((result, calls, self.elapsed), (False, [], 25))
-        self.assertEqual(self.reason(comm), self.patches()._SESSION_WAIT)
+        self.assertEqual(self.reason(comm), self.patches()._SESSION_MUTE)
 
     def test_late_registration_gets_registration_window(self):
         # 登录快到期才出现的当前会话登记，仍然给足一段登记时间。
@@ -754,6 +845,47 @@ class DressTest(unittest.TestCase):
                 call()
             self.assertTrue(done.wait(5))
         self.assertEqual([("设备", window.exit_event, False)], began)
+
+
+class SmallBoxTests(unittest.TestCase):
+    def test_words_can_be_read_whatever_windows_is_set_to(self):
+        """玩家 2026-12-24 的截图：Windows 浅色、软件深色，「去捡蛋」那个小弹窗浅字压在浅底上。真的画出来，量字和底差多少。"""
+        from PySide6.QtGui import QColor, QPalette
+        from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox, QPushButton, QWidget
+        from ok.ui.qt.kit.theme import Theme, contrast_ratio, theme
+        from src.ui import ok_patches
+        from src.ui.panels import style
+        app = QApplication.instance() or QApplication([])
+        ok_patches.small_boxes_follow_the_theme()
+        was, mode = app.palette(), theme._mode
+        self.addCleanup(app.setPalette, was)
+        self.addCleanup(theme.set_theme, mode)
+        for system, window, ink in (("浅色", "#f3f3f3", "#000000"), ("深色", "#202020", "#ffffff")):
+            palette = QPalette()
+            for role in (QPalette.Window, QPalette.Base, QPalette.Button):
+                palette.setColor(role, QColor(window))
+            for role in (QPalette.Text, QPalette.WindowText, QPalette.ButtonText):
+                palette.setColor(role, QColor(ink))
+            app.setPalette(palette)
+            for ours in (Theme.DARK, Theme.LIGHT):
+                theme.set_theme(ours)
+                host = QWidget()
+                style(host)
+                parent = QWidget(host)
+                entry = QInputDialog(parent)
+                entry.setLabelText("路线名称")
+                for box in (QMessageBox(QMessageBox.NoIcon, "去捡蛋", "现在还不知道哪里有蛋。", QMessageBox.Yes | QMessageBox.No, parent), entry):
+                    with self.subTest(windows=system, ours=ours.value, box=type(box).__name__):
+                        box.show()
+                        app.processEvents()
+                        picture = box.grab().toImage()
+                        words = box.palette().color(QPalette.WindowText)
+                        self.assertGreater(contrast_ratio(words, picture.pixelColor(2, 2)), 7.)
+                        for button in box.findChildren(QPushButton):
+                            at = button.mapTo(box, button.rect().topLeft())
+                            self.assertGreater(contrast_ratio(button.palette().color(QPalette.ButtonText), picture.pixelColor(at.x() + 8, at.y() + 5)), 7., button.text())
+                        box.close()
+                host.deleteLater()
 
 
 class ChannelAfterStopTest(unittest.TestCase):

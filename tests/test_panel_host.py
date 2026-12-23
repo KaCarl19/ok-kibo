@@ -377,6 +377,16 @@ class Blocks(Small):
         self.assertIs(frame, self.out(self.block("home/start"), user=True))
         self.assertEqual([self.block("home/start")], frame.findChildren(StartPanel))
 
+    def test_a_window_taken_for_something_deleted_is_asked_for_again(self):
+        """PySide 偶尔把新窗口认成一个刚删掉的东西：作废了再要一次，页面照样拿得出去。"""
+        from PySide6.QtGui import QWindow
+        from PySide6.QtWidgets import QSpacerItem
+        from src.ui import floating
+        real, stale = QWindow(), QSpacerItem(1, 1)
+        with patch.object(floating.KitWindow, "windowHandle", create=True, side_effect=[stale, real]), patch.object(floating, "invalidate") as gone:
+            self.assertIs(real, floating.FloatingWindow.windowHandle(floating.FloatingWindow.__new__(floating.FloatingWindow)))
+        gone.assert_called_once_with(stale)
+
     def test_imported_pages_are_never_taken_for_each_other(self):
         """导入了两个脚本，把第二页拿出去，再重新导入第一个：右键第一页「整页拿出去」，出来的是它自己。放回去以后左栏的 ↗ 都没了。"""
         class ScriptPage(QWidget):

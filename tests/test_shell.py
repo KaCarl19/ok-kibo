@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 import time
 import types
 import unittest
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QRect, Qt
 from PySide6.QtGui import QContextMenuEvent, QKeyEvent
@@ -1334,9 +1334,10 @@ class Notices(Shelled):
             waits.pop()()
             self.assertEqual(1, len(self.says()), "提醒条已经说了，不再弹一遍")
             from src.kibo import kicked
+            from src.ui.ok_patches import _SESSION_WAIT
             out = kicked.Out("kicked", "重复登录")
             self.now(out=out, ending="help:kicked", ending_text=kicked.words(out))      # 这一屏会一直摆着。说的是同一件事的不弹，别的照弹
-            for words, more in ((kicked.words(out), 0), ("子会话助手未就绪。请在「子会话」页检查连接后再开始。", 1)):
+            for words, more in ((kicked.words(out), 0), (_SESSION_WAIT, 1)):
                 self.tell(words, error=True)
                 waits.pop()()
                 self.assertEqual(1 + more, len(self.says()), words)
@@ -1716,6 +1717,36 @@ class Closing(Shelled):
         self.close_once()
         self.assertIsNone(self.shell._ask)
         self.assertFalse(self.window.isVisible())
+
+    def test_says_it_is_still_there(self):
+        """主人 2026-12-23：点了叉，后台的游戏还开着，以为都关了。每次缩下去都说一句，点那一条能把主窗口叫回来。后台没开着游戏的只说一回。"""
+        still = "软件还在右下角，后台的游戏也还开着。要全关，在右下角的图标上点右键，选「退出」。"
+        self.now(link="on")
+        self.close_once()
+        self.assertEqual([], self.told, "还在问他，没缩下去")
+        self.answer("留在右下角，接着用")
+        self.assertEqual([still], self.told)
+        self.shell.open_main()
+        self.close_once()
+        self.assertEqual([still] * 2, self.told)
+        self.shell._from_notice = Mock()
+        for more in (dict(link="none"), dict(link="on", where="desk")):
+            self.shell.open_main()
+            self.shell._said_still = False
+            self.now(**more)
+            self.close_once()
+            self.assertEqual("软件还在右下角。要关掉，在右下角的图标上点右键，选「退出」。", self.told[-1], "后台没有开着游戏，不提它")
+        self.assertIsNone(self.shell._from_notice, "点它就是叫主窗口回来，不接着做上一条的事")
+        self.shell.open_main()
+        told = len(self.told)
+        self.close_once()
+        self.assertEqual(told, len(self.told), "说过了，又没开着游戏，不再说")
+        self.assertFalse(self.window.isVisible())
+        self.assertEqual("退出", self.shell.tray.quit.text())
+        self.window.exit_event.set()
+        told = len(self.told)
+        self.close_once()
+        self.assertEqual(told, len(self.told), "真的在退，不说")
 
     def test_quit_is_remembered_too(self):
         self.close_once()

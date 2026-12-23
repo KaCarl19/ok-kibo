@@ -1,4 +1,4 @@
-"""内部提示翻成人话：只改显示，认不出的原样保留。停下来的原因归到 22 种「要你帮忙」里。"""
+"""内部提示翻成人话：只改显示，认不出的原样保留。停下来的原因归到 23 种「要你帮忙」里。"""
 import ast
 from pathlib import Path
 import unittest
@@ -138,11 +138,25 @@ class ClassifyTest(unittest.TestCase):
         hint = [one._replace(stop=False) for one in found]
         self.assertEqual("other", classify(g.tell(hint)), "只是建议改的照样开跑，不算停下来")
 
+    def test_what_the_launcher_step_says(self):
+        """每一句都说清看到的是什么、去哪、做什么，界面上照原话摆，不叫人去错桌面。"""
+        from src.kibo.game_launcher import HERE, NOT_OPENED, UPDATE_FIRST
+        from src.ui.ui_state import _spoken
+        want = dict(game_here="here", launcher_here="here", maybe_here="other", window_here="here", running="here", no_window="manual", no_picture="manual",
+                    no_button="manual", checking="manual", no_reaction="manual", no_game="manual")
+        self.assertEqual(want, {code: classify(text) for code, text in (HERE | NOT_OPENED).items()})
+        self.assertEqual("update", classify(UPDATE_FIRST))
+        for code, text in (HERE | NOT_OPENED | {"updating": UPDATE_FIRST}).items():
+            with self.subTest(code):
+                self.assertEqual(text, plain(text))
+                self.assertTrue(code == "maybe_here" or all(_spoken(text)))
+
     def test_every_kind_is_reachable(self):
-        self.assertEqual(22, len(HELP))
+        self.assertEqual(23, len(HELP))
         self.assertEqual(list(HELP), [name for name, _words in CASES])
         self.assertEqual("other", HELP[-1])
-        self.assertEqual(set(HELP), set((RAW | MORE).values()))
+        from src.kibo.game_launcher import HERE
+        self.assertEqual(set(HELP), {*(RAW | MORE).values(), classify(HERE["game_here"])})
 
     def test_no_word_is_hidden_by_an_earlier_kind(self):
         """每个关键字单独出现时，都该归到写它的那一种。写重了、写在后面永远轮不到的，这里会报。"""

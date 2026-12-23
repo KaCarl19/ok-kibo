@@ -4,6 +4,7 @@
 启动器页是应用日志里的 OCR 诊断行。这里只保留文字、位置和置信度，不含截图。全程不连接助手，不读真实画面。
 """
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -367,7 +368,7 @@ class LauncherReviewGuardTests(unittest.TestCase):
                     if works == 2:
                         self.assertTrue(go())
                     else:
-                        with self.assertRaisesRegex(launch.LaunchPaused, "未看到游戏窗口"):
+                        with self.assertRaisesRegex(launch.LaunchPaused, "游戏也没有出来" if running else "没有反应"):
                             go()
                 self.assertEqual(clicks, press.call_count)
 
@@ -572,6 +573,117 @@ class LauncherBlockShotTests(unittest.TestCase):
             launch.start_via_launcher(agent, "AzurPromilia.exe",
                                       lambda _: launcher(("未知指令", .55, .55, 120, 30, .99)), Mock(), Mock(),
                                       sleep=Mock(), session=4)
+
+
+class WhyItDidNotOpenTests(unittest.TestCase):
+    """等启动器没等到时，看到的是什么就说什么，日志里只记一个代号。"""
+
+    def wait(self, pages, *, exists=True, press=None, frames=True, own=""):
+        """时间自己拨。pages(第几秒) 是那时启动器上的字；游戏一直没出来。own 是等满以后再看一眼自己的桌面，看到了什么。"""
+        clock, opened = [0.], []
+
+        def sleep(seconds):
+            clock[0] += seconds
+
+        def call(cmd, **args):
+            if cmd == "configure":
+                call.window = args["window"]
+            elif cmd == "launch":
+                opened.append(args["path"])
+                return {"ok": True}
+            elif cmd == "window_info":
+                there = call.window is launch.LAUNCHER_WINDOW and exists
+                return dict(LAUNCHER_WINDOW, exists=there)
+        agent = SimpleNamespace(call=call, try_call=call, frame=lambda: LAUNCHER_FRAME if frames else None)
+        with patch.object(launch, "launcher_path", return_value=Path("X:/app/launcher.exe")), patch.object(launch, "save_shot"), \
+                patch.object(launch, "time", SimpleNamespace(monotonic=lambda: clock[0], sleep=sleep)), patch.object(launch, "game_open", return_value=False), \
+                patch.object(launch, "on_own_desktop", return_value=own) as self.looked, \
+                self.assertLogs("ok.kibo.game_launcher", "INFO") as log, self.assertRaises(launch.LaunchPaused) as stop:
+            launch.start_via_launcher(agent, "AzurPromilia.exe", lambda _: pages, Mock(), press or Mock(), sleep=sleep, session=4)
+        self.assertLessEqual(len(opened), 1)
+        return stop.exception, "\n".join(log.output)
+
+    def test_each_one_says_what_was_seen(self):
+        only = lambda name: [box for box in launcher(rows=((name, .80, .895, 120, 30, .99),))]
+        for code, pages, more in (("no_window", [], dict(exists=False)), ("no_picture", [], dict(frames=False)), ("no_button", [], {}),
+                                  ("checking", only("检查中"), {}), ("running", only("运行中"), {}), ("no_reaction", launcher(), {})):
+            with self.subTest(code):
+                stop, log = self.wait(pages, **more)
+                self.assertEqual(launch.NOT_OPENED[code], str(stop))
+                self.assertIn(f"原因={code}", log)
+
+    def test_no_window_looks_at_the_own_desktop_again_before_blaming_it(self):
+        """开启动器以前看过、没有，才走到这里：再看一眼，真有才叫他去右下角找，没有就叫他去后台桌面看。"""
+        for own, code in (("", "no_window"), ("maybe_here", "window_here"), ("launcher_here", "window_here"), ("game_here", "window_here")):
+            with self.subTest(own):
+                stop, log = self.wait([], exists=False, own=own)
+                self.assertEqual(launch.NOT_OPENED[code], str(stop))
+                self.assertIn(f"原因={code}", log)
+                self.looked.assert_called_once_with("AzurPromilia.exe")
+        self.wait([], own="maybe_here")
+        self.looked.assert_not_called()                          # 启动器出来过的，缘故已经看到了
+
+    def test_update_is_sent_to_the_launcher_not_into_the_game(self):
+        stop, log = self.wait(launcher(("立即更新", .55, .55, 120, 30, .99)))
+        self.assertIsInstance(stop, launch.UpdateRequired)
+        self.assertEqual(launch.UPDATE_FIRST, str(stop))
+        self.assertIn("原因=updating", log)
+
+    def test_words_on_the_page_stay_out_of_the_reason(self):
+        _stop, log = self.wait(launcher(rows=(("随便什么字", .3, .3, 120, 30, .99),)))
+        self.assertNotIn("随便什么字", log)
+
+
+class OwnDesktopTests(unittest.TestCase):
+    """自己的桌面上开没开着游戏、启动器：只看进程名、会话号，启动器再看一眼在哪个文件夹。"""
+    GAME, RIGHT = Path("X:/AP/Game/AzurPromilia.exe"), Path("X:/AP/1.0/launcher.exe")
+
+    def look(self, *rows, paths=None, game=GAME, right=RIGHT, child=7):
+        with patch.object(launch, "_processes", return_value=[(session, i, name.lower()) for i, (session, name) in enumerate(rows)]), \
+                patch.object(launch, "_path_of", side_effect=lambda pid: (paths or {}).get(pid, "" if launch.game_exe(rows[pid][1]) else None)), patch.object(launch, "launcher_path", return_value=right), \
+                patch("ok.child_session.win_api.current_session_id", return_value=1), patch("ok.child_session.win_api.child_session_id", return_value=child):
+            return launch.on_own_desktop(game)
+
+    def test_only_the_sure_ones_stop_it(self):
+        ours, other, japan = str(self.RIGHT), "X:/别的游戏/launcher.exe", "Y:/AzurPromiliaJP/1.0/launcher.exe"
+        for want, rows, more in (
+                ("", (), {}), ("game_here", [(1, "AzurPromilia.exe")], {}), ("game_here", [(1, "AzurPromilia.exe")], dict(child=None)),
+                ("", [(1, "AzurPromilia.exe"), (7, "AzurPromilia.exe")], {}),                    # 后台那个已经开着
+                ("", [(3, "AzurPromilia.exe")], {}),                                             # 别人登录着的桌面，不归这里说
+                ("maybe_here", [(1, "AzurPromiliaJP.exe")], {}),                                 # 别的服的，能不能一起开没见过
+                ("maybe_here", [(1, "AzurPromilia.exe")], dict(right=None)),                     # WeGame 版没有官方启动器，说不准
+                ("maybe_here", [(1, "AzurPromilia.exe")], dict(game=None)),
+                ("launcher_here", [(1, "Launcher.exe")], dict(paths={0: ours})),
+                ("launcher_here", [(1, "launcher.exe")], dict(paths={0: "x:/ap/0.9/Launcher.exe"})),              # 同一处装的旧版
+                ("maybe_here", [(1, "launcher.exe")], dict(paths={0: japan})),                   # 别的服、别的渠道的，占的不是同一个名额
+                ("maybe_here", [(1, "AzurPromiliaJP.exe"), (1, "launcher.exe")], dict(paths={1: japan})),
+                ("launcher_here", [(1, "launcher.exe"), (1, "launcher.exe")], dict(paths={0: ours, 1: japan})),
+                ("maybe_here", [(1, "launcher.exe")], dict(paths={0: japan}, right=None)),
+                ("maybe_here", [(1, "launcher.exe")], dict(paths={0: japan}, game=None)),
+                ("launcher_here", [(1, "launcher.exe")], dict(paths={0: "X:/AP/launcher.exe"}, right=Path("X:/AP/launcher.exe"))),
+                ("", [(1, "launcher.exe")], dict(paths={0: other}, right=Path("X:/AP/launcher.exe"))),            # 启动器直接放在安装的那一层，旁边别的游戏不算
+                ("game_here", [(1, "AzurPromilia.exe")], dict(paths={0: "x:/ap/game/azurpromilia.exe"})),
+                ("game_here", [(1, "AzurPromilia.exe")], dict(paths={0: ""})),                   # 看不到在哪，照名字算
+                ("maybe_here", [(1, "AzurPromilia.exe")], dict(paths={0: "Y:/另一处/AzurPromilia.exe"})),         # 名字一样，不是要开的那一个
+                ("", [(1, "launcher.exe")], dict(paths={0: other})),                             # 好多游戏的启动器都叫这个名字
+                ("maybe_here", [(1, "launcher.exe")], dict(paths={0: ""})),                      # 看不到在哪个文件夹
+                ("", [(1, "launcher.exe")], {}),                                                 # 刚看到就退了
+                ("", [(1, "AzurPromilia.exe")], dict(paths={0: None})),
+                ("", [(1, "launcher.exe"), (7, "launcher.exe")], dict(paths={0: ours}))):        # 后台那个开着，说明没被挡住
+            with self.subTest(want=want, rows=rows, **more):
+                self.assertEqual(want, self.look(*rows, **more))
+
+    def test_cannot_look_is_not_a_reason_to_stop(self):
+        with patch.object(launch, "_processes", side_effect=OSError):
+            self.assertEqual("", launch.on_own_desktop(self.GAME))
+
+    def test_the_real_list_has_this_program_in_it(self):
+        import os
+        from ok.child_session import win_api
+        rows = {pid: (session, name) for session, pid, name in launch._processes()}
+        self.assertEqual(win_api.current_session_id(), rows[os.getpid()][0])
+        self.assertTrue(rows[os.getpid()][1].startswith("python"))
+        self.assertIn("python", launch._path_of(os.getpid()).lower())
 
 
 class LauncherMessagesTests(unittest.TestCase):

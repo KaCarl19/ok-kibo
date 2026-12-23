@@ -307,6 +307,21 @@ class MendTests(Room):
         self.doubt()
         self.assertEqual((len(self.starts), self.keeper.broken), (5, False))
 
+    def test_the_same_words_are_written_once_a_minute(self):
+        """用户的日志里，后台桌面还没登录的一小时，同一句写了两百多遍。"""
+        self.file.unlink()
+        self.session, asked = None, lambda: self.keeper._tend("定位取不到画面")
+        with self.assertLogs("ok.kibo.helpers", "WARNING") as log:
+            for _ in range(20):
+                asked()
+                self.now += 2.9
+            self.assertEqual(1, len(log.output))
+            self.now += 5
+            asked()
+            self.assertEqual(2, len(log.output))
+            self.keeper._tend("换了一个起因")
+            self.assertEqual(3, len(log.output))
+
     def test_a_desktop_that_is_gone_is_never_signed_in_again(self):
         self.helper.crash()
         self.session = None

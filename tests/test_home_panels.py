@@ -146,7 +146,7 @@ class Fits(Board):
         self.panel = self.put(StartPanel(), 604, 536)
 
     def test_every_case_fits_with_one_alert(self):
-        self.assertEqual(64, len(cases()))
+        self.assertEqual(66, len(cases()))
         for wide in (604, 571):
             self.panel.setGeometry(0, 0, wide, 536)
             for name, f in (cases() | chores() | hunts()).items():
@@ -156,6 +156,24 @@ class Fits(Board):
                     self.assertEqual([], clipped(panel))
                     if panel.view.main is not None:
                         self.assertTrue(inside(panel, panel.go))
+
+    def test_what_it_says_when_the_background_game_did_not_open_fits(self):
+        """这几句是原话照摆的，比写好的那几步长：最窄的一栏里字也不能切掉。"""
+        from src.kibo.game_launcher import DESK_SIGN_IN, HERE, NOT_OPENED, UPDATE_FIRST
+        from src.kibo.plain_words import classify
+        from src.ui import ok_patches
+        said = {**HERE, **NOT_OPENED, "updating": UPDATE_FIRST, **{name: getattr(ok_patches, name) for name in (
+            "_SESSION_WAIT", "_SESSION_STALE", "_SESSION_MUTE", "_SESSION_CHANGED", "_SESSION_PERMISSION")}}
+        del said["maybe_here"]                              # 只弹一句，不停下来
+        made = {name: over(f"help:{classify(text)}", ending_text=text, maps=(), seg=None, carry=None, found=0) for name, text in said.items()}
+        made["waits"] = facts(phase="boot", asks=DESK_SIGN_IN)
+        for size in ((604, 536), (571, 536), (408, 452)):
+            self.panel.setGeometry(0, 0, *size)
+            for name, f in made.items():
+                with self.subTest(name, size=size):
+                    panel = self.feed(self.panel, f)
+                    self.assertEqual([], clipped(panel))
+                    self.assertTrue(inside(panel, panel.go))
 
     def test_narrowest_column_still_shows_the_big_button_whole(self):
         """最窄的一栏可以滚，但大按钮一直在，字一个都不切。"""

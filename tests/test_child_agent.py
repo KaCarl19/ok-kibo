@@ -57,6 +57,35 @@ class InstalledTests(unittest.TestCase):
             self.assertIn("started", done.stdout.decode("utf-8", "replace"))
 
 
+class RealPixelsTests(unittest.TestCase):
+    """Windows 显示缩放不是 100% 的电脑：不说一声自己要真实像素，系统就把 1920×1080 的窗口报成 1536×864（125%），
+    截图照着裁，四边都没了。12-24 一位玩家的日志：小地图一直认不出，说成「像在放剧情」。"""
+    ASK = "import ctypes; how = ctypes.c_int(-1); ctypes.windll.shcore.GetProcessDpiAwareness(None, ctypes.byref(how)); print('看到的是', how.value)"
+
+    def test_what_goes_wrong_without_it(self):
+        from ok.device.capture_methods.bitblt_utils import get_crop_point
+        self.assertEqual((0, 0), get_crop_point(1920, 1080, 1920, 1080))
+        self.assertEqual((192, 24), get_crop_point(1920, 1080, 1536, 864), "左右各裁掉 192，小地图没了一大半")
+
+    def test_the_picture_helper_asks_for_them_first(self):
+        with tempfile.TemporaryDirectory() as folder:
+            home, inner = Path(folder, "working"), Path(folder, "working", "ok", "child_session")
+            script = home / "src" / "kibo" / "child_session" / "agent.py"
+            for path in (inner, script.parent):
+                path.mkdir(parents=True)
+            script.write_bytes(OURS.read_bytes())
+            for path, text in ((home / "ok" / "__init__.py", ""), (inner / "__init__.py", self.ASK), (inner / "host.py", ""), (inner / "agent_server.py", ""),
+                               (inner / "agent.py", "def main():\n    return 0\n")):
+                path.write_text(text, encoding="utf-8")
+            done = subprocess.run([sys.executable, "-S", "-E", "-X", "utf8", str(script)], cwd=folder, capture_output=True, timeout=60, creationflags=0x08000000)
+            self.assertIn("看到的是 2", done.stdout.decode("utf-8", "replace"), done.stderr.decode("utf-8", "replace")[-800:])
+
+    def test_so_does_the_one_that_clicks(self):
+        with tempfile.TemporaryDirectory() as folder:
+            done = python("-c", "import src.kibo.camera_agent as a; a._is_admin = lambda: False; a.main(['--elevated']); " + self.ASK, env={**os.environ, "LOCALAPPDATA": folder})
+            self.assertIn("看到的是 2", done.stdout.decode("utf-8", "replace"), done.stderr.decode("utf-8", "replace")[-800:])
+
+
 class CrashBoxTests(unittest.TestCase):
     """后台桌面里别的程序崩了，「停止工作」的框盖在游戏中间，挥刀那一下按不到游戏上（12-23 验收时真的碰到）。"""
     ALL = {1: ("#32770", True, "WerFault.exe", "QuickLook.exe"),           # 就是这一种

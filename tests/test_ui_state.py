@@ -1,4 +1,4 @@
-"""现在该说什么：每种状态一条，先后两两都对，一整趟从点开始到结束快放一遍，要你帮忙的 22 种都说得全。"""
+"""现在该说什么：每种状态一条，先后两两都对，一整趟从点开始到结束快放一遍，要你帮忙的 23 种都说得全。"""
 from dataclasses import fields, replace
 from datetime import datetime, timedelta
 from itertools import combinations, product
@@ -438,7 +438,7 @@ class ViewTests(unittest.TestCase):
 
 
 class HelpTests(unittest.TestCase):
-    """22 种要你帮忙，两种桌面，每一种都说得全。"""
+    """23 种要你帮忙，两种桌面，每一种都说得全。"""
 
     def test_the_switch_we_name_is_really_on_that_page(self):
         """「后台桌面」是框架自带的页，平时不收鼠标，右下角那个开关关了才点得进去。以前写的是「我来操作」，哪一页都没有这个按钮，人就卡在那里。"""
@@ -463,6 +463,18 @@ class HelpTests(unittest.TestCase):
         for text in ("需要人工确认登录、付费或弹窗", "等待游戏进入大世界超时，请在小地图可见后再点开始", "游戏掉线了。本趟已自动重开 2 次，不再重试，请检查网络或游戏后再开始"):
             self.assertNotIn(text, spoken)
         self.assertEqual(TEXTS["case.popup.line"], view(over("help:popup", ending_text="需要手动登录")).line)
+
+    def test_open_on_his_own_desktop_is_not_sent_to_the_background_one(self):
+        """要关的在他自己的桌面上，头一步不能叫他去后台桌面。"""
+        from src.kibo.game_launcher import HERE, NOT_OPENED
+        for text in (HERE["game_here"], HERE["launcher_here"], NOT_OPENED["window_here"], NOT_OPENED["running"]):
+            with self.subTest(text):
+                got = view(over("help:here", ending_text=text, maps=(), seg=None, carry=None, found=0))
+                self.assertEqual((2, None, "start_run"), (len(got.steps), got.steps[0].go, got.main.do))
+                self.assertEqual(text.partition("。")[0] + "。", got.line)
+        for code in ("no_button", "no_window"):                  # 缘故在后台桌面里的，头一步就是去那里
+            got = view(over("help:manual", ending_text=NOT_OPENED[code]))
+            self.assertEqual((3, "go_game"), (len(got.steps), got.steps[0].go.do))
 
     def test_every_case_on_both_desktops(self):
         for case, where in product(HELP, ("back", "desk")):
@@ -952,6 +964,22 @@ class TripTests(Film):
         got = self.finish()
         self.assertEqual(("help", "popup", "start_run", ""), (got.id, got.case, got.main.do, got.small))
         self.assertIsNone(self.index.last())                             # 没飞起来不算一趟
+
+    def test_waiting_for_the_background_desktop_to_sign_in(self):
+        """点了开始，后台桌面停在输密码那一步：这时任务还排着队，首页就要说去哪看。"""
+        from src.kibo.game_launcher import DESK_SIGN_IN
+        from src.ui.ok_patches import _SESSION_WAIT
+        self.next()
+        self.next(pending=True, back=True)
+        got = self.next(30, asks=DESK_SIGN_IN)
+        self.assertEqual(("waits", "去后台桌面"), (got.id, got.main.text))
+        self.assertIn("输密码", got.line)
+        self.next(90, asks="")
+        self.tracker.note(self.raw.clock, _SESSION_WAIT, failed=True)
+        self.next(pending=False)
+        got = self.next(1)
+        self.assertEqual(("help", "desk", "reconnect"), (got.id, got.case, got.main.do))
+        self.assertIn("输密码", got.steps[1].text)
 
     def test_waiting_for_him_to_sign_in(self):
         """等登录能等 10 分钟，比「打开太久」的 8 分钟还长：等着的时候一直写要他登录，登好以后接着写正在打开，不能变成正在跑图。"""

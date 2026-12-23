@@ -16,7 +16,7 @@
 </p>
 
 > [!NOTE]
-> This page describes **1.1.0**, which has a completely new interface. If you are updating from 1.0, start with [what changes](#coming-from-10). If you still use 1.0.8, read the [1.0.8 guide](https://github.com/KaCarl19/ok-kibo/blob/v1.0.8/README.md) (Chinese).
+> This page describes **1.1.1**, a bug-fix update to 1.1.0. Version 1.1 has a completely new interface. If you are updating from 1.0, start with [what changes](#coming-from-10). If you still use 1.0.8, read the [1.0.8 guide](https://github.com/KaCarl19/ok-kibo/blob/v1.0.8/README.md) (Chinese).
 >
 > The app's own text is in Chinese only. Button names below are given in Chinese with a translation.
 
@@ -162,7 +162,7 @@ The switch at the top right changes between 简易 (Simple) and 进阶 (Advanced
 
 1. On the home page, choose 在后台跑，不打扰我. Then open 后台桌面 (Background desktop) on the left and click 启动 (Start).
 2. If it says Windows 未启用子会话 (child sessions are off), click 启用 (Enable) below, then click 启动 again. This is needed once. If it asks for administrator rights, close the app, right-click its icon and choose Run as administrator.
-3. If it asks for a password, enter your Windows account password, not your PIN. For a Microsoft account, use that account's password. It is stored in Windows Credential Manager and the app does not send it anywhere.
+3. If it asks for a password, enter your Windows account password, not your PIN. For a Microsoft account, use that account's password. It is stored in Windows Credential Manager and the app does not send it anywhere. If your Microsoft account is passwordless and automatic sign-in fails, use your current desktop instead.
 4. When the desktop appears, open the game in it as you normally would, log in, enter the open world, change the four settings and get on your mount.
 5. **If your clicks do nothing there, turn off 仅查看 (View only) at the bottom right of that page.** Turn it back on when you are done. Do the same whenever the app stops and asks for your help.
 
