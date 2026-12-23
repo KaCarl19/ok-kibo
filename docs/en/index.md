@@ -4,7 +4,7 @@
 
 [简体中文](../index.md) · [繁體中文](../zh-TW/index.md) · [Project home](https://kacarl19.github.io/ok-kibo/) · [Progress](https://ok-kibo-feedback.shimakazebz.workers.dev/)
 
-See where you are in Azur Promilia, fly 新芽山谷 and 弗利斯城邦 automatically, and save the location of rare Kibo on your own PC. You catch rare Kibo yourself. This page describes 1.1.0, which has a completely new interface. The app's own text is in Chinese only, so button names are given in Chinese with a translation.
+See where you are in Azur Promilia, fly 新芽山谷 and 弗利斯城邦 automatically, and save the location of rare Kibo on your own PC. You catch rare Kibo yourself. This page describes 1.1.1, which has a completely new interface. The app's own text is in Chinese only, so button names are given in Chinese with a translation.
 
 **Automatic runs, egg collection and Kibo farming can all get your account banned.** The app presses keys and moves the mouse for you, which may break the game's rules. This is also true when it runs in the background. If the publisher detects it, you may be banned and lose your characters, Kibo and anything you paid for. You take this risk yourself. To avoid it, use only the map or 帮我盯着 (Watch for me) on the app's home page. Neither uses your mouse or keyboard.
 
@@ -43,7 +43,7 @@ Then click 开始跑图 (Start). The first run covers only 新芽山谷 and take
 
 ## What has and has not been tested
 
-Everything was tested on one PC only, the author's, on the mainland China server, mostly at 1920×1080 in the background. Running on your current desktop has only had one short test. Other people's PCs, the WeGame version, and the Japanese and Traditional Chinese servers have not been tested. The author's PC crashed with a blue screen twice during runs, and the cause is not known yet. Save your work before you start.
+Everything was tested on one PC only, the author's, on the mainland China server, mostly at 1920×1080 in the background. Running on your current desktop has only had one short test. Other people's PCs, the WeGame version, and the Japanese and Traditional Chinese servers have not been tested. The author's PC has crashed with a blue screen three times while the game and the app were both open. All three stopped inside the game's own anti-cheat driver. Whether it also happens without the app is not known. Save your work before you start.
 
 ## Help and community
 
