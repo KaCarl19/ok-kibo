@@ -167,7 +167,7 @@ On the Japanese and Traditional Chinese servers, please use the map only for now
 **Ban risk: yes.** Read the [full risk](#ban-risk) first. If you cannot accept it, do not use this.
 
 1. [Install](#install), open the app and choose 用我现在的桌面 (On my current desktop). It works right away. In 1.1.0 it has only had one short test, so please watch the first few runs. To keep using your PC, take the next one instead.
-2. Open the game yourself and enter the open world. [Change four settings and get on the butterfly mount](#first-run).
+2. Open the game yourself and enter the open world. [Change five settings and get on the butterfly mount](#first-run).
 3. Read the risk notice, tick the box yourself, then click 开始跑图 (Start).
 4. Leave the mouse and keyboard alone while it runs. To stop, click 停止 (Stop) or press <kbd>F9</kbd>.
 5. Look at 发现 (Found) afterwards. You catch the rare Kibo yourself.
@@ -185,7 +185,7 @@ The first run covers only 新芽山谷. The author's own runs took about half an
 
 1. [Install](#install), open the app and choose 在后台跑，不打扰我 (In the background).
 2. Follow [Setting up the background desktop](#setting-up-the-background-desktop). This takes a few extra steps once.
-3. Log in to the game on that desktop, change the four settings and get on the butterfly mount.
+3. Log in to the game on that desktop, change the five settings and get on the butterfly mount.
 4. Read the risk notice, tick the box yourself, then click 开始跑图 (Start). You can keep using your PC.
 
 The game and the app use a lot of memory, so a PC with 16 GB may stutter. Whether the background desktop works on Windows Home has not been tested.
@@ -286,7 +286,13 @@ After installing, the home page of the app takes you through three steps of its 
 - **用我现在的桌面 (On my current desktop):** uses the mouse and keyboard, ban risk. Works right away. Open the game yourself and enter the open world first. Leave the mouse and keyboard alone while it runs.
 - **我自己玩，只帮我盯着 (I play, it only watches):** does not touch the mouse and keyboard. The app only looks at the picture.
 
-**2. Prepare two things in the game.** First open 设置 (Settings), then 其他 (Other), and set four options:
+**2. Prepare two things in the game.** Press <kbd>Esc</kbd> in the game and click the gear at the top left to open the settings. In the row of small icons at the very bottom, the leftmost is 控制 (Controls) and the rightmost is 其他 (Other).
+
+First set one option in 控制. **Without it the app cannot call your mount, and the run never takes off:**
+
+- 空中骑乘快捷操作 (Quick mount in the air): **长按跳跃** (Hold jump). The default is 连续跳跃 (Jump repeatedly).
+
+Then set four options in 其他:
 
 - 小地图 (Minimap): **锁定方向** (Fixed direction)
 - 移动方向视角辅助 (Camera follows movement): **关闭** (Off)
@@ -312,13 +318,40 @@ The game picture is shown on the 后台桌面 (Background desktop) page. Closing
 
 1. On the home page, choose 在后台跑，不打扰我. Then open 后台桌面 (Background desktop) on the left and click 启动 (Start).
 2. If it says Windows 未启用子会话 (child sessions are off), click 启用 (Enable) below, then click 启动 again. This is needed once. If it asks for administrator rights, close the app, right-click its icon and choose Run as administrator.
-3. If it asks for a password, enter your Windows account password, not your PIN. For a Microsoft account, use that account's password. It is stored in Windows Credential Manager and the app does not send it anywhere. If your Microsoft account is passwordless and automatic sign-in fails, use your current desktop instead.
-4. When the desktop appears, open the game in it as you normally would, log in, enter the open world, change the four settings and get on your mount.
+3. If it asks for a password, enter your Windows account password, not your PIN. For a Microsoft account, use that account's password. It is stored in Windows Credential Manager and the app does not send it anywhere. No password, a wrong password or a failed sign-in: see [Cannot sign in](#cannot-sign-in) below.
+4. When the desktop appears, open the game in it as you normally would, log in, enter the open world, change the five settings and get on your mount.
 5. **If your clicks do nothing there, turn off 仅查看 (View only) at the bottom right of that page.** Turn it back on when you are done. Do the same whenever the app stops and asks for your help.
 
-Whether this works on Windows Home has not been tested.
+</details>
+
+<a id="cannot-sign-in"></a>
+
+<details>
+<summary><strong>Cannot sign in? No password? Look here</strong></summary>
+
+**Try this first: restart the PC, then click 启动 (Start) without entering a password.** Windows only skips the password if you have signed in to the PC again after this feature was turned on. Signing in with a PIN, fingerprint or face is fine.
+
+If you entered a password before, make the app forget it: on the 后台桌面 (Background desktop) page click 设置 (Settings) at the bottom left, then 忘记 (Forget) next to 已保存的密码 (Saved password).
+
+If it still fails, look at the code in the message:
+
+| Code | What it means | What to do |
+| --- | --- | --- |
+| 2055 | Wrong password | Enter your Windows password, not the PIN. For a Microsoft account, use that account's password. |
+| 3079 | Windows does not allow this account to sign in this way, most likely because it has no password | Forget the saved password, restart, then click 启动 without a password. |
+| 3335 | Too many wrong attempts, the account is locked for a while | Stop trying. Wait 15 minutes or so, restart, then click 启动 without a password. |
+| 516, 264, 2308 | Not about the password: the Windows remote desktop service cannot be reached | Restart first. If that does not help, press <kbd>Win</kbd>+<kbd>R</kbd>, run `services.msc` and find Remote Desktop Services. If its startup type is Disabled, set it to Manual, then start it. "Optimizer" tools often turn it off. |
+| 3847, 4615 | The password has expired | Set a new password in Windows first. |
+
+- **Your account has no password:** restart as described above. Usually it stops asking.
+- **Passwordless Microsoft account:** try the restart first. If it still asks, the only way is to turn off "Passwordless account" on the security page of your Microsoft account and set a password. Otherwise use your current desktop.
+- **Nothing works:** use your current desktop. Map runs and egg collection work the same there; only repeated farming does not.
+
+That no password is needed after a restart comes from Microsoft's documentation. The author has not tried it on a PC without a password.
 
 </details>
+
+Whether this works on Windows Home has not been tested.
 
 ## Requirements
 
