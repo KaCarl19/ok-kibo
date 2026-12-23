@@ -145,6 +145,7 @@ button{font:inherit;color:inherit;cursor:pointer}
 
 /* 还能干什么 */
 .marks{display:flex;flex-wrap:wrap;gap:8px 28px;margin-top:20px;font-size:15px}
+.clip[id]{scroll-margin-top:24px}
 .tag{display:inline-flex;align-items:center;gap:8px;font-size:15px;line-height:1.5}
 .tag::before{content:"";width:22px;height:14px;flex:none;border:1.5px solid var(--ink);background:var(--seen)}
 .tag.hand::before{background:var(--hatch)}
@@ -299,7 +300,7 @@ button{font:inherit;color:inherit;cursor:pointer}
       <h1>替你飞遍地图，<br>把特殊奇波<br>记下来</h1>
       <p class="lead">ok-kibo 是《蓝色星原：旅谣》电脑版的免费开源工具。你点一下开始，它自己飞，见到异色、闪光、星彩就记下在哪。还能捡蛋、看地图、算配队。</p>
     </div>
-    <figure class="clip sheet" data-clip="fly_hero">
+    <figure class="clip sheet" id="clip-fly_hero" data-clip="fly_hero">
       <video width="1600" height="900" muted loop playsinline controls preload="none" poster="media/fly_hero.jpg" aria-label="软件自己骑着坐骑飞过野外的录像，没有声音"><source src="media/fly_hero.webm" type="video/webm"><source src="media/fly_hero.mp4" type="video/mp4"></video><figcaption>实机录像：骑着龙贴地飞，迎面一座石壁，它自己绕过去。</figcaption>
     </figure>
   </div>
@@ -323,7 +324,7 @@ button{font:inherit;color:inherit;cursor:pointer}
     <p class="lead">你点「开始跑图」，后面都是它自己来。想停，点「停止」，或者在哪个窗口都能按 F9。</p>
     <ol class="stops">
       <li class="stop">
-        <figure class="clip" data-clip="boot"><video width="960" height="540" muted loop playsinline controls preload="none" data-poster="media/boot.jpg" aria-label="软件自己打开游戏，进到能走动的画面"><source src="media/boot.webm" type="video/webm"><source src="media/boot.mp4" type="video/mp4"></video><figcaption>前 2 秒是界面演示，后面是实机录像，快进过，真的要 3 分钟左右。</figcaption></figure>
+        <figure class="clip" id="clip-boot" data-clip="boot"><video width="960" height="540" muted loop playsinline controls preload="none" data-poster="media/boot.jpg" aria-label="软件自己打开游戏，进到能走动的画面"><source src="media/boot.webm" type="video/webm"><source src="media/boot.mp4" type="video/mp4"></video><figcaption>前 2 秒是界面演示，后面是实机录像，快进过，真的要 3 分钟左右。</figcaption></figure>
         <div class="say"><span class="pin" aria-hidden="true">1</span>
           <h3>自己把游戏打开</h3>
           <p>在后台跑的时候，它会打开官方启动器，一路进到能走动的画面，大约 3 分钟。</p>
@@ -331,7 +332,7 @@ button{font:inherit;color:inherit;cursor:pointer}
         </div>
       </li>
       <li class="stop">
-        <figure class="clip" data-clip="fly"><video width="960" height="540" muted loop playsinline controls preload="none" data-poster="media/fly.jpg" aria-label="骑着蝴蝶坐骑贴着地面飞，从树旁边绕过去"><source src="media/fly.webm" type="video/webm"><source src="media/fly.mp4" type="video/mp4"></video><figcaption>实机录像，几段剪在一起。</figcaption></figure>
+        <figure class="clip" id="clip-fly" data-clip="fly"><video width="960" height="540" muted loop playsinline controls preload="none" data-poster="media/fly.jpg" aria-label="骑着蝴蝶坐骑贴着地面飞，从树旁边绕过去"><source src="media/fly.webm" type="video/webm"><source src="media/fly.mp4" type="video/mp4"></video><figcaption>实机录像，几段剪在一起。</figcaption></figure>
         <div class="say"><span class="pin" aria-hidden="true">2</span>
           <h3>贴着地面，一处一处飞过去</h3>
           <p>它照真实地形飞，自己绕开山。会刷新奇波的地方，新芽山谷有 962 处，弗利斯城邦有 1247 处。飞完一遍，再回头补漏掉的。</p>
@@ -339,7 +340,7 @@ button{font:inherit;color:inherit;cursor:pointer}
         </div>
       </li>
       <li class="stop">
-        <figure class="clip" data-clip="found"><video width="960" height="540" muted loop playsinline controls preload="none" data-poster="media/found.jpg" aria-label="路上见到特殊奇波，软件记下位置"><source src="media/found.webm" type="video/webm"><source src="media/found.mp4" type="video/mp4"></video><figcaption>前半是实机录像，小地图和大画面是同一趟的两个时刻；后半是软件界面的演示。</figcaption></figure>
+        <figure class="clip" id="clip-found" data-clip="found"><video width="960" height="540" muted loop playsinline controls preload="none" data-poster="media/found.jpg" aria-label="路上见到特殊奇波，软件记下位置"><source src="media/found.webm" type="video/webm"><source src="media/found.mp4" type="video/mp4"></video><figcaption>前半是实机录像，小地图和大画面是同一趟的两个时刻；后半是软件界面的演示。</figcaption></figure>
         <div class="say"><span class="pin" aria-hidden="true">3</span>
           <h3>见到特殊的，马上记下来</h3>
           <p>时间、位置、截图都记在「发现」里，一只一行，点开就能在地图上看。它不会替你抓，特殊奇波要你自己抓。</p>
@@ -347,7 +348,7 @@ button{font:inherit;color:inherit;cursor:pointer}
         </div>
       </li>
       <li class="stop">
-        <figure class="clip" data-clip="goto"><video width="960" height="540" muted loop playsinline controls preload="none" data-poster="media/goto.jpg" aria-label="在地图上点一处，软件自己飞过去"><source src="media/goto.webm" type="video/webm"><source src="media/goto.mp4" type="video/mp4"></video><figcaption>实机录像，几段剪在一起，中间的路略过了。</figcaption></figure>
+        <figure class="clip" id="clip-goto" data-clip="goto"><video width="960" height="540" muted loop playsinline controls preload="none" data-poster="media/goto.jpg" aria-label="软件骑着蝴蝶坐骑飞过瀑布和树林，飞到地方"><source src="media/goto.webm" type="video/webm"><source src="media/goto.mp4" type="video/mp4"></video><figcaption>实机录像，几段剪在一起，中间的路略过了。</figcaption></figure>
         <div class="say"><span class="pin" aria-hidden="true">4</span>
           <h3>想过去，点一下就带你去<span class="trial">试验</span></h3>
           <p>在「地图」上点一处，再点「去这里」，它自己飞到那儿。首领的领地外面它会停住，不进去。</p>
@@ -415,11 +416,11 @@ button{font:inherit;color:inherit;cursor:pointer}
     <ul class="marks"><li class="tag hand">会动键盘鼠标，有封号风险</li><li class="tag">只看画面，不碰键盘鼠标</li></ul>
 
     <div class="job">
-      <figure class="clip" data-clip="egg"><video width="960" height="540" muted loop playsinline controls preload="none" data-poster="media/egg.jpg" aria-label="软件飞到蛋巢，把蛋捡起来"><source src="media/egg.webm" type="video/webm"><source src="media/egg.mp4" type="video/mp4"></video><figcaption>实机录像，几段剪在一起。</figcaption></figure>
+      <figure class="clip" id="clip-egg" data-clip="egg"><video width="960" height="540" muted loop playsinline controls preload="none" data-poster="media/egg.jpg" aria-label="软件飞到蛋巢，把蛋捡起来"><source src="media/egg.webm" type="video/webm"><source src="media/egg.mp4" type="video/mp4"></video><figcaption>实机录像，几段剪在一起。</figcaption></figure>
       <div class="txt">
         <h3>捡蛋</h3>
         <p>先跑一趟图，路过有蛋的蛋巢，它会记下来。再点首页的「去捡蛋」，它一个一个飞过去捡，一个大约一分钟。</p>
-        <p>去得了的 65 个蛋，捡到 59 个。有奇波守着的大蛋巢捡不了。</p>
+        <p>作者几趟加起来，去得了的 65 个蛋捡到 59 个。有奇波守着的大蛋巢捡不了。</p>
         <span class="tag hand">会动键盘鼠标，第一次会再问你</span>
       </div>
     </div>
@@ -436,7 +437,7 @@ button{font:inherit;color:inherit;cursor:pointer}
         </ul>
         <span class="tag hand">会动键盘鼠标，第一次会再问你</span>
       </div>
-      <figure class="clip" data-clip="hunt"><video width="960" height="540" muted loop playsinline controls preload="none" data-poster="media/hunt.jpg" aria-label="软件在一处群落打奇波"><source src="media/hunt.webm" type="video/webm"><source src="media/hunt.mp4" type="video/mp4"></video><figcaption>实机录像，几段剪在一起。</figcaption></figure>
+      <figure class="clip" id="clip-hunt" data-clip="hunt"><video width="960" height="540" muted loop playsinline controls preload="none" data-poster="media/hunt.jpg" aria-label="软件在一处群落打奇波"><source src="media/hunt.webm" type="video/webm"><source src="media/hunt.mp4" type="video/mp4"></video><figcaption>实机录像，几段剪在一起。</figcaption></figure>
     </div>
     <div class="lap" id="lap">
       <svg viewBox="0 0 420 420" role="img" aria-label="示意图：八处奇波围成一圈，蝴蝶坐骑轮着去打"><circle cx="210" cy="210" r="150" fill="none" stroke="#7fa6b2" stroke-width="2" stroke-dasharray="3 9"/><circle id="lapTrace" cx="210" cy="210" r="150" fill="none" stroke="#ad1a68" stroke-width="4" transform="rotate(-90 210 210)" stroke-dasharray="0 999"/><g id="lapSpots"></g><text id="lapClock" x="210" y="216" text-anchor="middle" font-size="50" class="disp" fill="#112f3d">0:00</text><text x="210" y="246" text-anchor="middle" font-size="16" fill="#3d5966">这一圈用了多久</text><g id="lapMe"><use href="#butterfly" transform="scale(1.1)"/></g></svg>
@@ -450,7 +451,7 @@ button{font:inherit;color:inherit;cursor:pointer}
     </div>
 
     <div class="job wide-pic">
-      <figure class="clip" data-clip="back"><video width="960" height="540" muted loop playsinline controls preload="none" data-poster="media/back.jpg" aria-label="游戏在后台桌面里跑，前面照常用电脑"><source src="media/back.webm" type="video/webm"><source src="media/back.mp4" type="video/mp4"></video><figcaption>左边是你在用电脑（画的），右边是游戏在后台桌面里自己飞（实机）。</figcaption></figure>
+      <figure class="clip" id="clip-back" data-clip="back"><video width="960" height="540" muted loop playsinline controls preload="none" data-poster="media/back.jpg" aria-label="游戏在后台桌面里跑，前面照常用电脑"><source src="media/back.webm" type="video/webm"><source src="media/back.mp4" type="video/mp4"></video><figcaption>左边是你在用电脑（画的），右边是游戏在后台桌面里自己飞（实机）。</figcaption></figure>
       <div class="txt">
         <h3>在后台跑，你接着用电脑</h3>
         <p>游戏开在另一块看不见的桌面里，不占你手上的键盘鼠标。那边的画面，在软件的「后台桌面」这一页看得到。</p>
@@ -462,7 +463,7 @@ button{font:inherit;color:inherit;cursor:pointer}
     <ul class="more">
       <li><h3>帮我盯着</h3><p>你自己玩，它在旁边看画面，见到特殊奇波就替你记下来。不用打勾就能开。</p><span class="tag">只看画面</span></li>
       <li><h3>地图</h3><p>看自己在哪、周围有什么、哪些地方今天看过了。每个游戏号的记录自动分开存。</p><span class="tag">只看画面</span></li>
-      <li><h3>配队养成</h3><p>你自己填角色和等级，它算今天刷什么、带哪几个。算出来的没有拿去实战比过。</p><span class="tag">只算不动手</span></li>
+      <li><h3>配队养成</h3><p>你自己填角色和等级，它算今天刷什么、带哪几个，这样不动键盘鼠标。点「去游戏里看一遍」，让软件替你翻角色和背包，就会动，有封号风险。算出来的没有拿去实战比过。</p><span class="tag hand">去游戏里看会动键盘鼠标</span></li>
       <li><h3>仓库家园<span class="trial">试验</span></h3><p>去游戏里一页页看一遍，告诉你哪些奇波可以放、家园怎么排。不锁、不放、不派，照着单子自己动手。</p><span class="tag hand">会替你翻页</span></li>
       <li><h3>接自己的 AI<span class="trial">试验</span></h3><p>把你问的话和算好的结果，发给你选的那一家。要你自己有口令（API Key），钱由那一家收。默认关着，点过同意才会发。</p><span class="tag bare">默认关着</span></li>
     </ul>
@@ -474,7 +475,7 @@ button{font:inherit;color:inherit;cursor:pointer}
     <h2>打开软件，长这样</h2>
     <p class="lead">首页就一个大按钮，照着三步做就能开始。</p>
     <div class="looks">
-      <figure class="clip sheet" data-clip="ui"><video width="960" height="540" muted loop playsinline controls preload="none" data-poster="media/ui.jpg" aria-label="ok-kibo 的界面，从首页点到各个页面"><source src="media/ui.webm" type="video/webm"><source src="media/ui.mp4" type="video/mp4"></video><figcaption>界面是真的，里面的数字是演示用的。</figcaption></figure>
+      <figure class="clip sheet" id="clip-ui" data-clip="ui"><video width="960" height="540" muted loop playsinline controls preload="none" data-poster="media/ui.jpg" aria-label="ok-kibo 的界面，从首页点到各个页面"><source src="media/ui.webm" type="video/webm"><source src="media/ui.mp4" type="video/mp4"></video><figcaption>界面是真的，里面的数字是演示用的。</figcaption></figure>
       <div>
         <h3>怕复杂就用简易</h3>
         <p style="margin-top:8px">第一次打开是「简易」，只留常用的几页。右上角点「进阶」，左边会多出几页。换来换去，不影响正在跑的。点一下试试：</p>
