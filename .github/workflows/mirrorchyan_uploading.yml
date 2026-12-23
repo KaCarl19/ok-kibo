@@ -3,16 +3,14 @@ name: mirrorchyan_release
 on:
   workflow_dispatch:
     inputs:
-        tag:
-            required: true
+      tag:
+        default: ''
+        required: false
 
 jobs:
   mirrorchyan:
     runs-on: ubuntu-latest
-    if: >-
-      github.repository_owner == 'KaCarl19' && vars.MIRRORCHYAN_ENABLED == 'true' &&
-      (github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'release' && !github.event.release.draft && !github.event.release.prerelease))
+    if: ${{ github.repository_owner == 'KaCarl19' }}
     strategy:
       fail-fast: false
       matrix:
@@ -23,32 +21,13 @@ jobs:
           - os: win
             arch: ''
             filename: 'ok-kibo-win32-China-full-*.zip'
-    permissions:
-      contents: read
-    env:
-      RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
-
     steps:
-      - name: Verify published stable release
-        id: verify
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        shell: pwsh
-        run: |
-          if ($env:RELEASE_TAG -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+\z') { exit 0 }
-          $json = gh api repos/KaCarl19/ok-kibo/releases/latest
-          if ($LASTEXITCODE -ne 0) { throw 'Release lookup failed' }
-          $release = $json | ConvertFrom-Json
-          if ($release.tag_name -ceq $env:RELEASE_TAG -and $release.draft -eq $false -and $release.prerelease -eq $false) {
-            'allowed=true' >> $env:GITHUB_OUTPUT
-          }
       - uses: MirrorChyan/uploading-action@v1
-        if: steps.verify.outputs.allowed == 'true'
         with:
           filetype: latest-release
           filename: ${{ matrix.filename }}
           mirrorchyan_rid: ok-kibo
-          tag: ${{ env.RELEASE_TAG }}
+          tag: ${{ inputs.tag }}
 
           os: ${{ matrix.os }}
           arch: ${{ matrix.arch }}

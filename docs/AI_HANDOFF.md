@@ -23,7 +23,7 @@ Entry format:
 ## Log
 
 ### 2026-12-23 17:08 · GPT · Mirror 酱国内版分发
-- China 安装包用 win/x64，更新 ZIP 用 win/空架构。PyAppify 保留 GitHub，两个工作流按上游最新正式版校验 tag。
+- China 安装包用 win/x64，更新 ZIP 用 win/空架构。PyAppify 保留 GitHub，Release 成功后触发分发，两个工作流由 Mirror 酱 action 按版本号判定渠道。
 - 发布渠道测试 4 项及 actionlint 通过。本地缺少打包依赖，全量测试未通过，未实测客户端更新。
 
 ### 2026-12-12 08:10 · Claude · 新功能「回放我的录制」：玩家自己录、软件照着复现

@@ -20,7 +20,7 @@ class ChannelTests(unittest.TestCase):
         self.assertIn("__file__", self.steps["Verify bundled packages"])
 
     def test_stable_only(self):
-        for name in ("Sync Repositories", "Release", "Trigger MirrorChyanUploading"):
+        for name in ("Sync Repositories", "Release"):
             self.assertIn("if: steps.channel.outputs.name == 'stable'", self.steps[name])
         self.assertIn("if ($LASTEXITCODE -ne 0)", self.steps["Run tests"])
 
@@ -38,10 +38,11 @@ class ChannelTests(unittest.TestCase):
         self.assertNotIn("steps.sync", preview)
 
     def test_mirror_both_entrypoints(self):
-        for path in ("mirrorchyan_uploading.yml", "mirrorchyan_release_note.yml"):
+        self.assertIn("id: release", self.steps["Release"])
+        self.assertIn("if: steps.release.outcome == 'success'", self.steps["Trigger MirrorChyanUploading"])
+        for path, tag in (("mirrorchyan_uploading.yml", "tag: ${{ inputs.tag }}"),
+                          ("mirrorchyan_release_note.yml", "version_name: ${{ inputs.tag || github.event.release.tag_name }}")):
             s = (ROOT/path).read_text(encoding="utf8")
-            for line in ("vars.MIRRORCHYAN_ENABLED == 'true'", "!github.event.release.prerelease",
-                         "!github.event.release.draft", "steps.verify.outputs.allowed == 'true'",
-                         "$release.draft -eq $false", "$release.prerelease -eq $false",
-                         "gh api repos/KaCarl19/ok-kibo/releases/latest", "$release.tag_name -ceq $env:RELEASE_TAG"):
-                self.assertIn(line, s)
+            self.assertIn(tag, s)
+            self.assertNotIn("prerelease", s)
+            self.assertNotIn("channel:", s)

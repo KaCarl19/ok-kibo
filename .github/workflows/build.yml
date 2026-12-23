@@ -164,6 +164,7 @@ jobs:
             使用前请阅读 README 中的风险说明。自动跑图模拟键鼠，存在账号风险。
 
       - name: Release
+        id: release
         uses: softprops/action-gh-release@v2
         if: steps.channel.outputs.name == 'stable'
         with:
@@ -184,8 +185,7 @@ jobs:
           files: pyappify_dist/*
 
       - name: Trigger MirrorChyanUploading
-        # Mirror酱 1.0.1 接入：拿到 rid 和上传密钥后在仓库 Variables 设 MIRRORCHYAN_ENABLED=true
-        if: steps.channel.outputs.name == 'stable' && vars.MIRRORCHYAN_ENABLED == 'true'
+        if: steps.release.outcome == 'success'
         shell: bash
         run: |
           gh workflow run --repo $GITHUB_REPOSITORY mirrorchyan_uploading.yml -f tag=${{ github.ref_name }}
