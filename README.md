@@ -53,10 +53,9 @@
 
 国内下载慢的话：
 
-- [夸克网盘](https://pan.quark.cn/s/7aa0ce7d0f54) 或 [百度网盘](https://pan.baidu.com/s/1tpqgMSrLvlp39xEDYxCauA?pwd=kbb4)（提取码 `kbb4`）。网盘比 GitHub 晚一点才换成新版，下载前看清文件名里的版本号。
 - [Mirror酱](https://mirrorchyan.com/zh/projects?rid=ok-kibo)。它是付费的第三方下载站，要在它的网站上自己买 CDK（下载用的兑换码）。买了以后也能填进软件：「设置」里的「更新和关于」，贴上，点「保存」。以后更新，便携版点「更新」，安装版点「下载新版安装包」，就从它那里下。不买照样能从 GitHub 免费下载、更新。
 
-只认 GitHub 发布页和上面这几个链接，别处来的可能被改过。
+只认 GitHub 发布页和上面这个链接，别处来的可能被改过。
 
 ## 怎么更新
 

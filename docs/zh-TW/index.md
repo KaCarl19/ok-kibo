@@ -13,7 +13,6 @@
 適用於 Windows 10 / 11（64 位元）和《藍色星原：旅謠》電腦版。自動功能只在中國大陸伺服器試過，日本和繁中伺服器請先只看地圖。
 
 - 前往 [GitHub 最新正式版](https://github.com/KaCarl19/ok-kibo/releases/latest)，在 Assets 裡選一個，兩個內容一樣，不再區分中國大陸版和國際版。`ok-kibo-setup` 開頭的 `.exe` 是安裝版，按兩下即可安裝。`ok-kibo-portable` 開頭的 `.7z` 是免安裝版，請完整解壓縮到新資料夾，再執行 `ok-kibo.cmd`，資料夾名稱只用英文和數字。
-- 備用下載有[夸克網盤](https://pan.quark.cn/s/7aa0ce7d0f54)和[百度網盤](https://pan.baidu.com/s/1tpqgMSrLvlp39xEDYxCauA?pwd=kbb4)（提取碼 `kbb4`）。網盤會晚一點才換成新版，下載前請看清楚檔名裡的版本號碼。
 - 已經安裝 1.0 的話：從「ok-kibo 启动器」開啟，會自己換成新版，不會先問你；從「ok-kibo」圖示開啟的、用免安裝版的，會提示有新版本，點「更新」才換。更新後想用舊介面，請點「設置」，在「更新和關於」裡點「用回舊界面」，結束軟體再重新開啟。
 
 ## 只看地圖

@@ -303,9 +303,8 @@ jobs:
             ### 已经装着的怎么更新
               * 从「ok-kibo 启动器」打开，会自己换成新版，不会先问你。从「ok-kibo」图标打开的、用便携版的，点「更新」才换
             ### 国内下载慢
-              * [夸克网盘](https://pan.quark.cn/s/7aa0ce7d0f54)、[百度网盘](https://pan.baidu.com/s/1tpqgMSrLvlp39xEDYxCauA?pwd=kbb4)（提取码 kbb4）。网盘要晚一点才换成新版，下载前看清文件名里的版本号
               * [Mirror酱](https://mirrorchyan.com/zh/projects?rid=ok-kibo) 是付费的第三方下载，要自己买 CDK。不买照样能从本页下载
-              * 只认上面这几个链接和本页，别处来的安装包可能被改过
+              * 只认本页和上面的 Mirror酱，别处来的安装包可能被改过
           files: pyappify_dist/*
 
       - name: Wait for the live check

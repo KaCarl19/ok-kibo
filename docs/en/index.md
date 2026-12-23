@@ -13,7 +13,6 @@ See where you are in Azur Promilia, fly 新芽山谷 and 弗利斯城邦 automat
 You need 64-bit Windows 10 or 11 and the PC client. Automatic features have only been tested on the mainland China server. On the Japanese and Traditional Chinese servers, please use the map only for now.
 
 - Open the [latest stable release](https://github.com/KaCarl19/ok-kibo/releases/latest) and pick one file under Assets. Both contain the same app, and there is no longer a separate version for China and other regions. The `.exe` whose name starts with `ok-kibo-setup` is the installer. The `.7z` whose name starts with `ok-kibo-portable` is the portable version: extract all of it into a new folder and run `ok-kibo.cmd`. Use only English letters and digits in the folder name.
-- The Quark and Baidu mirrors on the project home page get the new version a little later. Check the version number in the file name before you download.
 - If you already have 1.0: opened through its launcher (ok-kibo 启动器), it changes to the new version by itself, without asking. Opened from the ok-kibo icon, or as the portable version, it tells you and changes only after you click 更新 (Update). To go back to the old interface after updating, open 设置 (Settings), click 用回旧界面 (Use the old interface) under 更新和关于 (Updates and about), then exit the app and open it again.
 
 ## Map only
