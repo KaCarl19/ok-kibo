@@ -42,6 +42,6 @@ class ChannelTests(unittest.TestCase):
             s = (ROOT/path).read_text(encoding="utf8")
             for line in ("vars.MIRRORCHYAN_ENABLED == 'true'", "!github.event.release.prerelease",
                          "!github.event.release.draft", "steps.verify.outputs.allowed == 'true'",
-                         "$release.isDraft -eq $false", "$release.isPrerelease -eq $false",
-                         "$release.isLatest -eq $true", "$release.tagName -ceq $env:RELEASE_TAG"):
+                         "$release.draft -eq $false", "$release.prerelease -eq $false",
+                         "gh api repos/KaCarl19/ok-kibo/releases/latest", "$release.tag_name -ceq $env:RELEASE_TAG"):
                 self.assertIn(line, s)

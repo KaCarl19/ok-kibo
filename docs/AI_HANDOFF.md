@@ -22,6 +22,10 @@ Entry format:
 
 ## Log
 
+### 2026-12-23 17:08 · GPT · Mirror 酱国内版分发
+- China 安装包用 win/x64，更新 ZIP 用 win/空架构。PyAppify 保留 GitHub，两个工作流按上游最新正式版校验 tag。
+- 发布渠道测试 4 项及 actionlint 通过。本地缺少打包依赖，全量测试未通过，未实测客户端更新。
+
 ### 2026-12-12 08:10 · Claude · 新功能「回放我的录制」：玩家自己录、软件照着复现
 - 主人要求：玩家可以自己录制操作，软件只需要复现。
 - `src/kibo/player_replay.py`：录制（.json + .track.json + .keys.json + frames）→ `<录制名>.replay/NN.json`（按加载画面切段；
