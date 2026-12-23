@@ -198,7 +198,7 @@ Positions are read from the picture and can be a few metres off. Those marked as
 
 ## Known problems
 
-- The author's PC has crashed with a blue screen three times while the game and the app were both open. The cause is not known yet. Save your work before you open them.
+- The author's PC has crashed with a blue screen three times while the game and the app were both open. The crash records show that all three stopped inside the game's own anti-cheat driver. Whether it also happens without the app is not known. Save your work before you open them.
 - The app and the game use a lot of memory. A PC with 16 GB may stutter.
 - After a game update, flying close to the ground, egg collection and repeated farming may stop working until a new version of ok-kibo is out.
 

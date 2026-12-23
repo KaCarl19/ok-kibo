@@ -3,110 +3,912 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="description" content="ok-kibo 是《蓝色星原：旅谣》的 Windows 地图助手。查看位置和朝向，沿航线探索新芽山谷与弗利斯城邦，记录异色与闪光奇波。">
-<title>ok-kibo · 蓝色星原：旅谣地图助手</title>
-<link rel="icon" href="icon.png">
+<title>ok-kibo：替你飞遍《蓝色星原：旅谣》的地图，记下特殊奇波</title>
+<meta name="description" content="ok-kibo 是《蓝色星原：旅谣》电脑版的免费开源工具：自动跑图找异色、闪光、星彩奇波，捡蛋，看地图，算配队。会动键盘鼠标的功能有封号风险。">
+<meta name="theme-color" content="#d6e8ee">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:site_name" content="ok-kibo">
+<meta property="og:url" content="https://kacarl19.github.io/ok-kibo/">
+<meta property="og:title" content="ok-kibo：替你飞遍地图，记下特殊奇波">
+<meta property="og:description" content="《蓝色星原：旅谣》电脑版的免费开源工具。自动跑图、捡蛋、地图、配队养成。自动的功能有封号风险，看清楚再用。">
+<meta property="og:image" content="https://kacarl19.github.io/ok-kibo/media/fly_hero.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://kacarl19.github.io/ok-kibo/">
+<link rel="icon" type="image/png" href="media/icon-128.png">
+<link rel="preload" href="media/heading.woff2" as="font" type="font/woff2" crossorigin>
 <style>
-*{box-sizing:border-box}
-:root{font:16px/1.7 "Segoe UI","Microsoft YaHei",sans-serif;color:#162847;background:#f3f7fc;--blue:#1759ad;--line:#dce6f2}
-body,h1,h2,h3,p{margin:0}
-body{background:radial-gradient(ellipse at 80% 0,#d9eeff,transparent 60%)}
-.wrap{max-width:1176px;width:92%;margin:auto}
-a{color:var(--blue);text-decoration:none}
-a:hover{text-decoration:underline;text-underline-offset:4px}
-a:focus-visible,summary:focus-visible{outline:3px solid #da832d;outline-offset:4px}
-header,nav,.brand,.actions,footer,.links{display:flex;align-items:center;gap:24px;flex-wrap:wrap}
-header,footer{justify-content:space-between;padding:22px 0}
-.brand{gap:10px;color:#11284d;font-size:24px;font-weight:750;letter-spacing:-1px}
-.brand img{width:45px;height:45px}
-nav a,footer a{color:#334968;font-size:15px;font-weight:550}
-.hero{background:#101f48;position:relative;isolation:isolate;overflow:hidden;border-radius:28px;color:white;padding:52px 5%;box-shadow:0 16px 36px #1d365525}
-.hero:before,.hero:after{content:"";position:absolute;inset:0;z-index:-1}
-.hero:before{background:url(ok-kibo.svg) right center/auto 103% no-repeat;right:-38px}
-.hero:after{background:linear-gradient(90deg,#0c1a3c 0%,#102555 32%,#10255500 55%)}
-.kicker{color:#94e5ef;font-weight:650;letter-spacing:2px;font-size:14px}
-h1{font-size:clamp(34px,4vw,54px);letter-spacing:-.04em;line-height:1.24;margin:14px 0}
-h1 span{color:#ffe4a0}
-.intro{max-width:27em;color:#e1edff;font-size:16px}
-.actions{gap:12px;margin-top:26px}
-.button{display:inline-flex;align-items:center;justify-content:center;gap:12px;border-radius:12px;padding:11px 20px;font-weight:650;color:white;border:1px solid #a9c6ec80;background:#122d5ee0}
-.primary{color:#0c234c;background:#ffdf92;border-color:#ffdf92}
-.button:hover{filter:brightness(1.08);text-decoration:none}
-.links{font-size:14px;gap:16px;margin:20px 0 0;color:#d0e2ff}
-.links a{color:white;text-decoration:underline;text-underline-offset:4px}
-.grid{display:grid;grid-template-columns:1.55fr 1fr;gap:22px;margin:28px 0}
-.panel{background:#fff;border:1px solid var(--line);border-radius:20px;padding:26px 30px}
-h2{font-size:22px;letter-spacing:-.5px;margin-bottom:18px}
-.steps{list-style:none;counter-reset:steps;padding:0;margin:0}
-.steps li{counter-increment:steps;position:relative;padding-left:46px;margin-top:18px}
-.steps li:before{content:counter(steps,decimal-leading-zero);position:absolute;left:0;top:1px;background:#e8f3ff;color:#205799;border-radius:10px;width:34px;line-height:34px;text-align:center;font-weight:700;font-size:14px}
-h3,summary{font-size:17px;font-weight:650}
-.panel p{font-size:15px;color:#4d607b;margin-top:5px}
-code{color:#264b79;background:#eef4fa;border-radius:5px;padding:1px 4px;overflow-wrap:anywhere}
-details{padding:12px 0;border-bottom:1px solid var(--line)}
-details:first-of-type{padding-top:0}
-summary{cursor:pointer;color:var(--blue)}
-aside{display:flex;flex-direction:column}
-aside .notice{margin-top:20px;border-radius:12px;background:#fff6e4;padding:13px 16px;color:#754513;font-size:14px}
-footer{gap:12px;font-size:14px;color:#526681;border-top:1px solid var(--line)}
-footer div{display:flex;gap:16px;flex-wrap:wrap}
-@media(max-width:950px){.grid{grid-template-columns:1fr}.hero:after{background:linear-gradient(90deg,#102555 0%,#102555ec 38%,#10255511 100%)}.hero:before{right:-124px}.intro{max-width:46%}nav{gap:15px}}
-@media(max-width:720px){
-header{padding:15px 0;gap:10px}.brand{font-size:21px}.brand img{width:34px;height:34px}nav{gap:12px}nav a{font-size:14px}
-.hero{padding:24px 22px 194px;border-radius:20px}
-.hero:before{inset:auto -4px -3px 0;height:200px;background-size:auto 100%}
-.hero:after{background:linear-gradient(#101f48 calc(100% - 200px),#101f4800 calc(100% - 144px))}
-.intro{max-width:100%}.kicker{letter-spacing:1px;font-size:12px}
-.actions{gap:8px;margin-top:20px}.button{font-size:14px;padding:10px 14px}
-.links{gap:10px;font-size:13px;margin-top:16px}
-.grid{gap:14px;margin:16px 0}.panel{padding:20px}h2{font-size:20px}
+/* 标题字：未来荧黑 Glow Sans SC Extended Heavy（SIL OFL 1.1），只留了这一页标题用到的字。https://github.com/welai/glow-sans */
+@font-face{font-family:"Kibo Heading";src:url(media/heading.woff2) format("woff2");font-weight:800;font-display:swap}
+:root{
+  color-scheme:light;
+  --sea:#d6e8ee; --paper:#f5faf9; --deep:#0d3a4d; --ink:#112f3d; --ink2:#3d5966;
+  --course:#ad1a68; --course-dark:#8c1153; --seen:#93cba0; --seen-deep:#1c6545;
+  --star:#f4b62f; --alert:#a83208; --alert-bg:#fff3e2; --line:#b3cdd6;
+  --hatch:repeating-linear-gradient(135deg,var(--alert) 0 5px,#ffd9a8 5px 11px);
+  --head:"Kibo Heading","Microsoft YaHei UI","Microsoft YaHei","PingFang SC","Noto Sans SC",sans-serif;
+  font:16px/1.8 "Microsoft YaHei UI","Microsoft YaHei","PingFang SC","Noto Sans SC",sans-serif;
+  color:var(--ink);background:var(--sea);scroll-behavior:smooth;-webkit-text-size-adjust:100%
 }
-@media(max-width:540px){nav .wide{display:none}.hero:before{background-size:auto 100%}.button{flex:1;padding:10px 6px;gap:6px}h1{font-size:clamp(27px,8.3vw,36px)}}
-@media(min-width:410px) and (max-width:720px){.hero:before{height:clamp(210px,49vw,354px)}.hero{padding-bottom:clamp(207px,48vw,347px)}.hero:after{background:linear-gradient(#101f48 calc(100% - clamp(210px,49vw,354px)),#101f4800 calc(100% - 30vw))}}
+*,*::before,*::after{box-sizing:border-box}
+body,h1,h2,h3,p,ul,ol,dl,dd,figure{margin:0}
+p{text-wrap:pretty}
+ul,ol{padding:0;list-style:none}
+body{overflow-x:clip}
+h1,h2,h3,.disp{font-family:var(--head);font-weight:800;line-height:1.35;text-wrap:balance;word-break:keep-all;overflow-wrap:anywhere}
+h1{font-size:clamp(34px,4.5vw,58px);line-height:1.22}
+h2{font-size:clamp(27px,3.3vw,42px)}
+h3{font-size:clamp(20px,1.9vw,24px)}
+img,video,svg{display:block;max-width:100%}
+a{color:var(--course-dark);text-underline-offset:4px}
+a:hover{text-decoration-thickness:2px}
+:focus-visible{outline:3px solid var(--course);outline-offset:3px;border-radius:3px}
+.sea-dark :focus-visible{outline-color:var(--star)}
+code{font:.94em/1.4 Consolas,"Microsoft YaHei UI",monospace;background:#dfecef;padding:1px 5px;border-radius:3px;overflow-wrap:anywhere}
+.wrap{width:min(1160px,100% - 48px);margin-inline:auto}
+.lead{font-size:clamp(17px,1.5vw,19px);color:var(--ink2);max-width:36em;margin-top:14px}
+.skip{position:absolute;left:-999px;top:0;background:#fff;padding:10px 16px;z-index:9}
+.skip:focus{left:8px;top:8px}
+.band{padding:clamp(64px,8vw,112px) 0}
+.on-paper{background:var(--paper)}
+button{font:inherit;color:inherit;cursor:pointer}
+
+/* 顶上 */
+.top{display:flex;align-items:center;justify-content:space-between;gap:8px 28px;flex-wrap:wrap;padding:14px 0}
+.brand{display:flex;align-items:center;gap:10px;font-family:var(--head);font-weight:800;font-size:22px;color:var(--ink);text-decoration:none}
+.brand img{width:42px;height:42px}
+.top nav{display:flex;flex-wrap:wrap;gap:2px 22px}
+.top nav a{color:var(--ink);text-decoration:none;font-size:15px;padding:6px 0}
+.top nav a:hover{text-decoration:underline}
+
+/* 图框：地图边上那一圈黑白相间的刻度 */
+.sheet{position:relative;padding:9px;background:#fff;outline:1.5px solid var(--ink)}
+.sheet::before,.sheet::after{content:"";position:absolute;left:9px;right:9px;height:4px;background:repeating-linear-gradient(90deg,var(--ink) 0 28px,#fff 28px 56px)}
+.sheet::before{top:2.5px}.sheet::after{bottom:2.5px}
+
+/* 动图 */
+.clip{position:relative;display:grid;grid-template-columns:minmax(0,1fr)}
+.clip video{grid-area:1/1;width:100%;height:auto;background:#bcd5dd}
+.clip .ctl{grid-area:1/1;align-self:end;justify-self:end;margin:10px;z-index:1;display:flex;align-items:center;gap:7px;background:#0d2b39e0;color:#fff;border:0;border-radius:4px;padding:5px 12px 5px 9px;font-size:14px;line-height:1.5}
+.clip .ctl::before{content:"";width:12px;height:12px;background:currentColor;clip-path:polygon(0 0,33% 0,33% 100%,66% 100%,66% 0,100% 0,100% 100%,0 100%)}
+.clip .ctl.off::before{clip-path:polygon(8% 0,100% 50%,8% 100%)}
+.clip .ctl.off.big{place-self:center;font-size:17px;padding:11px 22px 11px 18px;background:var(--course)}
+.clip .ctl:hover{background:var(--course-dark)}
+.clip figcaption,.cap{font-size:14px;color:var(--ink2);margin-top:8px;line-height:1.65}
+
+/* 开头 */
+.hero{padding:10px 0 clamp(48px,6vw,84px)}
+.hero-main{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.32fr);gap:clamp(28px,4vw,56px);align-items:center}
+.hero p.lead{margin-top:18px}
+.get{display:grid;grid-template-columns:430px minmax(0,1fr);gap:22px clamp(24px,3vw,44px);align-items:stretch;margin-top:clamp(24px,3vw,36px)}
+.get-btns{display:flex;flex-wrap:wrap;gap:12px;align-content:start}
+.btn{display:block;background:var(--course);color:#fff;text-decoration:none;padding:11px 24px 12px;border-radius:5px;line-height:1.45;border:2px solid var(--course)}
+.btn b{display:block;font-family:var(--head);font-weight:800;font-size:19px}
+.btn span{font-size:14px}
+.btn:hover{background:var(--course-dark);border-color:var(--course-dark)}
+.btn.alt{background:var(--paper);color:var(--course-dark)}
+.btn.alt:hover{background:#fff}
+.get-note{flex-basis:100%;font-size:14px;color:var(--ink2);line-height:1.65;max-width:31em}
+.risk{position:relative;background:var(--alert-bg);padding:15px 20px 15px 34px;color:#4a2410;line-height:1.72;font-size:15.5px}
+.risk::before{content:"";position:absolute;inset:0 auto 0 0;width:15px;background:var(--hatch)}
+.risk strong{color:var(--alert)}
+.risk .disp{display:block;font-size:19px;color:var(--alert);margin-bottom:2px}
+
+/* 一趟跑图 */
+.run{position:relative}
+.course{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible}
+.course path{fill:none;stroke-linecap:round;stroke-linejoin:round}
+.course .wide{stroke:var(--seen);stroke-width:62;opacity:.62}
+.course .plan{stroke:var(--ink);stroke-width:2;stroke-dasharray:3 9;opacity:.5}
+.course .done{stroke:var(--course);stroke-width:4}
+.run>.lead{max-width:min(36em,54%)}
+.stops{position:relative;margin-top:clamp(36px,5vw,64px);display:grid;gap:clamp(72px,11vw,150px)}
+.stop{display:grid;grid-template-columns:minmax(0,1.42fr) minmax(0,1fr);gap:clamp(28px,5vw,72px);align-items:center}
+.stop:nth-child(even){grid-template-columns:minmax(0,1fr) minmax(0,1.42fr)}
+.stop:nth-child(even) .clip{order:2}
+.say{position:relative;padding-left:56px}
+.pin{position:absolute;left:0;top:2px;width:30px;height:30px;border-radius:50%;background:#fff;border:3px solid var(--course);font:700 15px/24px Consolas,monospace;text-align:center;color:var(--course-dark)}
+.say p{margin-top:10px}
+.say .fact{margin-top:14px;padding-top:12px;border-top:1.5px solid var(--ink);font-size:15px;color:var(--ink2)}
+
+/* 深海里的示意地图 */
+.sea-dark{background:var(--deep);color:#e9f5f5}
+.sea-dark .lead{color:#bdd8de}
+.play{display:grid;grid-template-columns:minmax(0,1fr) 312px;margin-top:34px;background:#0a2e3d;outline:1.5px solid #6fa1ae}
+.board{position:relative;background:#a8d3de}
+.board svg{width:100%;height:auto}
+.side{padding:20px 22px 22px;display:flex;flex-direction:column;gap:14px;font-size:15px}
+.side .row{display:flex;gap:10px;flex-wrap:wrap}
+.do{background:var(--star);color:#2b2105;border:0;border-radius:5px;padding:9px 22px;font-family:var(--head);font-weight:800;font-size:18px}
+.do:hover{background:#ffcb57}
+.do[disabled]{background:#48697a;color:#dcebee;cursor:default}
+.do2{background:none;border:1.5px solid #86b0bb;border-radius:5px;padding:7px 16px;color:#e9f5f5;font-size:15px}
+.do2:hover{background:#174a5e}
+.tell{min-height:3.4em;line-height:1.7}
+.nums{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.nums dt{font-size:14px;color:#bdd8de;line-height:1.4}
+.nums dd{font-family:var(--head);font-weight:800;font-size:25px;line-height:1.3}
+.finds{display:grid;gap:8px}
+.finds li{display:flex;align-items:center;gap:9px;border-top:1px solid #2f5b6b;padding-top:8px}
+.finds li span{flex:1}
+.legend{display:flex;flex-wrap:wrap;gap:6px 24px;font-size:14px;margin-top:14px;color:#bdd8de}
+.legend li{display:flex;align-items:center;gap:8px}
+.legend svg{width:24px;height:16px;flex:none}
+#map .spot{fill:#fff;stroke:#b23b2c;stroke-width:2.6}
+#map .spot.ok{fill:#1c6545;stroke:#e7f5e6;stroke-width:1.6}
+#map .star{opacity:0;transform-box:fill-box;transform-origin:center}
+#map .star.on{opacity:1;animation:pop .5s cubic-bezier(.2,1.6,.4,1)}
+@keyframes pop{from{transform:scale(0)}}
+.wing{animation:flap .5s ease-in-out infinite alternate}
+@keyframes flap{to{transform:scaleY(.55)}}
+.still .wing{animation:none}
+
+/* 还能干什么 */
+.marks{display:flex;flex-wrap:wrap;gap:8px 28px;margin-top:20px;font-size:15px}
+.tag{display:inline-flex;align-items:center;gap:8px;font-size:15px;line-height:1.5}
+.tag::before{content:"";width:22px;height:14px;flex:none;border:1.5px solid var(--ink);background:var(--seen)}
+.tag.hand::before{background:var(--hatch)}
+.tag.bare::before{display:none}
+.trial{display:inline-block;border:1.5px solid var(--ink);border-radius:3px;font:700 14px/1.5 "Microsoft YaHei UI","Microsoft YaHei","PingFang SC",sans-serif;padding:0 7px;margin-left:8px;vertical-align:.18em;white-space:nowrap}
+.job{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(28px,4.5vw,64px);align-items:center;margin-top:clamp(52px,6vw,84px)}
+.job .txt>p{margin-top:12px}
+.job .tag{margin-top:12px}
+.job.wide-pic{grid-template-columns:minmax(0,1.5fr) minmax(0,1fr)}
+.lap{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.05fr);gap:clamp(24px,4vw,56px);align-items:center;margin-top:36px;padding:clamp(20px,3vw,36px);background:#e3f0f2}
+.lap svg{width:100%;max-width:400px;margin-inline:auto}
+.lap .tell{min-height:5.1em;margin-top:12px}
+.lap .btn{border:2px solid var(--course);margin-top:12px;font-family:var(--head);font-weight:800;font-size:18px;padding:8px 22px}
+.points{margin-top:14px;display:grid;gap:8px}
+.points li{position:relative;padding-left:20px}
+.points li::before{content:"";position:absolute;left:2px;top:.72em;width:8px;height:8px;background:var(--course);transform:rotate(45deg)}
+.more{margin-top:clamp(56px,7vw,92px);border-top:2px solid var(--ink)}
+.more>li{display:grid;grid-template-columns:250px minmax(0,1fr) 190px;gap:8px 32px;padding:22px 0;border-bottom:1px solid var(--line);align-items:baseline}
+.more .tag{font-size:14px}
+
+/* 界面 */
+.looks{display:grid;grid-template-columns:minmax(0,1.75fr) minmax(0,1fr);gap:clamp(28px,4vw,56px);margin-top:36px;align-items:center}
+.oldui{margin-top:44px;border-top:2px solid var(--ink);padding-top:20px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.6fr);gap:4px 40px}
+.oldui h3{grid-row:span 2}
+.seg{display:inline-flex;border:1.5px solid var(--ink);border-radius:6px;overflow:hidden;margin-top:16px;background:#fff}
+.seg button{border:0;background:none;padding:7px 24px}
+.seg button[aria-pressed=true]{background:var(--ink);color:#fff}
+.seg button:focus-visible{outline-offset:-5px}
+.pages{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px;min-height:140px;align-content:flex-start}
+.pages li{background:#fff;border:1px solid var(--line);border-radius:4px;padding:4px 13px;font-size:15px}
+.pages li.x{background:#f7dfea;border-color:#d58bb0}
+.pages li[hidden]{display:none}
+
+/* 开始用 */
+.steps3{display:grid;gap:0;margin-top:40px}
+.steps3>li{display:grid;grid-template-columns:64px minmax(0,1fr);padding:0 0 44px;position:relative}
+.steps3>li:not(:last-child)::before{content:"";position:absolute;left:21px;top:46px;bottom:0;border-left:4px solid var(--course)}
+.steps3 .pin{position:relative;top:0;width:46px;height:46px;font-size:21px;line-height:40px}
+.steps3 h3{padding-top:6px}
+.steps3 p{margin-top:8px;max-width:44em}
+.pick{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0;margin-top:16px;border:1.5px solid var(--ink);background:#fff}
+.pick li{padding:16px 18px 18px;border-left:1px solid var(--line)}
+.pick li:first-child{border-left:0}
+.pick b{display:block}
+.pick p{font-size:15px;color:var(--ink2);margin-top:4px}
+.set{border-collapse:collapse;margin-top:14px;background:#fff;border:1.5px solid var(--ink)}
+.set td{padding:8px 18px;border-top:1px solid var(--line)}
+.set tr:first-child td{border-top:0}
+.set td:last-child{font-weight:700}
+.ways{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0;margin-top:30px;border:1.5px solid var(--ink);background:#fff}
+.ways>div{padding:20px 24px 24px}
+.ways>div+div{border-left:1px solid var(--line)}
+.ways ol{list-style:decimal;padding-left:1.4em;margin-top:8px;display:grid;gap:6px}
+.boxes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:28px;margin-top:26px}
+.boxes svg{width:100%;border:1px solid var(--line);background:#fff}
+.boxes p{margin-top:10px;font-size:15px}
+.path{margin-top:48px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px clamp(28px,5vw,72px);align-items:start}
+.path label{font-weight:700;display:block}
+.path input{width:100%;margin-top:8px;font:17px/1.4 Consolas,"Microsoft YaHei UI",monospace;padding:11px 13px;border:1.5px solid var(--ink);border-radius:4px;background:#fff;color:var(--ink)}
+.verdict{margin-top:10px;font-weight:700;min-height:3.4em}
+.verdict.ok{color:var(--seen-deep)}.verdict.no{color:var(--alert)}
+
+/* 下载、更新、试过没试过 */
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:40px clamp(28px,5vw,72px);margin-top:40px;align-items:start}
+.tbl{width:100%;border-collapse:collapse;margin-top:14px}
+.tbl th{text-align:left;font-weight:700;vertical-align:top;padding:12px 18px 12px 0;width:42%}
+.tbl td{padding:12px 0;vertical-align:top}
+.tbl tr{border-top:1px solid var(--line)}
+.tbl tr:first-child{border-top:2px solid var(--ink)}
+.tbl.tried th{width:34%}
+.sub{margin-top:44px}
+.two.faq{margin-top:clamp(56px,7vw,88px)}
+.faq details{border-top:1px solid var(--line)}
+.faq details:first-of-type{border-top:2px solid var(--ink);margin-top:16px}
+.faq details:last-of-type{border-bottom:1px solid var(--line)}
+.faq summary{cursor:pointer;font-weight:700;padding:13px 0}
+.faq details p,.faq details ol{padding:0 0 16px 18px;max-width:46em}
+.faq details ol{list-style:decimal;padding-left:40px}
+.foot{background:var(--deep);color:#d5e8ec;padding:44px 0 52px;font-size:15px}
+.foot a{color:#fff}
+.foot .cols{display:flex;flex-wrap:wrap;justify-content:space-between;gap:20px 48px}
+.foot ul{display:flex;flex-wrap:wrap;gap:6px 24px}
+.foot p{max-width:44em}
+
+@media(max-width:1000px){
+  .hero-main{grid-template-columns:1fr}
+  .hero-main h1 br{display:none}
+  .get{grid-template-columns:1fr}
+  .play{grid-template-columns:1fr}
+  .more>li{grid-template-columns:1fr auto}
+  .more>li>p{grid-column:1/-1;grid-row:2}
+}
+@media(max-width:760px){
+  .wrap{width:calc(100% - 36px)}
+  .top nav{gap:0 15px}
+  .top nav a{font-size:14px}
+  .top .gh{display:none}
+  .hero{display:flex;flex-direction:column}
+  .hero-main{display:contents}
+  .hero-main figure{order:3;margin-top:26px}
+  .run>.lead{max-width:none}
+  .btn span{font-size:13px;white-space:nowrap}
+  .stop,.stop:nth-child(even),.job,.job.wide-pic,.lap,.looks,.oldui,.path,.two{grid-template-columns:minmax(0,1fr)}
+  .stop .say{order:-1}
+  .stop:nth-child(even) .clip{order:0}
+  .stop{gap:20px}
+  .course .wide{stroke-width:30}
+  .say{padding-left:46px}
+  .stop figcaption{padding-left:46px}
+  .oldui h3{grid-row:auto}
+  .job .clip{order:2}
+  .pick,.boxes,.ways{grid-template-columns:1fr}
+  .ways>div{padding:16px 18px 18px}
+  .ways>div+div{border-left:0;border-top:1px solid var(--line)}
+  .pick li{border-left:0;border-top:1px solid var(--line)}
+  .pick li:first-child{border-top:0}
+  .boxes{gap:22px}
+  .get-btns .btn{flex:1 1 150px;padding-inline:9px}
+  .steps3>li{grid-template-columns:44px minmax(0,1fr)}
+  .steps3 .pin{width:34px;height:34px;font-size:16px;line-height:28px}
+  .steps3>li:not(:last-child)::before{left:15px;top:34px}
+  .steps3 h3{padding-top:1px}
+  .set td{padding:8px 12px}
+  .more>li{grid-template-columns:1fr}
+  .more>li>p{grid-row:auto}
+  .sheet::before,.sheet::after{background:repeating-linear-gradient(90deg,var(--ink) 0 16px,#fff 16px 32px)}
+}
+@media(prefers-reduced-motion:reduce){
+  :root{scroll-behavior:auto}
+  .wing,#map .star.on{animation:none}
+}
 </style>
 </head>
 <body>
-<header class="wrap">
-  <a class="brand" href="./"><img src="icon.png" alt="">ok-kibo</a>
-  <nav aria-label="项目导航">
-    <a class="wide" href="#guide">使用指南</a>
-    <a href="https://ok-kibo-feedback.shimakazebz.workers.dev/">开发进度</a>
-    <a class="wide" href="https://github.com/KaCarl19/ok-kibo/blob/main/docs/en/index.md" lang="en">English</a>
-    <a href="https://github.com/KaCarl19/ok-kibo">GitHub ↗</a>
+<a class="skip" href="#main">跳到正文</a>
+<header class="wrap top">
+  <a class="brand" href="./"><img src="media/icon-128.png" width="42" height="42" alt="">ok-kibo</a>
+  <nav aria-label="这一页有什么">
+    <a href="#run">怎么干活</a>
+    <a href="#more">能干什么</a>
+    <a href="#start">怎么开始</a>
+    <a href="#get">下载</a>
+    <a href="#know">风险</a>
+    <a class="gh" href="https://github.com/KaCarl19/ok-kibo">GitHub</a>
   </nav>
 </header>
-<main class="wrap">
-  <section class="hero">
-    <p class="kicker">蓝色星原：旅谣　 /　 WINDOWS 地图助手</p>
-    <h1>沿着航线，<br><span>记录每一次相遇。</span></h1>
-    <p class="intro">在新芽山谷和弗利斯城邦查看位置与朝向，<br>把异色、闪光奇波的坐标保存在本机。</p>
-    <div class="actions">
-      <a class="button primary" href="https://github.com/KaCarl19/ok-kibo/releases/latest">下载正式版 <span aria-hidden="true">↓</span></a>
-      <a class="button" href="https://qm.qq.com/q/8X1QPu2DQc">加入 QQ 群 <span aria-hidden="true">↗</span></a>
+
+<main id="main">
+<section class="hero wrap">
+  <div class="hero-main">
+    <div>
+      <h1>替你飞遍地图，<br>把特殊奇波<br>记下来</h1>
+      <p class="lead">ok-kibo 是《蓝色星原：旅谣》电脑版的免费开源工具。你点一下开始，它自己飞，见到异色、闪光、星彩就记下在哪。还能捡蛋、看地图、算配队。</p>
     </div>
-    <div class="links">备用下载 <a href="https://pan.quark.cn/s/7aa0ce7d0f54">夸克网盘</a><a href="https://pan.baidu.com/s/1tpqgMSrLvlp39xEDYxCauA?pwd=kbb4">百度网盘 · kbb4</a></div>
-  </section>
-  <div class="grid" id="guide">
-    <section class="panel">
-      <h2>第一次使用</h2>
-      <ol class="steps">
-        <li><h3>安装助手</h3><p>支持 Windows 10 / 11（64 位）和国服、日服 PC 客户端。下载名称含 <code>China-setup</code> 或 <code>Global-setup</code> 的安装包。便携版解压后运行 <code>ok-kibo.cmd</code>。</p></li>
-        <li><h3>打开「大地图」</h3><p>进入大世界，让小地图完整可见。推荐 1920×1080 或 2560×1440。只看地图无需授权键鼠，助手仅读取游戏截图。</p></li>
-        <li><h3>按需开启跑图</h3><p>先查看坐骑要求和风险说明。首次建议只选一张图，选择「记录并停止」。结束后可在本次运行目录的 <code>summary.md</code> 查看发现坐标和覆盖范围。</p></li>
-      </ol>
-    </section>
-    <aside class="panel">
-      <h2>跑图前怎么选坐骑？</h2>
-      <details open><summary>整图全覆盖</summary><p>开跑前骑上蝴蝶飞行坐骑。助手沿用当前坐骑，其他坐骑可能因升降幅度不同而撞上地形。</p></details>
-      <details><summary>自己的路线或自动规划</summary><p>把「使用坐骑格」设为「自动」。轮盘里要有一只同时带绿色陆地和橙色飞行图标的坐骑。请在开阔平地试骑。</p></details>
-      <details><summary>回放我的录制</summary><p>使用录制时的同一只坐骑。先录一小段再试回放，录制时避免落地、开菜单或战斗。</p></details>
-      <p class="notice"><strong>自动跑图会模拟键鼠，存在封号风险。</strong>请自行确认风险，保持游戏在前台。需要操作电脑时先停止任务。</p>
-    </aside>
+    <figure class="clip sheet" data-clip="fly_hero">
+      <video width="1600" height="900" muted loop playsinline controls preload="none" poster="media/fly_hero.jpg" aria-label="软件自己骑着坐骑飞过野外的录像，没有声音"><source src="media/fly_hero.webm" type="video/webm"><source src="media/fly_hero.mp4" type="video/mp4"></video><figcaption>实机录像：骑着龙贴地飞，迎面一座石壁，它自己绕过去。</figcaption>
+    </figure>
   </div>
+  <div class="get">
+    <div class="get-btns">
+      <a class="btn" href="https://github.com/KaCarl19/ok-kibo/releases/latest"><b>下载安装版</b><span>推荐，大约 470 MB</span></a>
+      <a class="btn alt" href="https://github.com/KaCarl19/ok-kibo/releases/latest"><b>下载便携版</b><span>解压就用，大约 310 MB</span></a>
+      <p class="get-note">点开以后拉到最下面的 Assets。安装版选 <code>ok-kibo-setup</code> 开头的，便携版选 <code>ok-kibo-portable</code> 开头的。</p>
+    </div>
+    <div class="risk">
+      <strong class="disp">先看这句：可能封号</strong>
+      <p>自动跑图、捡蛋、打奇波，都是软件替你按键盘、动鼠标，可能违反游戏规则，官方查到了可能封号。<strong>在后台跑也一样。</strong>不想冒这个险，就只看地图，或者用「帮我盯着」，这两样不碰键盘鼠标。</p>
+    </div>
+  </div>
+</section>
+
+<section class="band on-paper" id="run">
+  <div class="wrap run">
+    <svg class="course" aria-hidden="true"><path class="wide"/><path class="plan"/><path class="done"/><g class="fly" transform="translate(-99 -99)"><use href="#butterfly"/></g></svg>
+    <h2>跑一趟图，它是这样干的</h2>
+    <p class="lead">你点「开始跑图」，后面都是它自己来。想停，点「停止」，或者在哪个窗口都能按 F9。</p>
+    <ol class="stops">
+      <li class="stop">
+        <figure class="clip" data-clip="boot"><video width="960" height="540" muted loop playsinline controls preload="none" data-poster="media/boot.jpg" aria-label="软件自己打开游戏，进到能走动的画面"><source src="media/boot.webm" type="video/webm"><source src="media/boot.mp4" type="video/mp4"></video><figcaption>前 2 秒是界面演示，后面是实机录像，快进过，真的要 3 分钟左右。</figcaption></figure>
+        <div class="say"><span class="pin" aria-hidden="true">1</span>
+          <h3>自己把游戏打开</h3>
+          <p>在后台跑的时候，它会打开官方启动器，一路进到能走动的画面，大约 3 分钟。</p>
+          <p class="fact">遇到登录、更新、买东西、不认识的弹窗，它停下来叫你，不会替你点。</p>
+        </div>
+      </li>
+      <li class="stop">
+        <figure class="clip" data-clip="fly"><video width="960" height="540" muted loop playsinline controls preload="none" data-poster="media/fly.jpg" aria-label="骑着蝴蝶坐骑贴着地面飞，从树旁边绕过去"><source src="media/fly.webm" type="video/webm"><source src="media/fly.mp4" type="video/mp4"></video><figcaption>实机录像，几段剪在一起。</figcaption></figure>
+        <div class="say"><span class="pin" aria-hidden="true">2</span>
+          <h3>贴着地面，一处一处飞过去</h3>
+          <p>它照真实地形飞，自己绕开山。会刷新奇波的地方，新芽山谷有 962 处，弗利斯城邦有 1247 处。飞完一遍，再回头补漏掉的。</p>
+          <p class="fact">两张图连着跑，作者完整跑完过两趟，一次 51 分钟，一次 72 分钟，没有撞到东西。</p>
+        </div>
+      </li>
+      <li class="stop">
+        <figure class="clip" data-clip="found"><video width="960" height="540" muted loop playsinline controls preload="none" data-poster="media/found.jpg" aria-label="路上见到特殊奇波，软件记下位置"><source src="media/found.webm" type="video/webm"><source src="media/found.mp4" type="video/mp4"></video><figcaption>前半是实机录像，小地图和大画面是同一趟的两个时刻；后半是软件界面的演示。</figcaption></figure>
+        <div class="say"><span class="pin" aria-hidden="true">3</span>
+          <h3>见到特殊的，马上记下来</h3>
+          <p>时间、位置、截图都记在「发现」里，一只一行，点开就能在地图上看。它不会替你抓，特殊奇波要你自己抓。</p>
+          <p class="fact">最多的一趟找到 7 只。去现场核对过 4 只，位置差 3 到 6 米。</p>
+        </div>
+      </li>
+      <li class="stop">
+        <figure class="clip" data-clip="goto"><video width="960" height="540" muted loop playsinline controls preload="none" data-poster="media/goto.jpg" aria-label="在地图上点一处，软件自己飞过去"><source src="media/goto.webm" type="video/webm"><source src="media/goto.mp4" type="video/mp4"></video><figcaption>实机录像，几段剪在一起，中间的路略过了。</figcaption></figure>
+        <div class="say"><span class="pin" aria-hidden="true">4</span>
+          <h3>想过去，点一下就带你去<span class="trial">试验</span></h3>
+          <p>在「地图」上点一处，再点「去这里」，它自己飞到那儿。首领的领地外面它会停住，不进去。</p>
+          <p class="fact">这一样试得很少，头几次请在旁边看着。</p>
+        </div>
+      </li>
+    </ol>
+  </div>
+</section>
+
+<section class="band sea-dark" id="demo">
+  <div class="wrap">
+    <h2>点一下，看它怎么跑完一张图</h2>
+    <p class="lead">这是示意图，地形和数字都是编的，不会动你的游戏。跑完以后，点星标或者地图上随便哪里，它会飞过去。</p>
+    <div class="play" id="play">
+      <div class="board">
+        <svg id="map" viewBox="0 0 1000 600" role="img" aria-label="一座小岛的示意地图，上面有会刷新奇波的地方和一条飞行路线">
+          <defs>
+            <pattern id="hat" width="9" height="9" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="9" height="9" fill="#93cba0"/><rect width="2.4" height="9" fill="#5fae77"/></pattern>
+            <clipPath id="land"><path id="coast" d="M96 318C70 236 128 168 206 150c62-14 92-66 168-76 70-9 108 34 176 26 78-9 122-50 204-22 74 25 88 84 134 128 44 42 58 112 22 172-30 50-86 54-124 96-46 50-118 62-184 40-52-18-86-6-140 16-76 30-160 26-214-18-36-30-62-34-104-54-46-22-68-54-52-140Z"/></clipPath>
+            <g id="butterfly"><g class="wing" stroke="#fff" stroke-width="1.8"><path d="M4-2C12-9 13-27 1-29-9-30-10-13-4-3Z" fill="#2f7fd0"/><path d="M2-6C6-12 6-22 0-23-5-22-5-13-2-6Z" fill="#a9dcf5" stroke="none"/><path d="M-3-3C-10-9-21-19-24-11-26-4-13-1-5-1Z" fill="#2467ad"/><g transform="scale(1 -1)"><path d="M4-2C12-9 13-27 1-29-9-30-10-13-4-3Z" fill="#2f7fd0"/><path d="M2-6C6-12 6-22 0-23-5-22-5-13-2-6Z" fill="#a9dcf5" stroke="none"/><path d="M-3-3C-10-9-21-19-24-11-26-4-13-1-5-1Z" fill="#2467ad"/></g></g><path d="M11 0 19-6M11 0 19 6" stroke="#112f3d" stroke-width="1.6" stroke-linecap="round"/><path d="M-10 0H11" stroke="#112f3d" stroke-width="5" stroke-linecap="round"/></g>
+            <path id="starp" d="M0-17 4.6-5.6 17-4.6 7.6 3.6 10.6 15.6 0 9-10.6 15.6-7.6 3.6-17-4.6-4.6-5.6Z"/>
+          </defs>
+          <rect width="1000" height="600" fill="#a8d3de"/>
+          <g fill="none" stroke="#7fb8c6" stroke-width="1.5"><use href="#coast" stroke="#93c6d2" stroke-width="58" stroke-linejoin="round"/><use href="#coast" stroke="#a8d3de" stroke-width="54" stroke-linejoin="round"/><use href="#coast" stroke="#8abfcc" stroke-width="28" stroke-linejoin="round"/><use href="#coast" stroke="#bfe0e6" stroke-width="24" stroke-linejoin="round"/></g>
+          <use href="#coast" fill="#edf1d6" stroke="#5d7f68" stroke-width="2.5"/>
+          <g clip-path="url(#land)">
+            <g fill="none" stroke="#c6cfa4" stroke-width="1.6">
+              <path d="M150 300c10-70 70-96 130-104s90-60 150-56 100 40 170 28 130-30 190 6 100 90 96 140-60 90-110 120-90 60-150 46-110-20-170 6-150 20-190-16-126-90-116-170Z"/>
+              <path d="M200 310c14-56 70-70 116-76s80-40 126-44 100 36 160 26 104-14 146 14 74 64 68 98-52 64-92 88-70 44-122 34-106-16-160 6-118 14-150-14-100-72-92-132Z"/>
+            </g>
+            <polyline id="wide" fill="none" stroke="url(#hat)" stroke-width="104" stroke-linecap="round" stroke-linejoin="round" points=""/>
+            <path d="M640 220c40-34 110-24 134 20s4 108-46 124-104-10-120-52 2-66 32-92Z" fill="#d9c79a"/>
+            <path d="M660 240c28-24 80-16 98 16s4 78-34 90-78-8-88-38 2-48 24-68Z" fill="#c7ab77"/>
+            <path d="M682 262c18-14 46-8 58 10s2 44-20 52-46-6-52-22 0-28 14-40Z" fill="#ae8c5b"/>
+            <path d="M300 460c-30-60 40-90 96-76" fill="none" stroke="#a8d3de" stroke-width="13" stroke-linecap="round"/><path d="M396 384c40 10 60-30 104-34" fill="none" stroke="#a8d3de" stroke-width="9" stroke-linecap="round"/><path d="M300 460c4 26-6 46-20 70" fill="none" stroke="#a8d3de" stroke-width="18"/>
+          </g>
+          <polyline id="plan" fill="none" stroke="#112f3d" stroke-width="2" stroke-dasharray="3 8" opacity=".6"/>
+          <polyline id="trace" fill="none" stroke="#ad1a68" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+          <g id="spots"></g><g id="stars"></g>
+          <g id="me"><use href="#butterfly" transform="scale(1.15)"/></g>
+          <text x="978" y="582" text-anchor="end" font-size="19" fill="#1f5263">示意图</text>
+        </svg>
+      </div>
+      <div class="side">
+        <div class="row"><button class="do" id="go" type="button">开始</button><button class="do2" id="reset" type="button" hidden>从头来</button></div>
+        <p class="tell" id="tell" role="status">点「开始」，它就从左边起飞。</p>
+        <dl class="nums"><div><dt>看过的刷新点</dt><dd id="nSeen">0</dd></div><div><dt>记下的特殊奇波</dt><dd id="nFind">0</dd></div></dl>
+        <ul class="finds" id="finds"></ul>
+      </div>
+    </div>
+    <ul class="legend">
+      <li><svg viewBox="0 0 24 16" aria-hidden="true"><circle cx="12" cy="8" r="5.6" fill="#fff" stroke="#e0604f" stroke-width="2.6"/></svg>还没看的刷新点</li>
+      <li><svg viewBox="0 0 24 16" aria-hidden="true"><rect width="24" height="16" fill="url(#hat)"/></svg>看过的范围</li>
+      <li><svg viewBox="0 0 24 16" aria-hidden="true"><path d="M1 8H23" stroke="#f07ab5" stroke-width="4"/></svg>飞过的路</li>
+      <li><svg viewBox="-18 -18 36 36" aria-hidden="true"><use href="#starp" fill="#f4b62f"/></svg>特殊奇波</li>
+    </ul>
+  </div>
+</section>
+
+<section class="band on-paper" id="more">
+  <div class="wrap">
+    <h2>除了跑图，它还能干这些</h2>
+    <p class="lead">看每一样旁边的小方块，就知道它动不动你的键盘鼠标。</p>
+    <ul class="marks"><li class="tag hand">会动键盘鼠标，有封号风险</li><li class="tag">只看画面，不碰键盘鼠标</li></ul>
+
+    <div class="job">
+      <figure class="clip" data-clip="egg"><video width="960" height="540" muted loop playsinline controls preload="none" data-poster="media/egg.jpg" aria-label="软件飞到蛋巢，把蛋捡起来"><source src="media/egg.webm" type="video/webm"><source src="media/egg.mp4" type="video/mp4"></video><figcaption>实机录像，几段剪在一起。</figcaption></figure>
+      <div class="txt">
+        <h3>捡蛋</h3>
+        <p>先跑一趟图，路过有蛋的蛋巢，它会记下来。再点首页的「去捡蛋」，它一个一个飞过去捡，一个大约一分钟。</p>
+        <p>去得了的 65 个蛋，捡到 59 个。有奇波守着的大蛋巢捡不了。</p>
+        <span class="tag hand">会动键盘鼠标，第一次会再问你</span>
+      </div>
+    </div>
+
+    <div class="job">
+      <div class="txt">
+        <h3>反复打奇波<span class="trial">试验</span></h3>
+        <p>选几种奇波，它一处一处轮着打，盼着冒出特殊的。见到特殊的就停手叫你，不管哪一种都不打。</p>
+        <ul class="points">
+          <li>只能在后台跑，最长连着打过 22 分钟。</li>
+          <li>出一只特殊的全看运气。两种一起打，平均也要 20 个小时上下。</li>
+          <li>角色会真的挨打，挑打得过的。个子高的、飞得高的经常打不完。</li>
+          <li>它会先把世界等级调低，停下再调回来。停了以后，自己看一眼大地图左上角。</li>
+        </ul>
+        <span class="tag hand">会动键盘鼠标，第一次会再问你</span>
+      </div>
+      <figure class="clip" data-clip="hunt"><video width="960" height="540" muted loop playsinline controls preload="none" data-poster="media/hunt.jpg" aria-label="软件在一处群落打奇波"><source src="media/hunt.webm" type="video/webm"><source src="media/hunt.mp4" type="video/mp4"></video><figcaption>实机录像，几段剪在一起。</figcaption></figure>
+    </div>
+    <div class="lap" id="lap">
+      <svg viewBox="0 0 420 420" role="img" aria-label="示意图：八处奇波围成一圈，蝴蝶坐骑轮着去打"><circle cx="210" cy="210" r="150" fill="none" stroke="#7fa6b2" stroke-width="2" stroke-dasharray="3 9"/><circle id="lapTrace" cx="210" cy="210" r="150" fill="none" stroke="#ad1a68" stroke-width="4" transform="rotate(-90 210 210)" stroke-dasharray="0 999"/><g id="lapSpots"></g><text id="lapClock" x="210" y="216" text-anchor="middle" font-size="50" class="disp" fill="#112f3d">0:00</text><text x="210" y="246" text-anchor="middle" font-size="16" fill="#3d5966">这一圈用了多久</text><g id="lapMe"><use href="#butterfly" transform="scale(1.1)"/></g></svg>
+      <div>
+        <h3>为什么要十分钟以内转完一圈</h3>
+        <p style="margin-top:8px">奇波打完 10 分钟又会冒出来，所以一圈照 10 分钟以内排，转回来刚好接着打。最近 8 圈里有 3 圈超了。</p>
+        <p class="tell" id="lapTell" role="status">点一下，看它转一圈。空心的是刚打完、还没冒出来的。</p>
+        <button class="btn" id="lapGo" type="button">转一圈</button>
+        <p class="cap">示意图，时间是随便举的例子。</p>
+      </div>
+    </div>
+
+    <div class="job wide-pic">
+      <figure class="clip" data-clip="back"><video width="960" height="540" muted loop playsinline controls preload="none" data-poster="media/back.jpg" aria-label="游戏在后台桌面里跑，前面照常用电脑"><source src="media/back.webm" type="video/webm"><source src="media/back.mp4" type="video/mp4"></video><figcaption>左边是你在用电脑（画的），右边是游戏在后台桌面里自己飞（实机）。</figcaption></figure>
+      <div class="txt">
+        <h3>在后台跑，你接着用电脑</h3>
+        <p>游戏开在另一块看不见的桌面里，不占你手上的键盘鼠标。那边的画面，在软件的「后台桌面」这一页看得到。</p>
+        <p>头一次要多做几步。游戏加软件很吃内存，16 GB 的电脑可能会卡。</p>
+        <span class="tag hand">封号风险和不在后台跑一样</span>
+      </div>
+    </div>
+
+    <ul class="more">
+      <li><h3>帮我盯着</h3><p>你自己玩，它在旁边看画面，见到特殊奇波就替你记下来。不用打勾就能开。</p><span class="tag">只看画面</span></li>
+      <li><h3>地图</h3><p>看自己在哪、周围有什么、哪些地方今天看过了。每个游戏号的记录自动分开存。</p><span class="tag">只看画面</span></li>
+      <li><h3>配队养成</h3><p>你自己填角色和等级，它算今天刷什么、带哪几个。算出来的没有拿去实战比过。</p><span class="tag">只算不动手</span></li>
+      <li><h3>仓库家园<span class="trial">试验</span></h3><p>去游戏里一页页看一遍，告诉你哪些奇波可以放、家园怎么排。不锁、不放、不派，照着单子自己动手。</p><span class="tag hand">会替你翻页</span></li>
+      <li><h3>接自己的 AI<span class="trial">试验</span></h3><p>把你问的话和算好的结果，发给你选的那一家。要你自己有口令（API Key），钱由那一家收。默认关着，点过同意才会发。</p><span class="tag bare">默认关着</span></li>
+    </ul>
+  </div>
+</section>
+
+<section class="band" id="look">
+  <div class="wrap">
+    <h2>打开软件，长这样</h2>
+    <p class="lead">首页就一个大按钮，照着三步做就能开始。</p>
+    <div class="looks">
+      <figure class="clip sheet" data-clip="ui"><video width="960" height="540" muted loop playsinline controls preload="none" data-poster="media/ui.jpg" aria-label="ok-kibo 的界面，从首页点到各个页面"><source src="media/ui.webm" type="video/webm"><source src="media/ui.mp4" type="video/mp4"></video><figcaption>界面是真的，里面的数字是演示用的。</figcaption></figure>
+      <div>
+        <h3>怕复杂就用简易</h3>
+        <p style="margin-top:8px">第一次打开是「简易」，只留常用的几页。右上角点「进阶」，左边会多出几页。换来换去，不影响正在跑的。点一下试试：</p>
+        <div class="seg" role="group" aria-label="换简易或进阶"><button type="button" aria-pressed="true" data-mode="0">简易</button><button type="button" aria-pressed="false" data-mode="1">进阶</button></div>
+        <ul class="pages" id="pages"><li>首页</li><li>地图</li><li>发现</li><li>配队养成</li><li>后台桌面</li><li>帮助</li><li>设置</li><li class="x" hidden>自动跑图</li><li class="x" hidden>反复打奇波</li><li class="x" hidden>仓库家园</li><li class="x" hidden>AI</li><li class="x" hidden>统计</li></ul>
+      </div>
+    </div>
+    <div class="oldui">      
+        <h3>用惯了 1.0 的，能换回旧界面</h3>
+        <p style="margin-top:8px">点「设置」，在「更新和关于」里点「用回旧界面」，关掉软件再打开。点叉时要是问你，选「退出软件」。</p>
+        <p style="margin-top:8px">想换成新的，在旧界面的「设置」里点「换回新界面」。</p>
+      </div>
+  </div>
+</section>
+
+<section class="band on-paper" id="start">
+  <div class="wrap">
+    <h2>先把它装上</h2>
+    <p class="lead">Windows 10 或 11，64 位。两种里面一样，拿不准就选安装版。</p>
+    <div class="ways">
+      <div><h3>安装版</h3><ol><li>双击 <code>ok-kibo-setup</code> 开头的文件，照着点下一步。</li><li>装完会打开启动器，点「启动应用」。</li><li>以后点开始菜单里的「ok-kibo」，直接打开软件。</li></ol></div>
+      <div><h3>便携版</h3><ol><li>新建一个文件夹，把 <code>ok-kibo-portable</code> 开头的文件整个解压进去。</li><li>打开里面的 <code>ok-kibo</code> 文件夹，双击 <code>ok-kibo.cmd</code>。</li><li>Windows 10 打不开 .7z，先装 7-Zip。</li></ol></div>
+    </div>
+    <h3 class="sub">安装的时候，会弹出这几样</h3>
+    <p style="margin-top:8px">软件没有买数字签名，所以可能会弹。照着点就行。</p>
+    <ul class="boxes">
+      <li><svg viewBox="0 0 320 170" role="img" aria-label="示意：浏览器的下载提示，选保留"><rect width="320" height="34" fill="#e9eff1"/><circle cx="18" cy="17" r="5" fill="#b8c8ce"/><rect x="36" y="9" width="180" height="16" rx="8" fill="#fff"/><g font-size="15" fill="#112f3d"><text x="20" y="66">通常不会下载此文件</text></g><rect x="20" y="80" width="150" height="9" rx="4" fill="#dce6e9"/><rect x="190" y="112" width="110" height="36" rx="4" fill="#fff" stroke="#ad1a68" stroke-width="3"/><text x="245" y="136" font-size="16" text-anchor="middle" fill="#112f3d">保留</text></svg><p>浏览器说「通常不会下载此文件」，选<strong>保留</strong>。</p></li>
+      <li><svg viewBox="0 0 320 170" role="img" aria-label="示意：蓝色的 Windows 提示，先点更多信息，再点仍要运行"><rect width="320" height="170" fill="#1b61a8"/><text x="20" y="38" font-size="18" fill="#fff">Windows 已保护你的电脑</text><rect x="20" y="50" width="250" height="8" rx="4" fill="#5e93c8"/><rect x="16" y="69" width="88" height="30" fill="none" stroke="#ffd166" stroke-width="3"/><text x="60" y="89" font-size="15" text-anchor="middle" fill="#fff" text-decoration="underline">更多信息</text><circle cx="120" cy="84" r="11" fill="#ffd166"/><text x="120" y="89.500" font-size="15" font-weight="700" text-anchor="middle" fill="#112f3d">1</text><rect x="196" y="118" width="106" height="36" fill="#fff" stroke="#ffd166" stroke-width="3"/><text x="249" y="142" font-size="16" text-anchor="middle" fill="#112f3d">仍要运行</text><circle cx="180" cy="136" r="11" fill="#ffd166"/><text x="180" y="141.500" font-size="15" font-weight="700" text-anchor="middle" fill="#112f3d">2</text></svg><p>蓝色的「Windows 已保护你的电脑」，先点<strong>更多信息</strong>，再点<strong>仍要运行</strong>。</p></li>
+      <li><svg viewBox="0 0 320 170" role="img" aria-label="示意：问要不要允许更改设备，点是"><rect width="320" height="34" fill="#ffd479"/><text x="16" y="23" font-size="14" fill="#112f3d">用户账户控制</text><text x="20" y="66" font-size="15" fill="#112f3d">要允许此应用更改你的设备吗？</text><rect x="20" y="80" width="170" height="9" rx="4" fill="#dce6e9"/><rect x="20" y="112" width="134" height="38" fill="#fff" stroke="#ad1a68" stroke-width="3"/><text x="87" y="137" font-size="16" text-anchor="middle" fill="#112f3d">是</text><rect x="166" y="112" width="134" height="38" fill="#e9eff1"/><text x="233" y="137" font-size="16" text-anchor="middle" fill="#3d5966">否</text></svg><p>问「要允许此应用更改你的设备吗」，点<strong>是</strong>。</p></li>
+    </ul>
+
+    <div class="path">
+      <div>
+        <h3>装在哪，先对一下路径</h3>
+        <p style="margin-top:8px">从盘符开始，整条路径都不能有中文，也不能放进 <code>Program Files</code>。别放桌面。装好打开以后，大约占 1.3 GB。</p>
+      </div>
+      <div>
+        <label for="pathIn">把你想装的位置写在这里，看看行不行</label>
+        <input id="pathIn" value="D:\ok-kibo" spellcheck="false" autocomplete="off" autocapitalize="off">
+        <p class="verdict ok" id="pathOut" role="status">这个位置可以。</p>
+      </div>
+    </div>
+
+    <h2 style="margin-top:clamp(64px,8vw,104px)" id="first">装好以后，三步开始跑</h2>
+    <p class="lead">打开软件，首页会带着你走。第一次默认只跑新芽山谷，作者自己跑是半小时上下。</p>
+    <ol class="steps3">
+      <li><span class="pin" aria-hidden="true">1</span><div>
+        <h3>选在哪里跑</h3>
+        <ul class="pick">
+          <li><b>在后台跑，不打扰我</b><p>你可以接着用电脑。头一次要多做几步，软件里有说明。</p></li>
+          <li><b>用我现在的桌面</b><p>马上能用。先自己把游戏开到能走动的画面，跑的时候别碰键盘鼠标。</p></li>
+          <li><b>我自己玩，只帮我盯着</b><p>软件只看画面，什么都不替你按。</p></li>
+        </ul>
+        <p><strong>Windows 家庭版：</strong>后台桌面能不能开，没试过。开不了的，选「用我现在的桌面」，打奇波除外，它只能在后台跑。</p>
+      </div></li>
+      <li><span class="pin" aria-hidden="true">2</span><div>
+        <h3>去游戏里弄好两样</h3>
+        <p>第一样，打开游戏的「设置」，点「其他」，改这 4 项：</p>
+        <table class="set"><tbody><tr><td>小地图</td><td>锁定方向</td></tr><tr><td>移动方向视角辅助</td><td>关闭</td></tr><tr><td>星结吸附</td><td>开启</td></tr><tr><td>星结吸附强度</td><td>低</td></tr></tbody></table>
+        <p>第二样，骑上蝴蝶坐骑，背包里备好坐骑吃的。软件不会替你换坐骑。</p>
+      </div></li>
+      <li><span class="pin" aria-hidden="true">3</span><div>
+        <h3>看清风险，自己打勾</h3>
+        <p>不勾「我已了解键鼠模拟的封号风险」，会动键盘鼠标的功能一个都不会开始。软件不会替你打这个勾。打过的勾，随时能在「设置」的「我同意过的事」里收回。</p>
+        <p>打完勾，点「开始跑图」。</p>
+      </div></li>
+    </ol>
+  </div>
+</section>
+
+<section class="band" id="get">
+  <div class="wrap">
+    <h2>下载和更新</h2>
+    <div class="two">
+      <div>
+        <h3>去哪下载</h3>
+        <table class="tbl"><tbody>
+          <tr><th><a href="https://github.com/KaCarl19/ok-kibo/releases/latest">GitHub 最新正式版</a></th><td>免费。安装版和便携版里面一样，不分国内国外，挑一个就行。</td></tr>
+          <tr><th><a href="https://pan.quark.cn/s/7aa0ce7d0f54">夸克网盘</a><br><a href="https://pan.baidu.com/s/1tpqgMSrLvlp39xEDYxCauA?pwd=kbb4">百度网盘</a><br>提取码 <code>kbb4</code></th><td>免费，国内下载慢的用这两个。网盘要晚一点才换成新版，下载前看清文件名里的版本号。</td></tr>
+          <tr><th><a href="https://mirrorchyan.com/zh/projects?rid=ok-kibo&amp;source=ok-kibo-web">Mirror酱</a></th><td>收费的第三方下载站。去它的网站买 CDK（下载用的兑换码），在软件「设置」的「更新和关于」里贴上，点「保存」。以后更新，便携版点「更新」，安装版点「下载新版安装包」，就从它那里下。不买，照样免费从 GitHub 更新。</td></tr>
+        </tbody></table>
+        <p class="cap">名字里带 full、update 的文件，是软件自己更新用的，不用下载。</p>
+      </div>
+      <div>
+        <h3>怎么更新，看你从哪里打开</h3>
+        <table class="tbl"><tbody>
+          <tr><th>从「ok-kibo 启动器」打开</th><td>一打开就自己换成新版，<strong>不会先问你</strong>。</td></tr>
+          <tr><th>从「ok-kibo」图标打开</th><td>右下角说有新版本，点「更新」才换。</td></tr>
+          <tr><th>用便携版</th><td>也是点「更新」才换，要重新下载大约 400 MB。</td></tr>
+        </tbody></table>
+        <p style="margin-top:14px">不想让启动器自己换：右上角点「进阶」，在「设置」的「软件和游戏」里，把「怎么更新」选成「我自己更新」。</p>
+        <p style="margin-top:10px">从 1.0 更新上来的，设置、发现记录、录过的路线都还在。以前打过的风险勾也还算数，点了开始就会跑。</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band on-paper" id="know">
+  <div class="wrap">
+    <h2>用之前，先知道这些</h2>
+    <div class="risk" style="margin-top:28px">
+      <strong class="disp">封号的风险，要你自己承担</strong>
+      <p>会动键盘鼠标的功能，可能违反游戏规则。官方查到了，可能警告、限制登录，也可能封号，角色、奇波和花过的钱都可能找不回来。软件保证不了不被查到，在后台跑也一样。</p>
+    </div>
+    <div class="two">
+      <div>
+        <h3>试过的</h3>
+        <p style="margin-top:8px">全是在作者一台电脑上试的，主要是 1920×1080、后台桌面、国服。</p>
+        <table class="tbl tried"><tbody>
+          <tr><th>两张图连着跑</th><td>完整跑完两趟</td></tr>
+          <tr><th>捡蛋</th><td>去得了的 65 个里捡到 59 个</td></tr>
+          <tr><th>反复打奇波</th><td>最长连着打了 22 分钟，还没有连着打过几个小时</td></tr>
+          <tr><th>「去这里」</th><td>试了一次，飞到了</td></tr>
+          <tr><th>换游戏号</th><td>换过一次，记录没有混</td></tr>
+        </tbody></table>
+      </div>
+      <div>
+        <h3>没试过的</h3>
+        <ul class="points">
+          <li>别人的电脑、WeGame 版。</li>
+          <li>日服、繁中服，请先只看地图。</li>
+          <li>Windows 家庭版能不能开后台桌面。</li>
+          <li>4K 屏幕。21:9 这类超宽画面不支持。</li>
+          <li>接自己的 AI，还没在真软件里从头用过一遍。</li>
+          <li>「用我现在的桌面」这种跑法，新版里只试了一小段。</li>
+        </ul>
+        <h3 style="margin-top:32px">已知的毛病</h3>
+        <ul class="points">
+          <li>作者的电脑同时开着游戏和 ok-kibo 的时候，蓝屏过三次。查过记录，三次都停在游戏自带的反作弊驱动里；不开 ok-kibo 会不会也这样，还不知道。打开以前先存好手上的东西。</li>
+          <li>游戏一更新，贴着地面飞、捡蛋、打奇波可能先用不了，要等新的一版。</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="two faq">
+      <div>
+        <h2>常见问题</h2>
+        <details><summary>只看地图，会动我的鼠标吗？</summary><p>不会。「地图」和「帮我盯着」只看游戏画面，不发按键，也不碰游戏的内存。</p></details>
+        <details><summary>它会不会替我抽卡、充值？</summary><p>默认不碰任何花钱的画面，看到就停下来等你。请别打开「允许操作氪金内容」。</p></details>
+        <details><summary>会往外传东西吗？</summary><p>发现记录、截图、录像都只存在你自己的电脑里。接自己的 AI、把通知发到手机，都要你自己打开、点过同意才发。查新版本、下载新版本时会连 GitHub；便携版连不上的时候，会去 Mirror酱 问一句最新的是几，发过去的只有软件的版本号和系统是 Windows。填了 Mirror酱 CDK 的，查新版先问它；点「保存」、下载新版时会把 CDK 和版本号发给它。</p></details>
+        <details><summary>没有蝴蝶坐骑怎么办？</summary><p>贴着地面飞的话，别的会飞的坐骑试过几只，能用，次数不多。只能滑翔的不行。</p></details>
+        <details><summary>认不出我在哪怎么办？</summary><p>关掉游戏里的菜单，让左上角的小地图整个露出来。小地图要设成「锁定方向」，画面要是 16:9。别停在水面上。</p></details>
+        <details><summary>电脑要什么样的？</summary><p>Windows 10 或 11，64 位。游戏自己就要 9 GB 以上内存，16 GB 会比较紧。游戏画面用 1920×1080 或 2560×1440。</p></details>
+        <details><summary>怎么卸载？</summary><p>安装版在 Windows 的「设置」里点「应用」，找到 ok-kibo 卸载，设置和记录会留在原来的文件夹里。便携版删掉整个文件夹就是。</p></details>
+      </div>
+      <div>
+        <h2>出了问题，来这里说</h2>
+        <p style="margin-top:16px">加 <a href="https://qm.qq.com/q/8X1QPu2DQc">QQ 群 1125272810</a>，或者在 <a href="https://github.com/KaCarl19/ok-kibo/issues">GitHub 的 Issues</a> 里写。写清楚五样：</p>
+        <ul class="points"><li>哪个版本</li><li>点了什么</li><li>出了什么事</li><li>几点几分</li><li>在后台跑，还是用自己的桌面</li></ul>
+        <p style="margin-top:14px">软件里点「帮助」，再点「打包」，记录会打成一个文件，放在「下载」文件夹。<strong>这个文件只私下发给作者，别贴到 Issues 或群里</strong>，里面看得到你什么时候在玩、去过哪。</p>
+        <h3 style="margin-top:36px">免费，代码公开</h3>
+        <p style="margin-top:8px">许可证是 <a href="https://github.com/KaCarl19/ok-kibo/blob/main/LICENSE">Apache License 2.0 + Commons Clause 及附加条款</a>。可以免费使用、修改和分享，禁止出售软件本身。花钱买来的，请找卖家退。</p>
+        <p style="margin-top:8px">地图瓦片、点位数据和游戏画面归各自权利方所有，高度模型是单独分发的闭源组件，都不在这份许可里。</p>
+      </div>
+    </div>
+  </div>
+</section>
 </main>
-<footer class="wrap">
-  <div><a href="https://qm.qq.com/q/8X1QPu2DQc">QQ 群 1125272810</a><a href="https://github.com/KaCarl19/ok-kibo/issues">问题反馈</a><a href="https://github.com/KaCarl19/ok-kibo#readme">完整说明</a></div>
-  <div><a href="https://github.com/KaCarl19/ok-kibo/blob/main/docs/zh-TW/index.md">繁體中文</a><a href="https://github.com/KaCarl19/ok-kibo/blob/main/docs/en/index.md">English</a><a href="https://github.com/KaCarl19/ok-kibo/blob/main/LICENSE">使用许可</a><a href="https://ok-script.com/">ok-script ↗</a></div>
+
+<footer class="foot">
+  <div class="wrap cols">
+    <p>ok-kibo 是玩家自己做的，不是官方软件，和《蓝色星原：旅谣》的开发商、运营商没有关系。这一页写的是 1.1.0。</p>
+    <ul>
+      <li><a href="https://github.com/KaCarl19/ok-kibo/blob/main/docs/index.md">使用指南</a></li>
+      <li><a href="https://github.com/KaCarl19/ok-kibo/blob/main/docs/zh-TW/index.md" lang="zh-TW">繁體中文</a></li>
+      <li><a href="https://github.com/KaCarl19/ok-kibo/blob/main/docs/en/index.md" lang="en">English</a></li>
+      <li><a href="https://github.com/KaCarl19/ok-kibo#readme">完整说明</a></li>
+      <li><a href="https://ok-kibo-feedback.shimakazebz.workers.dev/">开发进度</a></li>
+      <li><a href="https://github.com/KaCarl19/ok-kibo/issues">问题反馈</a></li>
+      <li><a href="https://github.com/KaCarl19/ok-kibo/blob/main/LICENSE">使用许可</a></li>
+      <li><a href="https://ok-script.com/">ok-script</a></li>
+      <li><a href="https://github.com/KaCarl19/ok-kibo">GitHub</a></li>
+    </ul>
+  </div>
 </footer>
+<script>
+(function(){
+'use strict';
+var $=function(s,r){return (r||document).querySelector(s)},$$=function(s,r){return [].slice.call((r||document).querySelectorAll(s))};
+var NS='http://www.w3.org/2000/svg';
+var calm=matchMedia('(prefers-reduced-motion: reduce)');
+var slim=!!(navigator.connection&&navigator.connection.saveData);
+
+/* 动图：到眼前才加载、才播，离开就停。系统要求少动的，只给封面和一个播放按钮 */
+var loaded=document.readyState==='complete';
+var clips=$$('.clip').map(function(box){
+  var v=$('video',box),b=document.createElement('button'),name=v.getAttribute('aria-label');
+  v.controls=false;b.type='button';b.className='ctl off';
+  box.appendChild(b);
+  var c={v:v,seen:false,hold:calm.matches||slim};
+  function show(){
+    var off=v.paused;
+    b.className='ctl'+(off?' off':'')+(off&&c.hold?' big':'');
+    b.textContent=off?'播放':'停';
+    b.setAttribute('aria-label',(off?'播放：':'停下：')+name);
+  }
+  c.sync=function(){
+    if(c.seen&&!c.hold&&loaded&&!document.hidden){
+      var p=v.play();if(p&&p.catch)p.catch(function(e){if(e&&e.name==='NotAllowedError'){c.hold=true;show()}});
+    }else if(!v.paused)v.pause();
+  };
+  b.addEventListener('click',function(){c.hold=!v.paused;if(!c.hold){c.seen=true;loaded=true}c.sync();show()});
+  v.addEventListener('play',show);v.addEventListener('pause',show);show();
+  return c;
+});
+function cover(v){if(v.dataset.poster){v.poster=v.dataset.poster;v.removeAttribute('data-poster')}}
+function syncAll(){clips.forEach(function(c){c.sync()})}
+if('IntersectionObserver' in window){
+  var io=new IntersectionObserver(function(es){es.forEach(function(e){
+    var c=clips.filter(function(x){return x.v===e.target})[0];c.seen=e.isIntersecting;c.sync();
+  })},{threshold:.35});
+  /* 封面也等快滚到了再拿，首屏不跟它们抢网速 */
+  var near=new IntersectionObserver(function(es){es.forEach(function(e){if(e.isIntersecting){cover(e.target);near.unobserve(e.target)}})},{rootMargin:'900px 0px'});
+  clips.forEach(function(c){io.observe(c.v);near.observe(c.v)});
+}else clips.forEach(function(c){cover(c.v)});
+if(!loaded)addEventListener('load',function(){loaded=true;syncAll()});
+document.addEventListener('visibilitychange',syncAll);
+
+/* 一趟跑图：把四步连成一条航线，看到哪画到哪 */
+(function(){
+  var run=$('.run'),svg=$('.course',run),wide=$('.wide',svg),plan=$('.plan',svg),done=$('.done',svg),fly=$('.fly',svg);
+  var len=0,rows=[],at=-1,want=0,going=false;
+  function lay(){
+    var R=run.getBoundingClientRect(),small=innerWidth<=760;
+    var pts=$$('.pin',run).map(function(p){var r=p.getBoundingClientRect();return [r.left-R.left+r.width/2,r.top-R.top+r.height/2]});
+    var top=$$('.stop',run).map(function(s){var r=s.getBoundingClientRect();return [r.top-R.top,r.bottom-R.top]});
+    var x=small?pts[0][0]:R.width*.9,y=small?pts[0][1]-22:-Math.min(150,innerWidth*.09),d='M'+x+' '+y+' ';
+    pts.forEach(function(p,i){
+      var y0=i?top[i-1][1]-6:y,y1=i?top[i][0]+6:Math.min(p[1],top[0][0]+30),h=(y1-y0)*.62;
+      if(small){d+='V'+p[1]+' ';return}
+      d+='V'+y0+' C'+x+' '+(y0+h)+' '+p[0]+' '+(y1-h)+' '+p[0]+' '+y1+' V'+p[1]+' ';x=p[0];
+    });
+    d+='V'+(R.height+(small?0:20));
+    [wide,plan,done].forEach(function(p){p.setAttribute('d',d)});
+    len=done.getTotalLength();rows=[];
+    for(var i=0;i<=160;i++)rows.push(done.getPointAtLength(len*i/160).y);
+    done.style.strokeDasharray=wide.style.strokeDasharray=len+' '+(len+99);
+    at=-1;aim();
+  }
+  function draw(l){
+    var p=done.getPointAtLength(l),q=done.getPointAtLength(Math.max(0,l-6));
+    done.style.strokeDashoffset=wide.style.strokeDashoffset=len-l;
+    var deg=Math.atan2(p.y-q.y,p.x-q.x)*180/Math.PI;
+    fly.setAttribute('transform','translate('+p.x+' '+p.y+') rotate('+(l<6?90:deg)+') scale(1.35)');
+  }
+  function tick(){
+    at+=(want-at)*.14;if(Math.abs(want-at)<.6)at=want;
+    draw(at);
+    if(at!==want)requestAnimationFrame(tick);else going=false;
+  }
+  function aim(){
+    if(!len)return;
+    if(calm.matches){draw(len);return}
+    var y=innerHeight*.58-run.getBoundingClientRect().top,i=0;
+    while(i<160&&rows[i+1]<y)i++;
+    want=i>=160?len:len*i/160;if(y<=rows[0])want=0;
+    if(at<0){at=want;draw(at);return}
+    if(!going){going=true;requestAnimationFrame(tick)}
+  }
+  lay();addEventListener('scroll',aim,{passive:true});
+  if('ResizeObserver' in window)new ResizeObserver(lay).observe(run);else addEventListener('resize',lay);
+  if(document.fonts&&document.fonts.ready)document.fonts.ready.then(lay);
+})();
+
+/* 示意地图 */
+(function(){
+  var map=$('#map'),go=$('#go'),reset=$('#reset'),tell=$('#tell'),finds=$('#finds'),me=$('#me');
+  var ways=[[128,300],[190,214],[300,192],[372,140],[476,196],[590,152],[700,112],[806,186],[884,284],[842,382],[706,432],[600,474],[560,384],[566,300],[458,306],[396,410],[330,500],[236,440],[200,352],[320,296]];
+  var spots=[[166,252],[150,352],[232,176],[262,238],[330,150],[352,226],[420,160],[506,152],[528,236],[612,190],[668,102],[752,122],[806,240],[866,232],[902,330],[850,430],[768,428],[688,474],[640,402],[590,430],[540,520],[508,350],[592,322],[470,268],[424,352],[372,452],[336,540],[262,486],[196,420],[250,334],[338,330],[718,284],[486,430]];
+  var kinds=[{i:9,n:'异色'},{i:16,n:'闪光'},{i:29,n:'星彩'}];
+  var REACH=58,path=smooth(ways),dots,stars,seen,found,trail,pos,head,job=null,frame=0;
+
+  function smooth(p){
+    var out=[],k,t,i;
+    for(i=0;i<p.length-1;i++){
+      var a=p[Math.max(0,i-1)],b=p[i],c=p[i+1],d=p[Math.min(p.length-1,i+2)];
+      var n=Math.ceil(Math.hypot(c[0]-b[0],c[1]-b[1])/6);
+      for(k=0;k<n;k++){t=k/n;out.push([0,1].map(function(m){return .5*((2*b[m])+(-a[m]+c[m])*t+(2*a[m]-5*b[m]+4*c[m]-d[m])*t*t+(-a[m]+3*b[m]-3*c[m]+d[m])*t*t*t)}))}
+    }
+    out.push(p[p.length-1]);return out;
+  }
+  function el(n,a,p){var e=document.createElementNS(NS,n);for(var k in a)e.setAttribute(k,a[k]);p.appendChild(e);return e}
+  function str(p){return p.map(function(q){return q[0].toFixed(1)+','+q[1].toFixed(1)}).join(' ')}
+  function place(){me.setAttribute('transform','translate('+pos[0]+' '+pos[1]+') rotate('+head+')')}
+  function paint(){$('#trace').setAttribute('points',str(trail));$('#wide').setAttribute('points',str(trail))}
+  function start0(){
+    cancelAnimationFrame(frame);job=null;
+    $('#spots').textContent='';$('#stars').textContent='';finds.textContent='';
+    dots=spots.map(function(s){return el('circle',{'class':'spot',cx:s[0],cy:s[1],r:7},$('#spots'))});
+    stars=kinds.map(function(k){var g=el('g',{transform:'translate('+spots[k.i][0]+' '+spots[k.i][1]+')'},$('#stars'));
+      var u=el('use',{'class':'star',href:'#starp',fill:'#f4b62f',stroke:'#112f3d','stroke-width':1.8},g);return u});
+    seen=spots.map(function(){return false});found=0;trail=[];pos=path[0].slice();head=-50;
+    $('#plan').setAttribute('points',str(path));place();paint();
+    $('#nSeen').textContent='0 / '+spots.length;$('#nFind').textContent='0';
+    tell.textContent='点「开始」，它就从左边起飞。';go.textContent='开始';go.disabled=false;reset.hidden=true;map.style.cursor='';
+    map.parentNode.classList.add('still');
+  }
+  function look(){
+    spots.forEach(function(s,i){
+      if(seen[i]||Math.hypot(s[0]-pos[0],s[1]-pos[1])>REACH)return;
+      if(i===31&&job&&job.first)return;            /* 山背后的那一处，头一遍看不见 */
+      seen[i]=true;dots[i].setAttribute('class','spot ok');
+      $('#nSeen').textContent=seen.filter(Boolean).length+' / '+spots.length;
+      kinds.forEach(function(k,j){if(k.i!==i)return;
+        found++;stars[j].setAttribute('class','star on');$('#nFind').textContent=found;
+        tell.textContent='看到一只'+k.n+'的，记下来，接着飞。';
+        var li=document.createElement('li'),sp=document.createElement('span'),b=document.createElement('button');
+        sp.textContent=k.n+'奇波';b.className='do2';b.type='button';b.textContent='去这里';b.disabled=!!job&&job.run;
+        b.setAttribute('aria-label','飞到这只'+k.n+'奇波那里');
+        b.addEventListener('click',function(){visit(s,'到了。抓不抓、怎么抓，你自己来。')});
+        li.appendChild(sp);li.appendChild(b);finds.appendChild(li);
+      });
+    });
+  }
+  function fly(line,o){
+    var i=0,last=0;job=o;map.parentNode.classList.toggle('still',calm.matches);
+    function step(to){for(;i<=to&&i<line.length;i++){
+      var p=line[i],dx=p[0]-pos[0],dy=p[1]-pos[1];
+      if(Math.hypot(dx,dy)>.5)head=Math.atan2(dy,dx)*180/Math.PI;
+      pos=p;trail.push(p);look();}}
+    function run(t){
+      if(!last)last=t;
+      var adv=Math.min(6,Math.max(1,Math.round((t-last)/16*(o.pace||.62)*1.0)));
+      if(t-last>=16||calm.matches){last=t;step(calm.matches?line.length:i+adv-1)}
+      place();paint();
+      if(i<line.length)frame=requestAnimationFrame(run);else{var f=o.then;job=null;f()}
+    }
+    frame=requestAnimationFrame(run);
+  }
+  function straight(a,b){
+    var n=Math.max(2,Math.ceil(Math.hypot(b[0]-a[0],b[1]-a[1])/6)),out=[],k;
+    for(k=1;k<=n;k++){var t=k/n,e=t;out.push([a[0]+(b[0]-a[0])*e,a[1]+(b[1]-a[1])*e-Math.sin(Math.PI*t)*Math.min(26,n)])}
+    return out;
+  }
+  function patch(){
+    var left=spots.filter(function(s,i){return !seen[i]});
+    if(!left.length)return end();
+    left.sort(function(a,b){return Math.hypot(a[0]-pos[0],a[1]-pos[1])-Math.hypot(b[0]-pos[0],b[1]-pos[1])});
+    tell.textContent='飞完一遍，还漏了 '+left.length+' 处，回头补。';
+    fly(straight(pos,left[0]),{run:true,then:patch});
+  }
+  function end(){
+    tell.textContent='跑完了。'+spots.length+' 处都看过，记下 '+found+' 只。点「去这里」，或者点地图上随便哪里，它就飞过去。';
+    go.textContent='跑完了';reset.hidden=false;map.style.cursor='pointer';
+    $$('button',finds).forEach(function(b){b.disabled=false});
+  }
+  function visit(p,words){
+    cancelAnimationFrame(frame);tell.textContent='正在飞过去。';
+    fly(straight(pos,p),{run:false,then:function(){tell.textContent=words}});
+  }
+  go.addEventListener('click',function(){
+    $('#play').scrollIntoView({block:'nearest',behavior:calm.matches?'auto':'smooth'});go.disabled=true;go.textContent='正在跑';tell.textContent='起飞。绿色是已经看过的范围。';
+    fly(path,{run:true,first:true,then:patch});
+  });
+  reset.addEventListener('click',function(){start0();go.focus()});
+  map.addEventListener('click',function(e){
+    if(reset.hidden||job&&job.run)return;
+    var m=map.getScreenCTM().inverse(),x=e.clientX*m.a+m.e,y=e.clientY*m.d+m.f;
+    var hit=map.createSVGPoint();hit.x=x;hit.y=y;
+    if(!$('#coast').isPointInFill(hit)){tell.textContent='这里是海，点岛上的地方。';return}
+    visit([x,y],'到了。');
+  });
+  start0();
+})();
+
+/* 反复打奇波：一圈怎么转 */
+(function(){
+  var btn=$('#lapGo'),tell=$('#lapTell'),clock=$('#lapClock'),me=$('#lapMe'),trace=$('#lapTrace'),box=$('#lapSpots');
+  var ALL=8,R=150,C=2*Math.PI*R,spots=[],turn=0,busy=false;
+  var laps=[
+    {n:8,t:672,say:'这一圈用了 11 分 12 秒，超了。下一圈它自己少去一处。'},
+    {n:7,t:571,say:'少去一处，9 分 31 秒转完。回到起点，那边的奇波刚好又冒出来了。'},
+    {n:7,t:571,star:4,say:'冒出一只特殊的。它马上停手，叫你来抓。'}
+  ];
+  function xy(a,r){return [210+Math.sin(a)*r,210-Math.cos(a)*r]}
+  function el(n,a,p){var e=document.createElementNS(NS,n);for(var k in a)e.setAttribute(k,a[k]);p.appendChild(e);return e}
+  function set(){
+    box.textContent='';spots=[];
+    for(var i=0;i<ALL;i++){var p=xy(i/ALL*2*Math.PI,R),g=el('g',{transform:'translate('+p[0]+' '+p[1]+')'},box);
+      spots.push({g:g,bg:el('circle',{r:21,fill:'#fff',stroke:'#7fa6b2','stroke-width':2},g),
+        back:el('circle',{r:21,fill:'none',stroke:'#1c6545','stroke-width':5,transform:'rotate(-90)','stroke-dasharray':'0 200'},g),
+        mon:el('path',{d:'M-10 8C-13-4-9-7-9-13L-4-8H4L9-13C9-7 13-4 10 8 6 13-6 13-10 8Z',fill:'#c2603a'},g),
+        star:el('use',{href:'#starp',fill:'#f4b62f',stroke:'#112f3d','stroke-width':1.6,visibility:'hidden'},g),at:null})}
+  }
+  function show(now,skip){spots.forEach(function(s,i){
+    var part=s.at===null?1:Math.min(1,(now-s.at)/600);
+    s.mon.setAttribute('visibility',part>=1?'visible':'hidden');
+    s.back.setAttribute('stroke-dasharray',part>=1?'0 200':(part*132)+' 200');
+    s.g.setAttribute('opacity',skip&&i===ALL-1?.35:1);
+  })}
+  function face(t){var m=Math.floor(t/60),s=Math.floor(t%60);clock.textContent=m+':'+(s<10?'0':'')+s;clock.setAttribute('fill',t>600?'#a83208':'#112f3d')}
+  function put(f){var g=f-.042,p=xy(g*2*Math.PI,R);me.setAttribute('transform','translate('+p[0]+' '+p[1]+') rotate('+(g*360)+')');trace.setAttribute('stroke-dasharray',Math.max(0,g*C)+' '+C)}
+  var base=0;
+  function go(){
+    if(busy)return;
+    if(turn>=laps.length){turn=0;base=0;set()}
+    var L=laps[turn],stop=L.star?L.star/ALL:1,t0=0,ms=6200*stop,hit=-1;
+    busy=true;btn.disabled=true;btn.style.opacity=.55;tell.textContent=turn===0?'出发。到一处打一处，外圈的绿线是它们冒出来的进度。':'又转一圈。';
+    function frame(t){
+      if(!t0)t0=t;
+      var f=calm.matches?stop:Math.min(stop,(t-t0)/ms*stop),now=base+f*L.t,i=Math.floor(f*ALL+.0001);
+      for(var k=hit+1;k<=Math.min(i,ALL-1);k++){if(k>=L.n)break;if(L.star===k){spots[k].at=null;spots[k].star.setAttribute('visibility','visible');spots[k].mon.style.display='none'}else spots[k].at=base+k/ALL*L.t;hit=k}
+      put(f);face(f*L.t);show(now,L.n<ALL);
+      if(f<stop)return requestAnimationFrame(frame);
+      base+=stop===1?L.t:0;turn++;busy=false;btn.disabled=false;btn.style.opacity='';
+      tell.textContent=L.say;btn.textContent=turn>=laps.length?'从头看':'再转一圈';
+      if(stop===1)show(base,L.n<ALL);
+    }
+    requestAnimationFrame(frame);
+  }
+  btn.addEventListener('click',go);set();put(0);show(0);
+})();
+
+/* 简易和进阶 */
+$$('.seg button').forEach(function(b){b.addEventListener('click',function(){
+  $$('.seg button').forEach(function(o){o.setAttribute('aria-pressed',String(o===b))});
+  $$('#pages .x').forEach(function(p){p.hidden=b.dataset.mode==='0'});
+})});
+
+/* 对一下路径 */
+(function(){
+  var box=$('#pathIn'),out=$('#pathOut');
+  function say(ok,words){out.className='verdict '+(ok?'ok':'no');out.textContent=words}
+  box.addEventListener('input',function(){
+    var p=box.value.trim();
+    if(!p)return say(false,'先写一个位置，例如 D:\\ok-kibo');
+    if(!/^[a-z]:[\\/]/i.test(p))return say(false,'要从盘符开始写，例如 D:\\ok-kibo');
+    if(/[^\x20-\x7e]/.test(p))return say(false,'不行，里面有中文或者别的特殊字。整条路径都要换成英文和数字，例如 D:\\ok-kibo');
+    if(/program files/i.test(p))return say(false,'不行，不能放进 Program Files。换成 D:\\ok-kibo 这样的地方。');
+    if(/[\\/]desktop([\\/]|$)/i.test(p))return say(false,'别放桌面，换成 D:\\ok-kibo 这样的地方。');
+    say(true,'这个位置可以。');
+  });
+})();
+})();
+</script>
 </body>
 </html>
