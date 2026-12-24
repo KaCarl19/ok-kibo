@@ -2777,7 +2777,7 @@ class PlanTests(unittest.TestCase):
                 self.plan()
         for source in (lambda region: None, None):           # 没有这张图的数据；没开贴地飞行，连问法都没有
             self.world.nav.exact_source = source
-            with self.assertRaisesRegex(ValueError, "没有和游戏同一版的新芽山谷地形数据，或者没打开贴地飞行"):       # 游戏更新以后也走这里：地形明明在，别说成没有
+            with self.assertRaisesRegex(ValueError, "没有新芽山谷的地形资料，或者没打开贴地飞行"):
                 self.plan()
 
 

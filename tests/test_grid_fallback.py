@@ -58,17 +58,18 @@ class GridFallbackTests(TestCase):
         self.assertIn("三维地形数据", task.log_info.call_args.args[0])
 
     def test_data_of_another_version_says_one_thing_and_which_side_is_behind(self):
-        """数据和游戏不是同一版：只弹一句，谁旧说谁，用户能做的说清楚，不写版本号。"""
-        for seen, said in ((200, "游戏更新过了.*软件换上新数据"), (50, "比你的游戏新.*游戏更新好.*重开一次软件")):
+        """数据和游戏不是同一版：地形照用。游戏更新过的弹一句，不写版本号；资料比游戏新的不用说。"""
+        for seen, said in ((200, "游戏更新过了.*照样贴着地飞.*可能会撞上"), (50, "")):
             with self.subTest(seen):
-                task, _ = self.with_ground(seen)
+                task, ground = self.with_ground(seen)
                 nav = SimpleNamespace(flight=SimpleNamespace(up=7., down=6.), exact_during=lambda t: False, exact_froze=lambda a, b: 0., exact_roof_near=lambda: False)
                 task._attach_exact(nav, 15.)
-                self.assertEqual([None, None], [nav.exact_source("xysg"), nav.exact_source("fls")])
+                self.assertEqual([ground, ground], [nav.exact_source("xysg"), nav.exact_source("fls")])
                 self.assertIsNone(task._grid_context("xysg"))
-                self.assertEqual(1, task.log_info.call_count, task.log_info.call_args_list)
-                self.assertRegex(task.log_info.call_args.args[0], said)
-                self.assertNotRegex(task.log_info.call_args.args[0], r"\d")
+                self.assertEqual(bool(said), task.log_info.call_count, task.log_info.call_args_list)
+                if said:
+                    self.assertRegex(task.log_info.call_args.args[0], said)
+                    self.assertNotRegex(task.log_info.call_args.args[0], r"\d")
 
     def test_missing_grid_allows_landing_and_original_side_order(self):
         task = self.make_task()

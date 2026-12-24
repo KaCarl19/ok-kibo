@@ -449,7 +449,7 @@ Everything below was tested on one PC only, the author's: mostly 1920×1080, bac
 
 ## Updating
 
-This page describes **1.1.1**, a bug-fix update to 1.1.0. Version 1.1 has a completely new interface. If you are updating from 1.0, start with [what changes](#coming-from-10). If you still use 1.0.8, read the [1.0.8 guide](https://github.com/KaCarl19/ok-kibo/blob/v1.0.8/README.md) (Chinese).
+This page describes **1.1.2**. Compared with 1.1.1 it changes one thing: flying close to the ground, egg collection and repeated farming keep working after a game update. Version 1.1 has a completely new interface. If you are updating from 1.0, start with [what changes](#coming-from-10). If you still use 1.0.8, read the [1.0.8 guide](https://github.com/KaCarl19/ok-kibo/blob/v1.0.8/README.md) (Chinese).
 
 If a run is in progress, stop it first. How the update happens depends on how you open the app:
 
@@ -518,7 +518,7 @@ Positions are read from the picture and can be a few metres off. Those marked as
 
 - The author's PC has crashed with a blue screen three times while the game and the app were both open. The crash records show that all three stopped inside the game's own anti-cheat driver. Whether it also happens without the app is not known. Save your work before you open them.
 - The app and the game use a lot of memory. A PC with 16 GB may stutter.
-- After a game update, flying close to the ground, egg collection and repeated farming may stop working until a new version of ok-kibo is out.
+- After a game update, 1.1.2 keeps using the previous terrain data and tells you so. If the game changed the map, it may bump into new things. In 1.1.1 and earlier, flying close to the ground, egg collection and repeated farming stop working until you update ok-kibo.
 
 ## Common questions
 

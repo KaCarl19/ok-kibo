@@ -133,11 +133,15 @@ class EggLayerTests(unittest.TestCase):
         self.assertNotIn("先跑一趟图", told[0][0])
 
     def test_says_what_is_wrong_with_the_game_data(self):
-        """没有资料、资料是上一版的：再跑多少趟图也认不出蛋，照资料那边的原话说。"""
+        """没有资料的，再跑多少趟图也认不出蛋，照资料那边的原话说。和游戏不是同一版的照样能捡，要说真正的缘故。"""
         self.here = []
-        for kind, words in (("none", "这台电脑上没有游戏数据。"), ("old", "游戏更新过了，软件带的数据还是上一版的。"), ("ahead", "软件带的数据比你的游戏新。")):
-            self.data.return_value = data_pack.State(kind, None, None, words)
-            self.assertEqual(([], [(words, "")], []), self.go(agreed=False))
+        self.data.return_value = data_pack.State("none", None, None, "这台电脑上没有游戏数据。")
+        self.assertEqual(([], [("这台电脑上没有游戏数据。", "")], []), self.go(agreed=False))
+        for kind in ("old", "ahead"):
+            self.data.return_value = data_pack.State(kind, 1, 2, "照样能用。")
+            asked, told, started = self.go(agreed=False)
+            self.assertEqual(([], [], 1), (asked, started, len(told)))
+            self.assertIn("先跑一趟图", told[0][0])
 
     def test_asks_to_wait_while_the_data_is_being_unpacked(self):
         """正在展开的时候什么都不去问：问了窗口要停十来秒。首页点的也一样。"""

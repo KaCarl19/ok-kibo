@@ -18,9 +18,10 @@ class FrontPageTests(unittest.TestCase):
             reader.handle_starttag = lambda tag, attrs: tags.extend(value for name, value in attrs if name in ("src", "srcset") and value)
             reader.feed(text)
             for path in (*re.findall(r"!\[[^\]]*\]\(<?([^)\s>]+)", text), *(part.split()[0] for value in tags for part in value.split(","))):
-                if re.match(r"\w+:", path):
-                    continue                                             # 网上的
                 seen += 1
+                if re.match(r"\w+:", path):                              # 网上的只认自己的网站和徽章：首页的大图都放在 gh-pages 上
+                    self.assertRegex(path, r"https://(kacarl19\.github\.io/ok-kibo/media/|img\.shields\.io/)", page.name)
+                    continue
                 self.assertTrue((root / path.partition("#")[0].partition("?")[0]).is_file(), f"{page.name} 引用的图不在：{path}")
         self.assertGreaterEqual(seen, 2, "两份说明开头都有一张大图，一张都没认出来就是上面认漏了")
 

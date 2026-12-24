@@ -65,6 +65,15 @@ class VersionTests(unittest.TestCase):
         self.store.write_text("坏掉", encoding="utf-8")
         self.assertIsNone(game_version.outdated("35614636", self.store))
 
+    def test_small_update_that_left_the_maps_alone_keeps_the_terrain(self):
+        self.put(".res/raw_streaming_package/ManifestFiles", "00_raw_streaming_package_36013498.bytes")
+        self.assertEqual(36013498, game_version.note(self.exe, self.store))
+        self.assertEqual(35614636, game_version.last_seen(self.store))
+        self.assertIsNone(game_version.outdated("35614636", self.store))
+        self.assertIsNone(game_version.outdated("36013498", self.store), "以后换上照新版做的资料，也不能说成对不上")
+        self.store.write_text('{"version": 36013499}', encoding="utf-8")
+        self.assertEqual(36013499, game_version.outdated("35614636", self.store))
+
     def test_failure_never_stops_the_launch(self):
         self.built_in()
         with patch("src.kibo.game_version.os.replace", side_effect=PermissionError("占用")):
@@ -102,9 +111,10 @@ class FallBackTests(unittest.TestCase):
             _, _, found, ground = self.attach(seen)
             self.assertIs(ground, found)
 
-    def test_updated_game_flies_the_old_way_and_says_so_once(self):
-        task, nav, found, _ = self.attach(35700001)
-        self.assertIsNone(found)
+    def test_updated_game_still_uses_the_terrain_and_says_so_once(self):
+        """主人 2026-12-24：「不要让游戏更新就用不了，这个改掉」。"""
+        task, nav, found, ground = self.attach(35700001)
+        self.assertIs(ground, found)
         nav.exact_source("xysg")
         notices = [c for c in task.log_info.call_args_list if "游戏更新过了" in c.args[0]]
         self.assertEqual(1, len(notices))

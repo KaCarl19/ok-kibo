@@ -846,8 +846,7 @@ class Going(Page):
         self.ready(panel)
         self.assertTrue(panel.go.isEnabled(), "看完了的不算")
         self.last = facts(done_today=BOTH)
-        for bad, why in (("none", "这台电脑上没有新芽山谷的地形，软件不敢落到它们旁边，暂时不能打。"),
-                         ("old", "游戏更新过了，新芽山谷的地形还是旧的，软件不敢落到它们旁边，暂时不能打。")):
+        for bad, why in (("none", "这台电脑上没有新芽山谷的地形，软件不敢落到它们旁边，暂时不能打。"),):
             self.bad = {"xysg": bad}
             self.ready(panel)
             self.assertEqual((False, why), (panel.go.isEnabled(), panel.why.text()))
@@ -855,9 +854,6 @@ class Going(Page):
             self.bad = {"xysg": "none"}
             self.ready(panel)
             self.assertEqual("游戏数据没装上：硬盘满了。", panel.why.text(), "没装成的，说真正的缘故")
-            self.bad = {"xysg": "old"}
-            self.ready(panel)
-            self.assertIn("地形还是旧的", panel.why.text())
         self.bad = {"fls": "none"}
         self.ready(panel)
         self.assertTrue(panel.go.isEnabled())
@@ -884,7 +880,7 @@ class Going(Page):
         self.assertIs(panel.now.go, panel.window().focusWidget())
 
     def test_which_ground_is_good(self):
-        """只看文件名。游戏更新过、地形还是旧版的，流程不敢照着落，点了只会白开一次游戏。"""
+        """只看文件名。没有地形的才拦；游戏更新过、地形还是上一版的照样能打。"""
         from pathlib import Path
         from tempfile import TemporaryDirectory
         from src.kibo import game_version
@@ -893,7 +889,7 @@ class Going(Page):
             for name in ("7/xysg-ground.npy", "9/xysg-ground.npy", "7/fls-ground.npy", "草稿/fls-ground.npy"):
                 (Path(folder) / name).parent.mkdir(exist_ok=True)
                 (Path(folder) / name).touch()
-            for seen, bad in ((None, {}), (9, {"fls": "old"}), (7, {}), (11, {"xysg": "old", "fls": "old"})):       # 数据比上次见到的游戏新：开一次游戏才知道更新了没有，不拦
+            for seen, bad in ((None, {}), (9, {}), (7, {}), (11, {})):       # 游戏更新了也不拦（主人 2026-12-24）
                 with self.subTest(seen=seen), patch.object(game_version, "last_seen", lambda *_a: seen):
                     self.assertEqual(bad, self.p.grounds())
             (Path(folder) / "7/fls-ground.npy").unlink()

@@ -677,12 +677,11 @@ class WordsTest(Folder):
         self.assertEqual("fits", self.told(None).kind, "没见过游戏版本就不吓唬人")
         old, ahead = self.told(300), self.told(100)
         self.assertEqual(("old", "ahead"), (old.kind, ahead.kind))
-        self.assertRegex(old.words, "游戏.*更新.*贴地.*捡蛋.*用不了.*可能.*对不上")
-        self.assertNotRegex(old.words, "蛋[^。；]*照样能用", "版本对不上时捡蛋、打群落都不肯去，不能说能用")
-        self.assertRegex(ahead.words, "先把游戏更新.*关掉.*重开", "游戏的版本只在它没开着的时候看得到")
+        self.assertRegex(old.words, "游戏更新.*照样能用.*可能会撞上")
+        self.assertRegex(ahead.words, "照样能用")
         for one in (nothing, old, ahead):
             self.assertNotRegex(one.words, r"\d{6,}|[A-Za-z]", "版本号和英文不给用户看")
-        self.assertIn("软件更新以后会自己换上新数据", old.words)
+        self.assertIn("软件更新以后会自己换上新资料", old.words)
         with patch.object(data_pack, "why", return_value="硬盘满了，腾出地方以后再找一次，或者重开软件。"):
             stuck = self.told(300)                            # 新的一份已经带来了，只是没装上：说真正的缘故，别叫他干等
         self.assertEqual("old", stuck.kind)
@@ -1433,7 +1432,7 @@ class TaskTest(unittest.TestCase):
         self.assertEqual("排好的", self.chosen())
         self.assertEqual([("fls", 15.)], self.asked, "和真飞的时候问的是同一份，净空也一样")
         self.newer = 200
-        self.assertEqual("录制的", self.chosen(), "游戏更新过")
+        self.assertEqual("排好的", self.chosen(), "游戏更新过也照用（主人 2026-12-24）")
         self.newer = None
         self.ground, kept = None, self.ground
         self.assertEqual("录制的", self.chosen(), "没有数据")
@@ -1454,10 +1453,10 @@ class TaskTest(unittest.TestCase):
         self.assertEqual("排好的", self.chosen())
 
     def test_the_ground_is_there_even_when_it_is_not_flown_by(self):
-        """「有没有真实地面」和「这一趟是不是真按它飞」分开问：版本对不上时，有还是有的。"""
+        """「有没有真实地面」和「这一趟是不是真按它飞」分开问。版本对不上，两样都是有。"""
         self.newer = 200
         self.assertIs(self.ground, self.task._real_ground("fls"))
-        self.assertFalse(self.task._will_fly_exact("fls"))
+        self.assertTrue(self.task._will_fly_exact("fls"))
         self.newer = None
         self.assertTrue(self.task._will_fly_exact("fls"))
         self.task.config[FOLLOW_CLEARANCE] = "写坏了"

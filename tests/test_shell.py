@@ -611,7 +611,7 @@ class Alerts(Shelled):
         from src.kibo.data_pack import State
         shell, old = self.shell, State("old", 7, 8, "游戏更新过了，软件带的数据还是上一版的。")
         shell._data_seen(old)
-        self.assertEqual(["游戏更新过了，软件里的游戏数据还是旧的"], self.titles(shell.stack))
+        self.assertEqual(["游戏更新过了，地形资料还是上一版的，照样能用"], self.titles(shell.stack))
         shell.stack.rows[0].buttons[0].clicked.emit()
         env.pump()
         self.assertEqual("setting", shell.bench.current)
@@ -622,7 +622,7 @@ class Alerts(Shelled):
         shell._data_seen(old)
         self.assertEqual([], shell.stack.rows, "还是这么回事，就不再提")
         shell._data_seen(State("ahead", 9, 8, "软件带的数据比你的游戏新。"))
-        self.assertEqual(["软件里的数据比你的游戏新"], self.titles(shell.stack))
+        self.assertEqual(["软件里的资料比你的游戏新，照样能用"], self.titles(shell.stack))
         self.assertIn("先把游戏更新好", shell.notes["data"].line)
         shell._data_seen(State("fits", 9, 9, ""))
         self.assertEqual([], shell.stack.rows, "对上了，自己收掉")
@@ -1454,7 +1454,7 @@ class Hunts(Shelled):
         helped = dict(flown="hunt", ending="help:desk", hunt=Hunting("甲", tier="灵之星流", region="xysg"), left_low=LOW)
         with patch.object(hunt_hands, "read_order", lambda: order), patch.object(shell, "_do_start_hunt") as start, \
                 patch.object(shell, "_today", found("a")), patch.object(shell.state, "dismiss") as dismiss:
-            for name, bad, where, words in (("地形旧了", {"xysg": "old"}, "back", "地形还是旧的"), ("换成用自己的桌面了", {}, "desk", "只能在后台桌面里打")):
+            for name, bad, where, words in (("没有地形", {"xysg": "none"}, "back", "没有新芽山谷的地形"), ("换成用自己的桌面了", {}, "desk", "只能在后台桌面里打")):
                 with self.subTest(name), patch.object(p_hunt, "grounds", lambda: bad):
                     self.now(where=where)
                     again()
