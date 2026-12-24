@@ -379,6 +379,7 @@ class TransferSafetyTests(unittest.TestCase):
         self.enterContext(patch("apmap.bsm.mapdata.MapData"))
         self.enterContext(patch("src.kibo.susu.load", return_value=self.atlas))
         self.enterContext(patch("src.tasks.KiboRouteTask.time.monotonic", lambda: self.clock))
+        self.enterContext(patch("bsm.calibrate.detect_minimap", return_value=None))      # 假画面上本来就没有，真去找一遍很慢
 
     def advance(self, secs):
         self.clock += secs
@@ -423,6 +424,21 @@ class TransferSafetyTests(unittest.TestCase):
         self.task.scroll_relative.assert_called_once_with(.45, .5, -1)
         self.task.swipe_relative.assert_not_called()
         self.assertEqual(self.register.call_count, 2)
+
+    def test_far_up_or_down_is_dragged_in_long_steps(self):
+        """差一屏半，一下拖 0.7 屏；拖过一下图没动的，换个地方、拖短一点。"""
+        self.task.log_debug = self.task._still = Mock()
+        self.task._child, self.task._map_title_steady = Mock(), lambda *_, **__: True
+        for centers, steps in (([(2000, 1850), (2000, 1920), (2000, 2000)], [-.7, -.7]), ([(2000, 1850), (2000, 1850), (2000, 2000)], [-.7, -.55])):
+            with self.subTest(steps):
+                self.task.swipe_relative.reset_mock(), self.task.click.reset_mock()
+                self.task._transfer_pending = False
+                self.register.side_effect = [(1, center, .8) for center in centers]
+                self.task.next_frame.side_effect = lambda: self.panel if self.task.click.called else self.map_frame
+                self.task.ocr = lambda x, *args, **kwargs: [SimpleNamespace(name="冒险地图" if x == 0 else "其他节点")]          # 停在传送按钮前
+                with self.assertRaisesRegex(RuntimeError, "标题"):
+                    self.run_transfer()
+                self.assertEqual(steps, [round(call.args[3] - call.args[1], 6) for call in self.task.swipe_relative.call_args_list])
 
     def test_missing_transfer_during_escape(self):
         self.atlas.points.clear()
@@ -561,9 +577,9 @@ class TransferSafetyTests(unittest.TestCase):
     def test_dark_landing(self):
         self.after_transfer(0)
         self.state.side_effect = [self.origin, SimpleNamespace(located=True, region="xysg", x=2000, y=2000)]
-        with self.assertRaisesRegex(RuntimeError,"90 秒"):
+        with self.assertRaisesRegex(RuntimeError, "300 秒"):
             self.run_transfer()
-        self.assertGreaterEqual(self.clock, 90)
+        self.assertGreaterEqual(self.clock, 300)
         self.task._tap.assert_not_called()
 
     def test_transfer_steps_keep_total_and_do_not_probe_again(self):
@@ -604,7 +620,7 @@ class TransferSafetyTests(unittest.TestCase):
 
     def test_transfer_steps_abort_never_credits_landing(self):
         self.after_transfer(0)
-        with self.assertRaisesRegex(RuntimeError, "90 秒"):
+        with self.assertRaisesRegex(RuntimeError, "300 秒"):
             self.run_transfer()
         self.assertIsNone(self.task._transfer_steps)
         self.assertIn("中止", self.task.log_info.call_args.args[0])
@@ -626,11 +642,90 @@ class TransferSafetyTests(unittest.TestCase):
                                          else SimpleNamespace(located=False))
         self.assertTrue(self.run_transfer())
 
+    def loading_until(self, end, brightness=0):
+        """点了「传送」以后，加载画面一直到第 end 秒，然后人在落点。"""
+        self.after_transfer(90)
+        world, black = np.full_like(self.panel, 90), np.full_like(self.panel, brightness) if brightness is not None else None
+        self.task.next_frame.side_effect = lambda: (self.map_frame if not self.task.click.called else self.panel if self.task.click.call_count < 2
+                                                    else black if self.clock < end else world)
+        self.task._world_hud = lambda frame: True
+        self.state.side_effect = lambda: self.origin if not self.task.click.called or self.clock >= end else SimpleNamespace(located=False)
+        self.task._stall = Mock(fired=False, stopped=False)
+
     def test_long_loading(self):
-        self.after_transfer(0)
-        with self.assertRaisesRegex(RuntimeError, "90 秒"):
+        """游戏整个卡住过两分半，以前 90 秒就当成没传送成，丢掉那个点。真在加载、取不到画面的接着等，等的时候告诉看门狗一声。"""
+        for brightness in (0, None):
+            with self.subTest(brightness=brightness):
+                self.clock, self.task._transfer_pending = 0, False
+                self.task.click.reset_mock()
+                self.loading_until(220, brightness)
+                self.task.config["我已了解键鼠模拟的封号风险"] = True
+                if brightness is None:                                      # 刚点完那几眼要有画面，不然在前一步就停了
+                    late = self.task.next_frame.side_effect
+                    self.task.next_frame.side_effect = lambda: np.zeros_like(self.panel) if self.task.click.call_count >= 2 and self.clock < 8 else late()
+                self.assertTrue(self.run_transfer())
+                self.assertGreaterEqual(self.clock, 220)
+                self.assertGreater(self.task._stall.beat.call_count, 400)
+                self.task._tap.assert_not_called()
+
+    def test_loading_for_ever_still_ends(self):
+        self.loading_until(9999)
+        self.task.config["我已了解键鼠模拟的封号风险"] = True
+        with self.assertRaisesRegex(RuntimeError, "^传送加载或等待画面超过 30\\d 秒"):
             self.run_transfer()
-        self.task._tap.assert_not_called()
+        self.assertLess(self.clock, 320)
+
+    def test_a_broken_helper_while_loading_does_not_use_up_the_time(self):
+        """加载的时候助手断了，等它接上花了三分钟：回来重新数，不能一眼不看就说没传送成。"""
+        from src.tasks.KiboRouteTask import KiboRouteTask
+        self.loading_until(9999)
+        self.task.config["我已了解键鼠模拟的封号风险"] = True
+        mended = []
+
+        def back(task, ask=False):
+            if self.clock > 60 and not mended:                              # 没人问，就一直没人发现它断了
+                self.advance(180)
+                self.loading_until(self.clock + 60)
+                self.task.click.call_count = 2
+                mended.append(self.clock)
+                return True
+        with patch.object(KiboRouteTask, "_helpers_back", back):
+            self.assertTrue(self.run_transfer())
+        self.assertGreaterEqual(self.clock, mended[0] + 60)
+
+    def test_a_dark_place_is_not_loading(self):
+        """落在很黑的地方，画面也像加载画面，可是小地图看得见：照旧 90 秒，不陪着等五分钟。"""
+        self.after_transfer(0)
+        with patch("bsm.calibrate.detect_minimap", return_value=(1, 2, 3)), self.assertRaisesRegex(RuntimeError, "9\\d 秒"):
+            self.run_transfer()
+
+    def test_a_panel_that_comes_back_is_not_loading(self):
+        """传送面板又弹回来、一直开着的，不是在加载：照旧 90 秒。"""
+        self.after_transfer(90)
+        shown = []
+
+        def frame():
+            if not self.task.click.called:
+                return self.map_frame
+            if self.task.click.call_count < 2:
+                return self.panel
+            shown.append(1)
+            return np.full_like(self.panel, 90) if len(shown) == 1 else self.panel
+        self.task.next_frame.side_effect = frame
+        with self.assertRaisesRegex(RuntimeError, "9\\d 秒"):
+            self.run_transfer()
+        self.assertLess(self.clock, 110)
+
+    def test_a_game_that_died_while_loading_is_not_waited_for(self):
+        """加载的时候游戏闪退了：不用傻等满五分钟，到 90 秒问一声，没了就停，外面那一层会重开。"""
+        from src.tasks.KiboRouteTask import KiboRouteTask
+        self.loading_until(9999)
+        self.task.config["我已了解键鼠模拟的封号风险"], self.task._child = True, Mock(lost=False)
+        with patch.object(KiboRouteTask, "_game_lost", return_value="游戏窗口不见了，可能崩溃或被关掉") as asked, \
+                patch.object(KiboRouteTask, "_helpers_back", return_value=None), self.assertRaisesRegex(RuntimeError, "窗口不见了"):
+            self.run_transfer()
+        asked.assert_called_once()
+        self.assertLess(self.clock, 110)
 
     def test_late_distant_same_region_landing(self):
         self.after_transfer(90)
@@ -1245,6 +1340,15 @@ class TransferSafetyTests(unittest.TestCase):
         self.assertTrue(self.run_transfer(station=SimpleNamespace(point=port, waypoint=SimpleNamespace(x=2000, y=2200))))
         request.assert_called_once_with("xysg", 2000, 2200)
 
+    def test_a_look_beside_a_boss_is_not_booked_on_landing(self):
+        """站着落在洞里，登记触地时会顺手记一遍扫描账：转完一圈才算看过，这一遍不能记。"""
+        port = teleport.BossPort(self.atlas.points[0].name, 2000, 2000, (2000, 2000))
+        for more in ({"scan": False}, {}):
+            self.prepare_last_hud()
+            self.task.click.reset_mock()
+            self.assertTrue(self.run_transfer(station=SimpleNamespace(point=port, waypoint=SimpleNamespace(x=2000, y=2000), **more)))
+            self.task._mark_teleport_ground.assert_called_once_with(self.landing, **more)
+
     def test_near_same_region_and_retry_require_confirmation(self):
         self.prepare_unlocated_landing()
         self.after_transfer(90)
@@ -1554,6 +1658,30 @@ class DragOriginTests(unittest.TestCase):
         # 起点和终点都在地图可拖动区域内
         for x, y in (second, third):
             self.assertTrue(.1 <= x <= .64 and .1 <= x + .2 <= .64 and .12 <= y <= .9)
+
+    def test_long_drags_stay_off_the_buttons(self):
+        """一下拖得长了，起点会挪到上下两头：左上角有世界等级的按钮，底下有缩放条，按在上面图不动。"""
+        import numpy as np
+        from src.kibo.teleport import drag_origin, drag_step
+        frame = np.random.default_rng(1).integers(0, 255, (1080, 1920, 3), np.uint8)
+        for dx, dy in ((0, 3), (0, -3), (3, 3), (3, -3), (-3, 3), (-3, -3), (.6, 1.2), (.3, 2), (.35, 1), (2, 0)):
+            for bad in ((), ((.43, .15),), ((.43, .83), (.4, .8))):
+                with self.subTest(dx=dx, dy=dy, bad=bad):
+                    step = drag_step(dx, dy, short=bool(bad))
+                    x, y = drag_origin(frame, *step, bad)
+                    for at in (y, y + step[1]):
+                        self.assertTrue(.12 <= at <= .9, at)
+                    self.assertFalse(x < .25 and y < .22, (x, y))
+                    self.assertFalse(.36 <= x <= .64 and y >= .85, (x, y))
+        for want, got in ((.7, drag_step(0, 3)[1]), (-.55, drag_step(0, -3, short=True)[1]), (.45, drag_step(3, 0)[0]), (.2, drag_step(0, .2)[1])):
+            self.assertAlmostEqual(want, got)
+
+    def test_a_drag_that_fits_nowhere_does_not_go_round_for_ever(self):
+        import numpy as np
+        from src.kibo.teleport import drag_origin
+        frame = np.zeros((1080, 1920, 3), np.uint8)
+        self.assertEqual(2, len(drag_origin(frame, 0, .9)))
+        self.assertEqual(2, len(drag_origin(frame, 0, .9, [(.43, .05)])))
 
     def test_falls_back_when_everything_excluded(self):
         import numpy as np

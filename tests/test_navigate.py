@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 
 from src.kibo.channel import navigate as n
 from src.kibo.channel import scenes as s
-from src.kibo.channel.pages import Look, Word, recognise
+from src.kibo.channel.pages import Look, Word, find, recognise
 from tests.test_pages import FIGHT, FLY, MAP, PANEL, WALK, look, real, world
 
 
@@ -27,7 +27,7 @@ SCREENS = {
     "home_exit": look(("是否要离开家园？", .5, .45), *BOX), "home_enter": look(("是否要进入家园？", .5, .45), *BOX),
     "menu": real("主菜单"), "bag": real("背包"), "hero": real("角色"), "team": real("编队"), "kibo_house": real("奇波小屋"),
     "dialogue": look(signs=frozenset(("对话",))), "cutscene": look(signs=frozenset(("过场",))),
-    "battle_settle": look(("BATTLECLEAR", .87, .15), ("点击空白处关闭", .5, .9)), "reward": look(("获得", .5, .3), ("点击下方空白处关闭", .5, .89)),
+    "battle_settle": look(("BATTLECLEAR", .87, .15), ("点击空白处关闭", .5, .9)), "reward": look(("获得", .5, .32), ("90", .41, .57), ("点击下方空白处关闭", .5, .746)),
     "monthly_card": look(("飞信订约·余吟", .5, .3), ("点击任意处领取今日订阅配送(29)", .5, .9)),
     "loading": look(("加载中", .9, .95)), "unknown": odd("一"), "unknown2": odd("二"), "unknown3": odd("三"), "unknown4": odd("四"),
     "paid": look(("商城", .06, .04), ("购买", .8, .9)),
@@ -312,6 +312,14 @@ class DefaultCautionTests(unittest.TestCase):
         game = Game("title", script={i: lambda: setattr(game, "scene", title) for i in range(1, 9)})
         self.assertFalse(game.nav(trust=()).ensure("world").ok)
         self.assertEqual(game.sent, [])
+
+    def test_waits_until_the_server_is_known(self):
+        # 还没认出是哪个服：接着看，认出是国服再点，不会早早停下
+        blank = replace(SCREENS["title"], lang="")
+        game = Game("title", {("title", "开始旅程"): ("loading", 5., "world_walk")}, script={i: lambda i=i: setattr(game, "scene", blank if i < 8 else "title") for i in range(1, 9)})
+        self.assertTrue(game.nav(trust=()).ensure("world").ok)
+        self.assertEqual([("title", "开始旅程")], game.sent)
+        self.assertGreater(game.at, 7 * n.STEP)
 
 
 class UnknownTests(unittest.TestCase):
@@ -658,10 +666,29 @@ class LeftToTheUserTests(unittest.TestCase):
         result = closed.nav(gates=("launch", "talk")).ensure("world")
         self.assertFalse(result.ok)
         self.assertEqual(closed.sent, [])
-        self.assertIn("自动关闭每日月卡画面", result.message)
+        self.assertIn("自动关掉每日月卡和奖励画面", result.message)
         opened = Game("monthly_card")
         self.assertTrue(opened.nav().ensure("world").ok)
         self.assertEqual(opened.keys, ["任意处领取今日订阅", "空白处关闭"])
+
+    def test_the_reward_is_closed_on_the_blank_below_the_words(self):
+        """主人 2026-12-24 的截图：「点击下方空白处关闭」写在竖向 0.746，要点的是它下面空着的地方。那里有字就不点。"""
+        edge = next(edge for edge in s.SCENES["reward"].edges if isinstance(edge.send, s.Button))
+        x, y, _ = find(SCREENS["reward"], edge.send, "")
+        self.assertTrue(.4 < x < .6 and .82 < y < .97, (x, y))
+        self.assertFalse(find(look(("获得", .5, .32), ("点击下方空白处关闭", .5, .746), ("前往", .5, .9)), edge.send, ""))
+
+    def test_the_claim_page_is_waited_out_without_a_touch(self):
+        """月卡那一屏自己会倒数过去。开关关着的，等它过去，停在要他关的那张奖励上；开着的只关奖励，那一屏不去点。"""
+        shut = Game("monthly_card")
+        shut.goto("reward", 6)
+        result = shut.nav(gates=("launch", "talk")).ensure("world")
+        self.assertEqual((False, []), (result.ok, shut.sent))
+        self.assertIn(s.SCENES["reward"].ask, result.message)
+        on = Game("monthly_card")
+        on.goto("reward", 6)
+        self.assertTrue(on.nav(trust=frozenset(s.IN_USE)).ensure("world").ok)
+        self.assertEqual(["空白处关闭"], on.keys)
 
     def test_auto_start_switch(self):
         game = Game("title")

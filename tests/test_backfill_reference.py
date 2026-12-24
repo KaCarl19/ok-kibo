@@ -157,8 +157,10 @@ class ClusterTests(unittest.TestCase):
         me, nav = setup()
         visit = Mock(return_value=False)
         me._look_from_boss = lambda *a: KiboRouteTask._look_from_boss(me, *a)
+        me._in_combat.return_value, me._route_screen_warning.return_value, nav._turn, nav.direction = False, None, Mock(), Mock()
+        me._run_summary.afar = {}
         ok, why = KiboRouteTask._backfill_point(me, nav, Route("补飞", "xysg", [Waypoint(1204., 3147.)]),
-                                                lambda: fix(1298., 3360.), visit, True)
+                                                lambda: NS(**vars(fix(1298., 3360.)), heading=0.), visit, True)
         self.assertEqual((True, "已到达"), (ok, why))
         station = me._transfer.call_args.kwargs["station"]
         self.assertEqual(("怯影之翼", (1298, 3360)), (station.point.name, station.point.land))

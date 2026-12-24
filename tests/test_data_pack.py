@@ -160,7 +160,7 @@ class Folder(unittest.TestCase):
         self.home, self.shipped, self.fetched = (self.dir / name for name in ("home", "shipped", "fetched"))
         for folder in (self.home, self.shipped, self.fetched):
             folder.mkdir()
-        for target, name, value in ((game_data, "ROOT", self.home), (data_pack, "SHIPPED", self.shipped), (data_pack, "FETCHED", self.fetched),
+        for target, name, value in ((game_data, "ROOT", self.home), (data_pack.game_version, "SERVER", self.dir / "game_server.json"), (data_pack, "SHIPPED", self.shipped), (data_pack, "FETCHED", self.fetched),
                                     (data_pack, "_tried", set()), (data_pack, "_failed", {}),
                                     (os, "fsync", lambda _: None)):         # 真的落盘，忙的硬盘上一个文件要一两秒
             patcher = patch.object(target, name, value)
@@ -1432,7 +1432,8 @@ class TaskTest(unittest.TestCase):
         self.assertEqual("排好的", self.chosen())
         self.assertEqual([("fls", 15.)], self.asked, "和真飞的时候问的是同一份，净空也一样")
         self.newer = 200
-        self.assertEqual("排好的", self.chosen(), "游戏更新过也照用（主人 2026-12-24）")
+        self.assertEqual("排好的", self.chosen(), "游戏更新过：上一版的地形照用，飞高一点")
+        self.assertEqual(("fls", 20.), self.asked[-1])
         self.newer = None
         self.ground, kept = None, self.ground
         self.assertEqual("录制的", self.chosen(), "没有数据")
@@ -1453,10 +1454,10 @@ class TaskTest(unittest.TestCase):
         self.assertEqual("排好的", self.chosen())
 
     def test_the_ground_is_there_even_when_it_is_not_flown_by(self):
-        """「有没有真实地面」和「这一趟是不是真按它飞」分开问。版本对不上，两样都是有。"""
+        """版本对不上的地形跑图照用。"""
         self.newer = 200
         self.assertIs(self.ground, self.task._real_ground("fls"))
-        self.assertTrue(self.task._will_fly_exact("fls"))
+        self.assertTrue(self.task._will_fly_exact("fls"), "跑整图照用上一版的，飞高一点")
         self.newer = None
         self.assertTrue(self.task._will_fly_exact("fls"))
         self.task.config[FOLLOW_CLEARANCE] = "写坏了"

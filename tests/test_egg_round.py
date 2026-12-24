@@ -366,12 +366,77 @@ class RoundTests(unittest.TestCase):
         self.assertEqual([(1, "", "按了 F，没看到「获得」")], self.go(lost(), lost(), lost()))
         self.assertEqual(3, len(self.flown))
 
+    def test_a_full_bag_does_not_fly_to_every_nest(self):
+        """蛋背包满了，按 F 没有反应，以前会把剩下的巢一个个都飞一遍，再补一轮，要一两个小时。"""
+        from src.kibo.run_summary import BackfillEnd
+        silent = [lambda: egg_pick.Miss(why) for why in egg_pick.SILENT for _ in range(4)]
+        self.assertEqual(8, len(silent))
+        self.nests = [Nest(n, "随机蛋巢", 1000. + 100 * n, 1000., 100., HAS) for n in range(1, 6)]
+        with self.assertRaisesRegex(BackfillEnd, "蛋的背包满了"):
+            self.go(*(one() for one in silent))
+        self.assertEqual([1, 2, 3], [nest.id for _, nest, *_ in self.task._run_summary.eggs])
+        self.assertEqual(6, len(self.flown), "每个巢两回，第四个不去")
+
+    def test_a_full_bag_after_the_whole_map_is_told_and_stops_only_the_eggs(self):
+        """整图跑完顺便捡的：弹一句出来，总结里也有；路上看准、点过头要去抓的那几只和背包没关系，照样去。"""
+        from src.kibo.plain_words import classify
+        self.nests = [Nest(n, "随机蛋巢", 1000. + 100 * n, 1000., 100., HAS) for n in range(1, 6)]
+        self.task.config[module.EGGS_AFTER], self.task._count_eggs, self.nav.floor_follow = True, Mock(), True
+        flying = lambda region, point, label, direct: (setattr(self, "at", fix(point.x, point.y)), (True, "已到达"))[1]
+        with patch.object(egg_pick, "pick", side_effect=lambda *_: (_ for _ in ()).throw(egg_pick.Miss(egg_pick.SILENT[1]))), \
+                patch.object(KiboRouteTask, "_leave_replay_for_backfill"):
+            why = self.task._picks_after(["xysg"], self.nav, lambda: self.at, flying)
+        summary = self.task._run_summary
+        self.assertEqual(3, len(summary.eggs))
+        self.assertIsNone(summary.cancelled)
+        self.assertTrue(any("蛋的背包满了" in call.args[0] and call.kwargs.get("notify") for call in self.task.log_info.call_args_list))
+        self.assertEqual("other", classify(why), "不能当成出了事要他来救")
+        summary.maps["xysg"].segments["第 1 段"] = "到段尾"
+        self.assertRegex(summary.headline({}, why), "^跑完了：.*捡蛋半路停下了（.*蛋的背包满了")
+
+    def test_a_bag_that_still_takes_one_is_not_full(self):
+        lost = lambda why=egg_pick.SILENT[0]: egg_pick.Miss(why)
+        self.nests = [Nest(n, "随机蛋巢", 1000. + 100 * n, 1000., 100., HAS) for n in range(1, 6)]
+        got = self.go(lost(), lost(), lost(), lost(), "蛋·风", lost(), lost(), lost(), lost(),          # 两个没反应、捡到一个、又两个没反应
+                      "蛋·火", "蛋·水", "蛋·雷", "蛋·冰")
+        self.assertEqual(5, sum(bool(egg) for _, egg, _ in got))
+        self.nests, self.task._run_summary = self.nests[:2], RunSummary()
+        self.go(*(lost() for _ in range(6)))                                                    # 只有两个巢，补的那一回还是它们：不能数成三个
+        self.assertEqual(2, len(self.task._run_summary.eggs))
+
+    def test_other_reasons_neither_count_nor_start_over(self):
+        from src.kibo.run_summary import BackfillEnd
+        lost, off = lambda: egg_pick.Miss(egg_pick.SILENT[1]), lambda: egg_pick.Miss("落在蛋巢外面了，够不着蛋")
+        self.nests = [Nest(n, "随机蛋巢", 1000. + 100 * n, 1000., 100., HAS) for n in range(1, 6)]
+        with self.assertRaises(BackfillEnd):
+            self.go(lost(), lost(), off(), off(), lost(), lost(), lost(), lost())
+        self.assertEqual(4, len(self.task._run_summary.eggs))
+
+    def test_guarded_nests_say_nothing_about_the_bag(self):
+        """固定的大巢有奇波守着，捡的动作本来就常被打断。"""
+        self.nests = [Nest(n, "固定蛋点", 1000. + 100 * n, 1000., 100., HAS) for n in range(1, 5)]
+        self.assertTrue(all(nest.fixed for nest in self.nests))
+        self.assertEqual(4, len(self.go(*(egg_pick.Miss(egg_pick.SILENT[0]) for _ in range(12)))))
+
     def test_taking_the_yes_back_stops_before_the_next_nest(self):
         from src.kibo.run_summary import BackfillEnd
         with patch("src.kibo.consent.given", side_effect=[True, False, False]), self.assertRaises(BackfillEnd) as end:
             self.go("普通奇波蛋·风", "普通奇波蛋·火", "普通奇波蛋·水")
         self.assertIn("收回", str(end.exception))
         self.assertEqual(1, len(self.task._run_summary.eggs))
+
+    def test_another_server_stops_before_the_next_nest(self):
+        """开头没认出是哪个服、飞到半路才认出是日服的：按 F 那一步过不去，不再一个个白飞。"""
+        real = self.task._fetch_egg
+
+        def fetch(*args, **more):
+            self.task._game_lang = "ja"
+            return real(*args, **more)
+        self.task._fetch_egg = fetch
+        with patch.object(egg_pick, "pick", return_value="普通奇波蛋·风"):
+            why = self.task._egg_trip(["xysg"], self.nav, lambda: self.at, lambda *a: self.flown.append(a) or (True, ""))
+        self.assertIn("日服现在只能跑图", why)
+        self.assertEqual(1, len(self.flown))
 
     def test_a_new_round_tries_the_ones_missed_last_time(self):
         """上一轮传送没成的巢，再点一次「去捡蛋」要重新试，不能记着「附近受阻」一直跳过。"""
@@ -506,7 +571,7 @@ class AfterRunTests(unittest.TestCase):
         self.leave = self.enterContext(patch.object(KiboRouteTask, "_leave_replay_for_backfill"))
 
     def go(self):
-        self.task._eggs_after(["xysg", "fls"], NS(floor_follow=True), "定位", "飞")
+        self.task._picks_after(["xysg", "fls"], NS(floor_follow=True), "定位", "飞")
         return self.order
 
     def test_counts_what_it_saw_then_goes(self):
@@ -516,6 +581,14 @@ class AfterRunTests(unittest.TestCase):
     def test_only_when_the_user_turned_it_on(self):
         self.task.config[module.EGGS_AFTER] = False
         self.assertEqual([], self.go())
+
+    def test_not_on_another_server(self):
+        for lang in ("ja", "zh-TW"):
+            self.task._game_lang = lang
+            self.assertEqual([], self.go())
+            self.assertIn("只能跑图", self.task.log_info.call_args.args[0])
+        self.task._game_lang = "zh-CN"
+        self.assertEqual([("记", "这一趟"), ("捡", ["fls"])], self.go())
 
     def test_replays_and_drawn_lines_are_not_whole_map_runs(self):
         self.task._replay_plan = "xysg", "一条线"
@@ -536,7 +609,7 @@ class AfterRunTests(unittest.TestCase):
 
     def test_says_what_is_really_missing(self):
         """贴地没开的时候捡不了。原来说成「没有这张图的游戏地形数据」，用户会去查一个不存在的问题。"""
-        self.task._eggs_after(["xysg", "fls"], NS(floor_follow=False), "定位", "飞")
+        self.task._picks_after(["xysg", "fls"], NS(floor_follow=False), "定位", "飞")
         self.assertEqual([], self.order)
         self.assertIn(module.FOLLOW_SWITCH, self.task.log_info.call_args.args[0])
 

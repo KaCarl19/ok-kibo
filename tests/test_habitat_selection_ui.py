@@ -107,6 +107,21 @@ class SelectedPreview(Offscreen):
         self.assertEqual(store.path.read_bytes(), before)
         self.assertIsNone(service.worker)
 
+    def test_today_button_says_the_same_number_as_the_map(self) -> None:
+        """星旁边 5 米又交出一处来的，地图上不另算一只，这里也不算。"""
+        from apmap.bsm.render import METERS_PER_PIXEL
+        from src.kibo.kibo_marks import KiboMarks
+        from src.kibo.map_service import MapService
+        from tests.test_daily_shortlist import RESET
+
+        store = KiboMarks(Path(self.enterContext(TemporaryDirectory())) / "marks.json", lambda: RESET)
+        for i in range(12):
+            store.observe("fls", 600., 900., True, frame_key=i, source="小地图多方位交会", radius=8)
+        store.data["marks"].append({**store.observe("fls", 2000., 900., False, frame_key=20), "id": "star", "x": 600. + 5 / METERS_PER_PIXEL["fls"], "y": 900.})
+        self.d.region.setCurrentIndex(self.d.region.findData("fls"))
+        self.d._today_marks(MapService(store))
+        self.assertEqual("今天看到 2 只", self.d.marks.text())
+
     def test_today_marks_roll_at_four_not_last_fraction_before_four(self) -> None:
         from math import nextafter
         from src.kibo.kibo_marks import KiboMarks
@@ -135,7 +150,7 @@ class SelectedPreview(Offscreen):
         page = NS(service=MapService(store), daily_marking=read)
         with patch.object(self.d, "_map_page", return_value=page):
             for error in (OSError(), RuntimeError(), [mark, dict(mark, x=1200.)]):
-                with self.subTest(error=type(error)), patch.object(store, "marks", side_effect=[error]):
+                with self.subTest(error=type(error)), patch.object(store, "marks", side_effect=[error, []]):
                     self.d._mark_status(start=True)
                     self.assertFalse(self.d.mark_button.isEnabled())
                     self.assertIn("无法核对", self.d.status.text())
@@ -176,7 +191,7 @@ class SelectedPreview(Offscreen):
         with patch.object(self.d, "_map_page", return_value=NS(service=service)):
             self.d._today_marks(service)
             for error in (OSError(), [mark, dict(mark, x=1200.)]):
-                with self.subTest(error=type(error)), patch.object(store, "marks", side_effect=[error]):
+                with self.subTest(error=type(error)), patch.object(store, "marks", side_effect=[error, []]):
                     self.d.show_marks()
                     self.assertIn("无法核对", self.d.status.text())
                     self.assertNotIn("看到 1", self.d.marks.text())

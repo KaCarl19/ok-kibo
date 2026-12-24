@@ -113,6 +113,30 @@ class RouteV4Tests(unittest.TestCase):
         self.assertEqual(task.log_info.call_count, 2)
         task.info_set.assert_called_once()
 
+    def notices(self, *lines):
+        """这几句话依次弹出来（一句可能认成几块）。返回 (停没停, 说过的话)。"""
+        task = Mock(_switch_refused=False, _fed_notice=False, _switch_count=0)
+        stopped = False
+        for line in lines:
+            task._notice_due, task.ocr.return_value = 0, [SimpleNamespace(name=part) for part in line.split("|")]
+            try:
+                KiboRouteTask._route_notice(task)
+            except LaunchPaused:
+                stopped = True
+        return stopped, [call.args[0] for call in task.log_info.call_args_list]
+
+    def test_hungry_kibo_at_home_is_not_the_mount(self):
+        """客户端原文：家园里派去干活的饿了，也写「饱腹值不足」，和坐骑没有关系。"""
+        for line in ("奇波饱腹值不足，不能工作", "奇波的饱腹值不足，请先补充奇波餐桌", "奇波饱腹值不足，|不能工作", "饱腹值不足，不能工作"):
+            self.assertEqual((False, []), self.notices(line), line)
+        for line in ("饱腹值不足，无法冲刺", "饱腹值不足，无法释放技能", "奇波饱腹值不足，不能工作|饱腹值不足，无法冲刺", "饱腹值不足，无法冲刺|奇波饱腹值不足，不能工作"):
+            self.assertTrue(self.notices(line)[0], line)
+
+    def test_an_empty_snack_bag_is_told_once(self):
+        stopped, said = self.notices("零食袋中的料理不足", "", "坐骑零食袋零食数量不足")
+        self.assertFalse(stopped)
+        self.assertEqual(["零食袋空了，坐骑会越飞越慢，请补料理"], said)
+
     def test_saved_segment_bends_without_losing_scan_stops(self):
         from src.kibo.no_go import Zone
         from src.kibo.route import Route, Waypoint, avoid_field_obstacles

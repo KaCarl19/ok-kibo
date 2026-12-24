@@ -36,7 +36,7 @@ class AlertRecoveryTests(unittest.TestCase):
               patch.object(app.special_kibo, "detect_location",
                            return_value=(True, .92, (center[0]+20, center[1]))),
               patch.object(app.kibo_screen, "clamped", return_value=False),
-              patch.object(app.kibo_screen, "marker", return_value=None)):
+              patch.object(app.kibo_screen, "markers", return_value=[])):
             svc, _, events = sim.simulate(frames, home=home, alerts=True, hz=hz)
         self.assertFalse(svc.worker.special_kibo_failed)
         return events
@@ -74,7 +74,7 @@ class AlertRecoveryTests(unittest.TestCase):
               patch.object(app.special_kibo, "detect_score", return_value=(False, .1)),
               patch.object(app.special_kibo, "detect_location", return_value=(True, .92, (165, 150))),
               patch.object(app.kibo_screen, "clamped", return_value=False),
-              patch.object(app.kibo_screen, "marker", return_value=None)):
+              patch.object(app.kibo_screen, "markers", return_value=[])):
             _, _, events = sim.simulate([sim.sample(100+i) for i in range(8)],
                                         selected=None, foreign=home, alerts=True, hz=4)
         self.assertFalse(self.svc.worker.special_kibo_failed)
@@ -298,7 +298,7 @@ class AlertRecoveryTests(unittest.TestCase):
               patch.object(app.special_kibo, "load_template", return_value=object()),
               patch.object(app.special_kibo, "detect_score", return_value=(False, .1)),
               patch.object(app.special_kibo, "detect_location", return_value=(True, .91, (153., 24.))),
-              patch.object(app.kibo_screen, "marker", return_value=None)):
+              patch.object(app.kibo_screen, "markers", return_value=[])):
             _, _, events = sim.simulate([sim.sample()] * 10, home=fix, alerts=True, hz=4)
         self.assertFalse(self.svc.worker.special_kibo_failed)
         self.assertFalse([e for _,e,_ in events if e in ("special_kibo", "special_kibo_seen")])
@@ -427,7 +427,7 @@ class AlertRecoveryTests(unittest.TestCase):
         # 只替换外部采集、定位票和全屏测距，使用真正的模板检测、投影与轨迹确认。
         with (patch.object(sim, "MapService", return_value=self.svc),
               patch.object(app.special_kibo, "load_template", return_value=template),
-              patch.object(app.kibo_screen, "marker", return_value=None)):
+              patch.object(app.kibo_screen, "markers", return_value=[])):
             svc, _, events = sim.simulate(frames, home=lambda: next(votes, fix), alerts=True, hz=hz)
         self.assertFalse(svc.worker.special_kibo_failed)
         alerts = [t for t,e,p in events if e == "special_kibo"]

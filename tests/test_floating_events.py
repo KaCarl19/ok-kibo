@@ -292,13 +292,13 @@ class Timers(env.Case):
         page.timer.start(20)
         self.go(page)
         for _ in range(8):
-            self.host.detach(page)
-            env.pump(0.06)
-            self.host.dock(page, show=True)
-            env.pump(0.06)
+            for move in (lambda: self.host.detach(page), lambda: self.host.dock(page, show=True)):
+                move()                                                # 搬一次要多久看电脑快慢，不卡时间：只看搬完它还在不在走
+                self.assertTrue(page.timer.isActive())
+                before = len(ticks)
+                env.pump(0.06)
+                self.assertGreater(len(ticks), before)
         page.timer.stop()
-        self.assertGreater(len(ticks), 25)
-        self.assertLess(max(b - a for a, b in zip(ticks, ticks[1:])), 0.5)
 
 
 class Looks(env.Case):

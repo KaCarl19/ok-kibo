@@ -308,8 +308,38 @@ class ConsentTests(Panels):
         with patch.object(self.p, "today", return_value=datetime(2026, 12, 22)):
             self.beat()
         self.assertEqual({("让软件自动跑图", "12 月 20 日 同意的"), ("让 AI 操作", "已经同意"), ("把资料发给 DeepSeek", "12 月 20 日 同意的"),
-                          ("上传发现", "12 月 20 日 同意的")}, set(self.rows(body)))
+                          ("匿名参加大家的统计", "12 月 20 日 同意的")}, set(self.rows(body)))
         self.assertIn("收回以后，正在跑的会停下。反复打奇波的，先把世界等级调回去再停。", texts_in(body))
+
+    def test_stop_and_delete_are_within_reach(self):
+        """「统计」只在进阶里。简易里参加了的，在这里也停得了、找得到删的地方；停了以后，那边还有的也留一行。"""
+        from src.kibo import stats_cloud
+        from src.ui.panels import p_stats
+        share = env.NS(state=lambda: env.NS(sent=self.sent, erasing=self.erasing), sent=lambda: [1] * self.sent)
+        self.sent, self.erasing = 0, False
+        self.enterContext(patch.object(p_stats, "desk", lambda: env.NS(share=share)))
+        self.consent.agree("upload_found")
+        body = self.show("consent")
+        row, = body.rows
+        self.assertEqual("传过什么", row.other.text())
+        row.other.clicked.emit()
+        self.assertEqual("see_share", self.shell.do.call_args.args[0].do)
+        self.sent = 3
+        self.press(body, "匿名参加大家的统计")
+        self.assertFalse(self.consent.given("upload_found"))
+        self.assertIn("以前传过的还在那边", self.said[-1])
+        self.beat()
+        self.assertEqual([("以前传给大家的统计的", "一共 3 天，还在那边。现在已经不传了。")], self.rows(body))
+        self.shell.do.reset_mock()
+        self.press(body, "以前传给大家的统计的")
+        self.assertEqual("see_share", self.shell.do.call_args.args[0].do)
+        self.erasing = True                                        # 已经请那边删了，等着就行
+        self.beat()
+        self.assertEqual([], self.rows(body))
+        self.sent, self.erasing = 3, False
+        with patch.object(stats_cloud, "ADDRESS", ""):
+            self.beat()
+            self.assertEqual([], self.rows(body))
 
     def test_another_year_says_which(self):
         self.assertEqual("2025 年 12 月 3 日 同意的", self.p.agreed_on("2025-12-03 08:00"))
@@ -664,7 +694,7 @@ class AboutTests(Panels):
         body = self.show("about")
         shown = texts_in(body)
         self.assertEqual("版本 1.0.0", body.version.text())
-        for text in ("默认不碰任何花钱的画面。", "点位数据来自素素地图"):
+        for text in ("默认不碰任何花钱的画面。", "大地图上的点位和图标来自素素地图（lsxy.susudesu.com），CC BY-NC 4.0，2026-12-08 取的，没改过。"):
             self.assertIn(text, shown)
         self.assertFalse(any("氪" in text for text in shown))
 
@@ -686,6 +716,19 @@ class AboutTests(Panels):
         self.shell.finding_data = True                 # 找的时候缘故先清掉了，按钮不能忽然没了
         self.beat()
         self.assertEqual((True, False), (body.data_again.isVisible(), body.data_again.isEnabled()))
+
+    def test_says_when_a_map_is_broken_and_being_put_back(self):
+        from src.kibo.data_pack import State
+        body = self.show("about")
+        self.shell.finding_data = False
+        doing, failed = "弗利斯城邦的地形数据坏了，正在重装，等十来秒。", "弗利斯城邦的地形数据坏了，没能重装好。硬盘满了。"
+        abroad = "你上回玩的是日服。"
+        for torn, busy, state, said, again in ((doing, True, State("fits", 7, 7, ""), doing, False), (failed, False, State("fits", 7, 7, ""), failed, True),
+                                               (failed, False, State("abroad", 7, None, abroad), abroad + failed, True), ("", False, State("fits", 7, 7, ""), "游戏数据和你的游戏对得上。", False)):
+            self.shell.game_data = state
+            with patch("src.kibo.data_pack.torn", return_value=torn), patch("src.kibo.data_pack.busy", return_value=busy):
+                self.beat()
+            self.assertEqual((said, again), (body.data.text(), body.data_again.isVisible()))
 
     def test_coming_soon_lists_only_what_the_registry_says(self):
         from dataclasses import make_dataclass

@@ -41,7 +41,7 @@ def flat(x, y):
 
 
 @lru_cache(maxsize=2)
-def ground(height=flat, limit=300.):
+def ground(height=flat, limit=300., clearance=15.):
     """假地形：height(x, y) 给每一处多高。"""
     c = np.arange(SIDE) + .5
     xx, yy = np.meshgrid(c, c)
@@ -49,7 +49,7 @@ def ground(height=flat, limit=300.):
     grid = Grid(-SIDE / 2, -SIDE / 2, 1., values)
     solids = Table(-SIDE / 2, -SIDE / 2, SIDE, SIDE, 1., np.zeros(SIDE * SIDE + 1, np.int32), np.zeros(0, np.float32), np.zeros(0, np.float32))
     data = RegionData("test", "1", (0., 0.), float(SIDE), grid, grid, np.zeros(values.shape, np.uint8), solids, limit, ())
-    return ExactGround(data, 15., None, needs=need_grid(data, 15.))
+    return ExactGround(data, clearance, None, needs=need_grid(data, clearance))
 
 
 def box(x0, y0, x1, y1):
@@ -57,14 +57,15 @@ def box(x0, y0, x1, y1):
 
 
 @lru_cache(maxsize=6)
-def world(height=flat, limit=300., stations=((100, 512),), bosses=(), zones=(), edge=(20, 20, 1004, 1004), targets=(), bare=False):
+def world(height=flat, limit=300., stations=((100, 512),), bosses=(), zones=(), edge=(20, 20, 1004, 1004), targets=(), bare=False, clearance=15.):
+    """targets 每一处是 (x, y)，或者 (x, y, 站的地方多高)。"""
     return lr.build_map(
         "test", SCALE, edges=[np.array(box(*edge), np.float32)],
         stations=[lr.Station(*P(x, y), f"传送点{k}") for k, (x, y) in enumerate(stations, 1)],
         bosses=[lr.Boss(*P(x, y), r, name) for x, y, r, name in bosses],
         zones=[("城区", Zone({"polygon": box(*z), "margin_m": 0.}, SCALE)) for z in zones],
-        ground=None if bare else ground(height, limit),
-        targets=[SimpleNamespace(id=f"t{k}", x=P(x, y)[0], y=P(x, y)[1]) for k, (x, y) in enumerate(targets)])
+        ground=None if bare else ground(height, limit, clearance),
+        targets=[SimpleNamespace(id=f"t{k}", x=P(x, y)[0], y=P(x, y)[1], z=z[0] if z else None) for k, (x, y, *z) in enumerate(targets)])
 
 
 def line(*points, step=5.):
@@ -262,6 +263,20 @@ class AvoidTest(unittest.TestCase):
         self.assertLess(beside[:, 1].max(), 520 - 9)
         self.assertGreater(beside[:, 1].min(), 520 - 30)
 
+    def test_corners_are_cut_so_everything_gets_a_few_metres_more(self):
+        """转弯会甩出去几米：什么都多让六格（真的地图上一格约一米）。画得只离开十米的，要再推开一点。"""
+        result = lr.from_line(world(zones=((300, 522, 700, 560),)), line((150, 512), (900, 512)))
+        path = dense(result)
+        self.assertLess(path[(path[:, 0] > 300) & (path[:, 0] < 700)][:, 1].max(), 522 - lr.WALL_M - 6 * SIDE / lr.FINE + .1)
+
+    def test_a_station_close_to_something_still_works(self):
+        """紧挨着禁飞区、首领领地的传送点：多让的那几米不能把落脚的地方也圈进去，不然这个传送点就白白用不了了（弗利斯有两个）。"""
+        for name, near in (("禁飞区", dict(zones=((110, 100, 300, 900),))), ("首领", dict(bosses=((157, 512, 50, "大块头"),)))):
+            with self.subTest(name):
+                w = world(**near)
+                self.assertIsNotNone(w.station(*P(80, 480)))
+                self.assertTrue(lr.from_line(w, line((80, 480), (80, 200))).flyable)
+
     def test_starting_inside_a_boss_area_starts_at_its_edge(self):
         result = lr.from_line(world(bosses=((200, 512, 60, "大块头"),)), line((200, 512), (700, 512)))
         self.assertTrue(result.flyable)
@@ -291,6 +306,30 @@ class AvoidTest(unittest.TestCase):
             hit = ((path[:, 0] > 380) & (path[:, 0] < 420) & (path[:, 1] > 490) & (path[:, 1] < 530)).any()
             self.assertEqual(away, not hit, (marked, real is None))
             self.assertEqual(away, "building" in kinds(result))
+
+
+class FollowedTest(unittest.TestCase):
+    """画的线有几成真照着飞到了。"""
+
+    def share(self, points, **options):
+        return lr.followed(lr.from_line(world(**options), points), points)
+
+    def test_all_of_it(self):
+        self.assertEqual(1., self.share(line((150, 512), (650, 512))))
+        self.assertEqual(1., self.share(line((150, 512), (250, 512), (150, 512), (250, 512))), "来回画的，经过了就算")
+
+    def test_the_way_in_is_not_part_of_the_drawing(self):
+        """起点离传送点很远：飞得比画的长，也不会多算。"""
+        self.assertEqual(1., self.share(line((600, 900), (900, 900))))
+
+    def test_only_what_is_left_counts(self):
+        """画到边界外面一大截的，只剩里面那一小截。"""
+        share = self.share(line((150, 512), (1000, 512)), edge=(20, 20, 400, 1004))
+        self.assertAlmostEqual((400 - 150 + lr.FOLLOW_M) / 850, share, delta=.03)
+
+    def test_a_wide_detour_does_not_count(self):
+        """绕着首领飞过去的那一段，离画的线太远，不算照着飞。"""
+        self.assertLess(self.share(line((150, 512), (650, 512)), bosses=((400, 512, 70, "巨兽"),)), .8)
 
 
 class StationTest(unittest.TestCase):
@@ -375,6 +414,24 @@ class SightTest(unittest.TestCase):
         pit = lambda x, y: np.where(np.hypot(x - 400, y - 560) < 12, 3., 100.)
         result = lr.from_line(world(pit, targets=((400, 560), (500, 560))), line((150, 512), (650, 512)))
         self.assertEqual(("t1",), result.seen)
+
+    def test_where_the_kibo_stands_counts_not_the_ground_below(self):
+        """站在石柱顶上、站在洞里的，脚下多高资料里写着。照地表算会说看得到，飞过去其实没看到。"""
+        spots = ((300, 530), (400, 530, 100.), (500, 530, 230.), (600, 530, 10.))      # 地表 100 米：不知道多高的、就在地上的、石柱顶上的、洞里的
+        w = world(targets=spots)
+        self.assertEqual(("t0", "t1"), lr.from_line(w, line((150, 512), (800, 512))).seen)
+        result = lr.over_targets(w, w.targets)
+        self.assertEqual((("t0", "t1"), ["t2", "t3"]), (result.seen, [key for key, _ in result.missed]))
+        self.assertEqual([False, True], ["山洞" in why for _, why in result.missed], "洞里的说清楚是在洞里，不赖周围的山")
+
+    def test_one_above_the_other_are_two_places(self):
+        w = world(targets=((400, 530, 230.), (400, 530, 100.)))
+        self.assertEqual(("t1",), lr.from_line(w, line((150, 512), (650, 512))).seen)
+
+    def test_flying_higher_sees_less(self):
+        """路线照用户选的离地高度算：飞得高，边上的就看不到了。"""
+        spots = ((400, 582), (400, 530))
+        self.assertEqual([("t0", "t1"), ("t1",)], [lr.from_line(world(targets=spots, clearance=high), line((150, 512), (650, 512))).seen for high in (15., 60.)])
 
     def test_the_scan_rule_can_be_changed(self):
         """离多近算扫到，全项目用同一个 swept.RULE；实测出别的数以后换掉就行。"""

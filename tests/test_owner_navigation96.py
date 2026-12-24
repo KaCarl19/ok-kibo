@@ -25,7 +25,10 @@ class ReplayNavigation(unittest.TestCase):
         world = SimWorld(obstacle=lambda w: w.time < 3)
         nav = self.make_nav(world)
         nav.frame = lambda: np.zeros((180, 320), dtype=np.uint8)
+        nav.stand = Mock()
         nav.walk(self.route)
+        nav.stand.assert_any_call("frozen")     # 小地图静止、补按前进：人没动，要数着
+        self.assertEqual((), nav.stand.call_args.args)
         self.restart.assert_not_called()
         self.assertEqual(sum("补按前 W=" in m for m in self.messages), 1)
         self.assertTrue(nav.owner_replay)

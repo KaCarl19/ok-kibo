@@ -12,7 +12,7 @@ class TouchProbeTest(unittest.TestCase):
         self.flight = FlightHeight(height=40)
         self.probe = TouchProbe()
         self.sample = NS(x=0, y=0, heading=90, m_per_px=1, located=True, region="xysg", mounted=True)
-        self.book = NS(targets={1: (40, 0)}, scanned=set(), estimate=NS(scanned={1}))
+        self.book = NS(targets={1: (40, 0)}, scanned=set(), estimate=NS(scanned={1}), behind=lambda key, xy: False)
         self.route = NS(region="xysg", waypoints=[Waypoint(150, 0)])
         self.task = Mock(_transfer_pending=False)
         self.task._tap.side_effect = lambda key, duration: duration

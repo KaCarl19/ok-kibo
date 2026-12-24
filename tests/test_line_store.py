@@ -34,6 +34,15 @@ def drawn(region="xysg", to=650, **options):
     return Line(line_route.from_line(named(region, **options), points), points)
 
 
+def older(path, **route):
+    """把存好的一条改成 1.1.1 存的样子：没有离地多高这一项。route 是另外要换掉的。返回里面的路线。"""
+    data = json.loads(path.read_text("utf-8"))
+    del data["line"]["route"]["clearance"]
+    data["line"]["route"].update(route)
+    path.write_text(json.dumps(data), "utf-8")
+    return data["line"]["route"]
+
+
 class StoreCase(unittest.TestCase):
     def setUp(self):
         self.folder = Path(self.enterContext(TemporaryDirectory(ignore_cleanup_errors=True))) / "line_routes"
@@ -55,6 +64,19 @@ class SavedTests(StoreCase):
                 self.assertEqual(replace(made, name=name, made=kept.made), kept)
                 self.assertRegex(kept.made, r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d")
                 self.assertIn(kept, store.lines(self.folder, "xysg")[0])
+
+    def test_the_height_is_kept(self):
+        store.save(self.folder, drawn(clearance=50.), "飞高一点")
+        self.assertEqual([50.], [each.route.clearance for each in store.lines(self.folder, "xysg")[0]])
+
+    def test_lines_from_an_older_version_are_never_trusted(self):
+        """1.1.1 和更早存下来的没写离地多高，看到几处也是照地表算的，会多报：还列得出来，可是要重新算。没有地形数据的，那时和现在算的一样。"""
+        for bare in (False, True):
+            with self.subTest(bare=bare):
+                old = older(store.path_of(self.folder, store.save(self.folder, drawn(bare=bare), "以前的")))
+                (kept,), bad = store.lines(self.folder, "xysg")
+                self.assertEqual(("以前的", 0, old["seen"]), (kept.name, bad, list(kept.route.seen)))
+                self.assertEqual(bare, store.still_flies(named(bare=bare), kept.route))
 
     def test_a_framed_area_comes_back_too(self):
         w = named(targets=((300, 300), (320, 700), (700, 320)))
@@ -112,6 +134,12 @@ class SavedTests(StoreCase):
         for day, name in ((3, "第三天"), (1, "第一天"), (2, "第二天")):
             store.write(self.folder / "xysg" / f"{name}.json", replace(drawn(), name=name, made=f"2026-12-0{day}T08:00:00+08:00"))
         self.assertEqual(["第三天", "第二天", "第一天"], self.names())
+
+    def test_a_batch_is_listed_in_order(self):
+        """一起导进来的时间一样：按名字里的数字排，10 在 2 后面。"""
+        names = [f"旧地图的线 {k}" for k in range(1, 13)] + ["旧地图的线 12 2", "旧地图的线 B2", "上山"]
+        store.save_all(self.folder, [replace(drawn(), name=name) for name in reversed(names)])
+        self.assertEqual([names[-1], *names[:-1]], self.names())
 
     def test_broken_files_never_hide_the_others(self):
         good = store.path_of(self.folder, store.save(self.folder, drawn(), "好的")).read_text(encoding="utf-8")
@@ -254,6 +282,13 @@ class CheckTests(unittest.TestCase):
         self.assertFalse(store.still_flies(named(), drawn(bare=True).route))
         self.assertFalse(store.still_flies(named(bare=True), drawn().route))
         self.assertTrue(store.still_flies(named(bare=True), drawn(bare=True).route))
+
+    def test_another_height_above_the_ground(self):
+        """用户改过「离地多高」：看得到哪些、要飞多久都变了，得重新算。没有地形数据的不看高度，不然每次都要重算。"""
+        self.assertFalse(store.still_flies(named(clearance=50.), drawn().route))
+        self.assertFalse(store.still_flies(named(), drawn(clearance=50.).route))
+        self.assertTrue(store.still_flies(named(clearance=50.), drawn(clearance=50.).route))
+        self.assertTrue(store.still_flies(named(bare=True, clearance=50.), drawn(bare=True).route))
 
     def test_an_empty_route_never_passes(self):
         self.assertFalse(store.still_flies(named(), line_route.from_line(named(), [])))

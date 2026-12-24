@@ -8,7 +8,7 @@ from src.kibo import route_cost, route_design, snap
 from src.kibo.route import FlightHeight, Route, Waypoint, DESIRED_CAP_M
 from src.kibo.teleport import BOSS_PORTS
 from src.kibo.terrain_floor import make_builder
-from src.tasks.KiboRouteTask import KiboRouteTask, RerouteLimits
+from src.tasks.KiboRouteTask import BOSS_LOOK_S, KiboRouteTask, RerouteLimits
 
 
 class Mesh:
@@ -172,9 +172,18 @@ class TourTests(unittest.TestCase):
         self.assertIn("2 处，到首领怯影之翼旁边看", legs[0][1])
         ids, left, _ = self.asked()
         self.assertEqual(["甲"], ids)
-        self.assertTrue(860. < left < 875.)                                    # 去看一趟要半分多钟，剩下的时间里扣掉
+        self.assertTrue(850. < left <= 900. - BOSS_LOOK_S)                     # 去看一趟要大半分钟，剩下的时间里扣掉
         again, still = self.plan("影蝠", missed=[("影蝠", "在空气墙围住的地方里")])
         self.assertEqual(([], {"影蝠": "在空气墙围住的地方里"}), (again, still))
+
+    def test_what_happened_beside_the_boss_is_the_reason(self):
+        """在首领旁边打起来、没看完的，第二遍排的时候别盖成「从外面看不到」。"""
+        port = BOSS_PORTS["xysg"][4]
+        for been, why in (((False, "首领打起来了，没看完"), "首领打起来了，没看完"), ((True, "已到达"), "已到达，上界仍未确认")):
+            self.me._boss_seen = {port: been}
+            self.assertEqual(([], {"夜蝠": why, "甲": "太远"}), self.plan("夜蝠", "甲", missed=[("甲", "太远")]))
+            self.assertEqual(["甲"], self.asked()[0])
+            self.assertEqual(([], {"夜蝠": why}), self.plan("夜蝠"))
 
     def test_only_the_cave_is_left(self):
         legs, why = self.plan("夜蝠")
@@ -302,6 +311,24 @@ class BackfillPointTests(unittest.TestCase):
             ok, _ = KiboRouteTask._backfill_point(me, nav, leg, lambda: fix(0., 0.), Mock(), True)
         self.assertFalse(ok)
         self.assertEqual([("xysg", (250., 0.))], me._backfill_blocked)
+
+    def test_leaving_because_of_the_camera_is_not_a_bad_spot(self):
+        """镜头放不平才走的，那里没有过不去：旁边 40 米的目标第二遍照样去。"""
+        for lens, by_skip in ((True, True), (True, False), (False, True), (False, False)):
+            with self.subTest(lens=lens, by_skip=by_skip):
+                me, nav = task(), nav_for()
+                nav.floor_follow, nav.exact_source, nav._exact_sky_out = True, lambda region: "地面", lens
+
+                def walk(*_a, **_k):
+                    nav.last_route_position = (0., 250., 0.)
+                    if by_skip:
+                        nav.on_skip()
+                    raise RuntimeError("受阻")
+                nav.walk.side_effect = walk
+                with patch("src.kibo.planner.flight_edge_check", return_value=lambda *_: True):
+                    ok, _ = KiboRouteTask._backfill_point(me, nav, Route("补飞", "xysg", [Waypoint(x, 0.) for x in (100., 200.)]), lambda: fix(0., 0.), Mock(), True)
+                self.assertEqual((False, [] if lens else [("xysg", (250., 0.))]), (ok, me._backfill_blocked))
+                self.assertTrue(me._backfill_relocate)
 
     def test_a_leg_that_never_took_off_did_not_get_stuck(self):
         """传送没成：人还在上一程的末尾，那里什么事也没有，不能当成卡住的地方，第二遍绕开。"""

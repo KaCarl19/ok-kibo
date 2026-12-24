@@ -5,8 +5,9 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from src.kibo.altitude_ledger import GAME_STEP_S, AltitudeLedger
 from src.kibo.blind_guard import BlindGuard
-from src.kibo.flight_motion import FlightKeys
+from src.kibo.flight_motion import HANG, FlightKeys
 from src.tasks import KiboRouteTask as module
 from src.tasks.KiboRouteTask import KiboRouteTask
 
@@ -64,7 +65,7 @@ class Task:
     """用真时钟的假任务：取画面那一下会卡住。"""
 
     def __init__(self, stuck, holding=False, child=True):
-        self.stuck, self.shots, self.dark = stuck, 0, 0
+        self.stuck, self.shots, self.dark, self.at = stuck, 0, 0, 3         # at：第几眼卡住
         self._holding, self._pressed, self._in_navigation = holding, set(), True
         self._forward_since = time.monotonic()
         self.config = {"前进键": "w"}
@@ -98,17 +99,17 @@ class Task:
     _invalidate_ascent = _refresh_guard
     send_key_down, send_key_up = KiboRouteTask.send_key_down, KiboRouteTask.send_key_up
 
-    def press(self, key, seconds):
+    def press(self, key, seconds, limit=.15):
         def shoot(task):
             self.shots += 1
-            if self.shots == 3:
+            if self.shots == self.at:
                 time.sleep(self.stuck)
-            if self.stuck and 3 <= self.shots <= 3 + self.dark:
+            if self.stuck and self.at <= self.shots <= self.at + self.dark:
                 return None                       # 卡完也没给画面
             time.sleep(.01)
             return "画面"
-        scene = SimpleNamespace(feed=lambda frame, t: 0., moved=True, shift=None)
-        with patch.object(module, "STALL_S", .15), patch.object(module, "_short_capture", shoot), \
+        scene = SimpleNamespace(feed=lambda frame, t: 0., moved=True, stopped=True, shift=None)
+        with patch.object(module, "STALL_S", limit), patch.object(module, "_short_capture", shoot), \
                 patch("src.kibo.still_watch.StillWatch", lambda slowed: scene), \
                 patch("src.kibo.speed_gauge.read_speed", lambda frame: None if frame is None else 935):
             return KiboRouteTask._tap(self, key, seconds)
@@ -139,6 +140,28 @@ class PressTests(unittest.TestCase):
         self.assertGreaterEqual(task.shots, 3 + task.dark + 1)
         self.assertEqual(1, len(task.froze))
         self.assertGreater(task.froze[0][1] - task.froze[0][0], .55)     # 等的这一段也算没有画面
+
+    def test_the_part_really_held_still_counts(self):
+        """升了一阵画面断了，替人松键以后又有好几眼取不到：真按着的那一阵照样算升，和账本对得上。少算了，「同一处最多升 60 米」就管不住。"""
+        for dark in (0, 8):
+            with self.subTest(dark=dark):
+                task = Task(stuck=1.4)
+                task.at, task.dark = 18, dark
+                rates, keys = task._flight_rates, task._flight_keys
+                rates.level, rates.kind = 9.35, HANG
+                book = AltitudeLedger(rates, keys)
+                book.anchor(100., sigma=1., rest=True)
+
+                def stalled(start, stop):
+                    book.froze(start, stop)
+                    return stop - start - GAME_STEP_S if any(keys.since(k) is not None for k in ("up", "down")) else None
+                task._stall_hook = stalled
+                task.press("space", 5., limit=module.STALL_S)
+                hold = task._last_hold
+                time.sleep(1.2)                                   # 松键以后还会滑一段
+                self.assertGreater(hold.metres, 8.)
+                self.assertAlmostEqual(book.value - 100., hold.metres, delta=4.)
+                self.assertAlmostEqual(book.value - 100., hold.went, delta=4.)
 
     def test_gives_up_waiting_after_a_while(self):
         task = Task(stuck=.2)

@@ -630,7 +630,8 @@ class ObstacleMemoryTest(unittest.TestCase):
             lo, hi = (180, 245) if timeout else (40, 44)
             self.assertTrue(any(lo <= t <= hi and message in msg for t, msg in events), events[-5:])
 
-    def stalled_replay(self, kind):
+    def stalled_replay(self, kind, stop=0.):
+        """stop：头一次重启定位以后，认不出位置的那一阵里画面停住这么多秒。"""
         world = SimWorld(obstacle=lambda _: True)
         world.mounted = True
         events, restarts, lifts = [], [], []
@@ -649,9 +650,19 @@ class ObstacleMemoryTest(unittest.TestCase):
                         on_frozen=lambda: restarts.append(world.time),
                         climb=world.sleep, descend=world.sleep, flight=r.FlightHeight())
         n.forward_held = lambda: world.holding
+        self.stood = []                         # 停着等的时候说在等什么
+        n.stand = lambda key="": self.stood.append(key)
         # 隔离等待朝向路径，避免独立的通用避障先跳点。
         n.avoidance = kind != "heading"
-        n.frame = lambda: np.full((180, 320), 50 + (0 if kind == "freeze" else next(ticks) % 2), np.uint8)
+        once = [stop]
+
+        def frame():
+            if once and restarts and world.time >= restarts[0] + 1:
+                gone = once.pop()
+                world.time += gone
+                restarts[0] += gone
+            return np.full((180, 320), 50 + (0 if kind == "freeze" else next(ticks) % 2), np.uint8)
+        n.frame = frame
         n.on_owner_obstacle = Mock()
         lift = n._owner_wall_lift
 
@@ -679,6 +690,14 @@ class ObstacleMemoryTest(unittest.TestCase):
             end = next(t for t, m in events if message in m)
             self.assertTrue(30 <= end - start < 33, events)
             self.assertEqual(len(lifts), int(kind == "heading"))
+            self.assertGreater(len([key for key in self.stood if key]), 30, "站着等的三十秒里，每一圈都要说一声在等什么。重启定位以后又认出来的那一下会收回，从头数")
+
+    def test_a_stopped_picture_is_not_time_spent_waiting_for_a_heading(self):
+        """等着认朝向时画面停了 100 秒：回来还要接着等满 30 秒，不能当场按被困处理。"""
+        _, events, _, _ = self.stalled_replay("heading", stop=100.)
+        start = next(t for t, m in events if "侧绕前缺少朝向" in m)
+        end = next(t for t, m in events if "等待朝向超时" in m)
+        self.assertTrue(127 <= end - start < 134, events)          # 一拍里头 3 秒照算
 
     def test_second_stall_after_lift_logs_missing_heading(self):
         n, events, _, lifts = self.stalled_replay("blind")

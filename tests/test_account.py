@@ -148,14 +148,14 @@ class SwapTest(Case):
 
     def test_everything_an_account_owns_is_on_the_list(self):
         """代码里往 user_data 写、跟着号走的，一样都不能漏。"""
-        from src.kibo import egg_sightings, sweep_store, swept
+        from src.kibo import chest_book, egg_sightings, sweep_store, swept, world_chests
         from src.kibo.battle import play, roster
         from src.kibo.channel import work
         from src.kibo.growth import mine as growth
         from src.kibo.petbox import store
         from src.tasks import hunt_hands
         import inspect
-        files = (egg_sightings.FILE, inspect.signature(sweep_store.SweepStore.__init__).parameters["path"].default, swept.ROOT, play.ROOT, roster.PATH,
+        files = (egg_sightings.FILE, chest_book.FILE, world_chests.FILE, world_chests._backup(), inspect.signature(sweep_store.SweepStore.__init__).parameters["path"].default, swept.ROOT, play.ROOT, roster.PATH,
                  work.HOME_FILE, work.GROWTH_FILE, work.TIER_FILE, growth.PATH, store.PATH, hunt_hands.STATE,
                  inspect.signature(KiboMarks.__init__).parameters["path"].default, inspect.signature(RecordBook.__init__).parameters["path"].default)
         for path in files:
@@ -167,7 +167,7 @@ class SwapTest(Case):
 
     def test_what_belongs_to_the_computer_stays(self):
         for name in ("accounts", "runs", "routes", "game_data", "terrain", "terrain_local", "no_go.json", "stuck_points.json", "boss_territory.json",
-                     "flight_rates.json", "route_obstacles.json", "hunt_order.json", "ai", "ai_control", "mounts", "game_version.json", "kibo_screenshots", "kibo_shots",
+                     "flight_rates.json", "route_obstacles.json", "hunt_order.json", "ai", "ai_control", "mounts", "game_version.json", "game_server.json", "kibo_screenshots", "kibo_shots",
                      "game_settings.json"):
             self.assertFalse(account.belongs(name), name)
         self.assertTrue(account.belongs("capture_log.jsonl"), "今天投过几张星结卡，一个号一本账")
@@ -507,6 +507,28 @@ class ClaimTest(Case):
         data = json.loads((self.root / "kibo_marks.json").read_text(encoding="utf-8"))
         self.assertEqual(("2026-12-23", ["b"]), (data["day"], [one["id"] for one in data["marks"]]))
         self.assertEqual("新", json.loads((self.root / "map_sweep.json").read_text(encoding="utf-8"))["sweep"]["who"])
+
+    def test_opened_chests_from_both_sides_are_kept(self):
+        """两边都标过宝箱：接回来是两份合在一起，同一处照接回来的那一笔。哪一边正本没了、坏了，用它的 .bak，也不能丢。"""
+        from src.kibo import world_chests
+        import shutil
+        text = lambda **ids: json.dumps({"schema": 1, "opened": {id.replace("_", ":"): [f"2026-12-{day}T09:00:00+08:00", "你"] for id, day in ids.items()}})
+        whole, damaged = "world_chests.json", "world_chests.json.bak"
+        for case, there, here in (("都有正本", {whole: text(p_1="20", p_2="20")}, {whole: text(p_2="22", p_3="22")}),
+                                  ("旧的只剩备份", {damaged: text(p_1="20", p_2="20")}, {whole: text(p_2="22", p_3="22")}),
+                                  ("新的只剩备份", {whole: text(p_1="20", p_2="20")}, {damaged: text(p_2="22", p_3="22")}),
+                                  ("旧的正本坏了", {whole: "{", damaged: text(p_1="20", p_2="20")}, {whole: text(p_2="22", p_3="22"), damaged: text(p_3="22")})):
+            with self.subTest(case), tempfile.TemporaryDirectory() as folder:
+                copy = Path(folder) / "user_data"
+                shutil.copytree(self.root, copy)
+                for root, files in ((copy / "accounts/old_20261222", there), (copy, here)):
+                    for name in (whole, damaged):
+                        (root / name).unlink(missing_ok=True)
+                    for name, words in files.items():
+                        self.put(name, words, root)
+                account.Accounts(copy).claim("old_20261222")
+                with mock.patch.object(world_chests, "FILE", copy / whole):
+                    self.assertEqual({"p:1": "20", "p:2": "20", "p:3": "22"}, {id: row[0][8:10] for id, row in world_chests.opened().items()})
 
     def test_there_and_back_after_claiming(self):
         self.claim()

@@ -75,7 +75,9 @@ class Room(unittest.TestCase):
         self.procs, self.now, self.session, self.starts = {}, 1000., SESSION, []
         self.enterContext(patch.object(ha, "process", lambda info: self.procs.get(info["pid"])))
         self.keeper = ha.Keeper(relaunch=self.relaunch, sleep=self.sleep, clock=lambda: self.now)
-        self.keeper.allow("X:/假的检出", lambda: self.session)
+        self.inside = False             # Windows 说后台桌面里有没有人登录好了
+        self.keeper.allow("X:/假的检出", lambda: self.session, lambda: self.inside)
+        self.enterContext(patch.object(ha.helper_trail, "clues", return_value="线索在这里"))
         self.helper = Helper(self, 41)
         self.addCleanup(lambda: self.helper.refuse())
         self.plan = []                  # 每次重新起会怎样：真是起来一个新的，假是没起来
@@ -209,6 +211,150 @@ class VerdictTests(Room):
         self.file.unlink()
         self.doubt()
         self.assertEqual((self.keeper.broken, self.starts), (False, []))
+
+    def test_signed_in_and_never_came_up_is_started_again(self):
+        """12-24 玩家截图：桌面都看到了，助手一次都没登记过。以前当成「还没起来」一直等，没有人再起它。"""
+        self.file.unlink()
+        self.inside, begun = True, self.now
+        with self.assertLogs("ok.kibo.helpers", "WARNING") as log:
+            self.doubt()
+        self.assertEqual(1, len(self.starts))
+        self.assertGreaterEqual(self.starts[0][0] - begun, ha.ABSENT - 1, "先等等它自己登记")
+        self.assertEqual((False, ha.UP), (self.keeper.broken, self.keeper.news))
+        self.assertIn("线索在这里", "".join(log.output))
+        self.assertNotIn("断", self.keeper.news, "从来没起来过，不说断了")
+
+    def test_never_came_up_twice_says_so(self):
+        self.file.unlink()
+        self.inside, self.plan = True, [False, False]
+        self.doubt()
+        self.assertEqual((2, True, ha.NEVER_UP), (len(self.starts), self.keeper.never, self.keeper.failed))
+        for said in ("登录好了", "和密码没关系", "点「再试一次」"):
+            self.assertIn(said, ha.NEVER_UP)
+        self.keeper.again()
+        self.settle()
+        self.assertEqual((3, False, ""), (len(self.starts), self.keeper.broken, self.keeper.failed))
+
+    def test_the_button_works_when_nobody_can_tell_if_he_is_in(self):
+        """说不准登没登录进去的，不自己动手；他看着画面点了「再试一次」，就照他的。只管这一次。"""
+        self.file.unlink()
+        self.plan = [False, False]
+        self.doubt()
+        self.assertEqual([], self.starts)
+        self.keeper.again()
+        self.settle()
+        self.assertEqual(2, len(self.starts))
+        self.keeper.failed, self.keeper.broken = "", False
+        self.doubt()
+        self.assertEqual(2, len(self.starts))
+
+    def test_no_to_windows_the_first_time_is_not_asked_again(self):
+        """登录那一次归框架起，Windows 问要不要允许、他点了「否」：不能过一会儿又自己弹一个。"""
+        self.file.unlink()
+        self.inside = True
+        self.keeper.declined()
+        self.doubt()
+        self.assertEqual(([], ha.NOT_ALLOWED), (self.starts, self.keeper.failed))
+        self.assertIn("点「是」", self.keeper.failed)
+        self.keeper.again()
+        self.settle()
+        self.assertEqual((1, ""), (len(self.starts), self.keeper.failed))
+
+    def test_a_look_before_signing_in_does_not_count_against_it(self):
+        """还没连后台桌面，定位先取了一回画面，记下「断了」。以后登录进去、一次都没登记过的，是没起来，不能说断了（玩家截图里那句）。"""
+        self.file.unlink()
+        self.session = None
+        self.doubt()
+        self.assertTrue(self.keeper.broken)
+        self.session = SESSION
+        self.doubt()
+        self.assertEqual(([], True, ""), (self.starts, self.keeper.never, self.keeper.failed))
+        self.keeper.never, self.inside, seen = False, True, []          # 登录好了：数那 10 次的时候也不说断了
+        pause = self.sleep
+        self.keeper._sleep = lambda seconds: (seen.append(self.keeper.never), pause(seconds))
+        self.doubt()
+        self.assertEqual((1, {True}), (len(self.starts), set(seen)))
+
+    def test_a_new_sign_in_starts_from_nothing(self):
+        """两次没起来，页面叫他点「停止」再登录一次，他照做了：上一次的结果不能带过来。"""
+        self.file.unlink()
+        self.inside, self.plan = True, [False] * 4
+        self.doubt()
+        self.assertEqual((2, ha.NEVER_UP), (len(self.starts), self.keeper.failed))
+        self.keeper.login()
+        self.assertEqual(("", False, False), (self.keeper.failed, self.keeper.denied, self.keeper.starting))
+        self.session = 9
+        self.doubt()
+        self.assertEqual((4, ha.NEVER_UP), (len(self.starts), self.keeper.failed))
+
+    def test_no_to_windows_while_a_look_is_waiting(self):
+        """有一条线正在等框架那一回起完，他这时点了「否」：等完了不能又弹一次。"""
+        for inside in (True, False):
+            with self.subTest(inside=inside):
+                self.file.unlink(missing_ok=True)
+                self.keeper.login()
+                self.session, self.inside, self.starts, began = 0, inside, [], self.now
+                pause = self.sleep
+
+                def sleep(seconds):
+                    pause(seconds)
+                    if self.now - began >= 8 and not self.keeper.denied:
+                        self.keeper.declined()
+                    if self.now - began >= 25:
+                        self.session = SESSION
+                self.keeper._sleep = sleep
+                self.doubt()
+                self.assertEqual(([], True), (self.starts, self.keeper.denied))
+                self.assertEqual(ha.NOT_ALLOWED if inside else "", self.keeper.failed)
+
+    def test_no_to_windows_at_the_password_is_said_once_he_is_in(self):
+        """停在输密码时弹的询问，他点了「否」：不许说登录好了。等他真的登录进去，才说助手没起来、给「再试一次」，也不自己再弹。"""
+        self.file.unlink()
+        self.keeper.declined()
+        self.doubt()
+        self.assertEqual(([], "", True), (self.starts, self.keeper.failed, self.keeper.denied))
+        self.inside = True
+        self.doubt()
+        self.assertEqual(([], ha.NOT_ALLOWED), (self.starts, self.keeper.failed))
+        self.keeper.again()
+        self.settle()
+        self.assertEqual((1, "", False), (len(self.starts), self.keeper.failed, self.keeper.denied))
+
+    def test_tried_without_knowing_never_says_signed_in(self):
+        """说不准的时候他点了「再试一次」，其实停在输密码：两次没成，不许说登录好了。以后真的登录进去了，软件自己再起。"""
+        self.file.unlink()
+        self.plan = [False, False]
+        self.keeper.again()
+        self.settle()
+        self.assertEqual((2, ha.NOT_SURE), (len(self.starts), self.keeper.failed))
+        for never in ("登录好了", "和密码没关系", "断"):
+            self.assertNotIn(never, ha.NOT_SURE + ha.NOT_SURE_ALLOWED)
+        self.doubt()
+        self.assertEqual(2, len(self.starts), "还不知道登没登录进去，不自己动手")
+        self.inside = True
+        self.doubt()
+        self.assertEqual((3, "", ha.UP), (len(self.starts), self.keeper.failed, self.keeper.news))
+
+    def test_no_to_windows_without_knowing(self):
+        self.file.unlink()
+        self.keeper._relaunch = Mock(return_value=(False, "host UAC cancelled"))
+        self.keeper.again()
+        self.settle()
+        self.assertEqual((ha.NOT_SURE_ALLOWED, True), (self.keeper.failed, self.keeper.denied))
+        self.inside = True
+        self.doubt()
+        self.assertEqual(ha.NOT_ALLOWED, self.keeper.failed)
+        self.keeper._relaunch.assert_called_once()
+
+    def test_the_page_can_tell_it_is_being_started(self):
+        self.file.unlink()
+        self.inside, seen = True, []
+        self.keeper._relaunch = lambda *_: (seen.append(self.keeper.starting), (False, "没成"))[1]
+        self.doubt()
+        self.assertEqual(([True, True], False), (seen, self.keeper.starting))
+        with patch.object(self.keeper, "doubt"):
+            self.keeper.again()
+            self.assertTrue(self.keeper.starting, "点下去马上就变，不等那条线")
 
     def test_one_left_from_before_the_computer_was_started_does_not_count(self):
         """会话号每次开机从头数，会碰上一样的。"""
@@ -449,6 +595,16 @@ class MapTests(unittest.TestCase):
     def setUp(self):
         self.keeper = self.enterContext(patch.object(ha, "KEEPER", Mock(broken=False)))
 
+    def test_my_own_desktop_does_not_wait_for_a_helper(self):
+        """换成用自己的桌面以后，后台那个助手没起来，不关这边定位的事。"""
+        from src.kibo.map_service import MapService
+        service = MapService(Mock())
+        service.worker, service.frame_at, service.status, service._child_session = Mock(drain=lambda: ()), time.time() - 60, "定位中", False
+        self.keeper.broken = True
+        with patch.object(service, "_restart_worker") as restart, patch.object(service, "_check_day"):
+            service.poll()
+        restart.assert_called_once_with()
+
     def test_a_failed_picture_asks_for_a_look(self):
         from src.kibo import map_service
         client = Mock()
@@ -482,7 +638,9 @@ class PageTests(unittest.TestCase):
     def setUp(self):
         from src.ui import ok_patches
         self.ui = ok_patches
-        self.keeper = self.enterContext(patch.object(ha, "KEEPER", Mock(broken=False, failed="", news="")))
+        self.keeper = self.enterContext(patch.object(ha, "KEEPER", Mock(broken=False, failed="", news="", never=False, starting=False, denied=False)))
+        self.enterContext(patch("src.kibo.child_apps.has_user", side_effect=lambda _session: self.user))
+        self.user = True
         self.enterContext(patch.object(win_api, "child_session_id", side_effect=lambda: self.child))
         self.enterContext(patch.object(win_api, "current_session_id", return_value=1))
         self.note = self.enterContext(patch.object(ok_patches, "_child_notice"))
@@ -549,8 +707,11 @@ class PageTests(unittest.TestCase):
 
     def test_the_window_hands_over_its_desktop_once(self):
         self.tick()
-        project, desk = self.keeper.allow.call_args.args
+        project, desk, inside = self.keeper.allow.call_args.args
         self.assertEqual((project, desk()), ("X:/假的检出", SESSION))
+        for user, told, want in ((True, False, True), (False, False, False), (None, False, False), (None, True, True), (False, True, False)):
+            self.user, self.tab._logged_in = user, told
+            self.assertIs(want, inside(), (user, told))
         self.tick()
         self.keeper.allow.assert_called_once()
 
@@ -563,9 +724,102 @@ class PageTests(unittest.TestCase):
         self.assertFalse(self.note.call_args.args[2])
         self.keeper.failed = ha.FAILED
         self.assertTrue(self.ui._helper_notice(self.tab))
-        self.assertEqual(self.note.call_args.args[1:], (ha.FAILED, True))
+        self.assertIn("重新起了两次都没起来。请点「再试一次」", self.note.call_args.args[1], "人就在这一页上，不叫他到这一页去")
+        self.assertTrue(self.note.call_args.args[2])
         self.tab.view.is_connected = False
         self.assertFalse(self.ui._helper_notice(self.tab), "后台桌面没连着，说的是另一件事")
+
+    def late(self, **more):
+        """连上好一会儿了，助手从来没回过话。"""
+        self.tab.__dict__.update(dict(_status=dict(enabled=True, session=SESSION, agent=None), _agent_ready=False, _kibo_began=0., _logged_in=False, view_only_switch=Mock()) | more)
+        self.enterContext(patch("src.ui.desk._now", lambda: self.now))
+        self.ui._note_user(self.tab)
+
+    def test_signed_in_without_a_helper_never_mentions_a_break(self):
+        self.late()
+        self.assertTrue(self.ui._helper_notice(self.tab))
+        self.assertIn("登录好了", self.note.call_args.args[1])
+        self.assertFalse(self.note.call_args.args[2], "还会自己再起，先不给按钮")
+        self.keeper.broken = self.keeper.never = self.keeper.starting = True
+        self.assertTrue(self.ui._helper_notice(self.tab))
+        self.assertIn("登录好了", self.note.call_args.args[1])
+        self.assertNotIn("断", self.note.call_args.args[1])
+        self.assertFalse(self.note.call_args.args[2], "正在起，再点也没用")
+        self.keeper.starting, self.keeper.failed = False, ha.NEVER_UP
+        self.assertTrue(self.ui._helper_notice(self.tab))
+        for said in ("登录好了", "又起了两次", "红色的「停止」", "不支持该请求", "用我现在的桌面", "打包"):
+            self.assertIn(said, self.note.call_args.args[1])
+        self.assertNotIn("请到「后台桌面」页", self.note.call_args.args[1])
+        self.assertTrue(self.note.call_args.args[2])
+        self.keeper.denied = True
+        self.ui._helper_notice(self.tab)
+        self.assertIn("没点「是」", self.note.call_args.args[1])
+        self.assertNotIn("两次", self.note.call_args.args[1])
+
+    def test_an_old_break_is_not_told_as_a_break_after_signing_in(self):
+        """没连着时记下的「断了」，登录以后照停在哪一步说。"""
+        for user, said, button in ((False, "", False), (None, "说不准", True), (True, "登录好了", False)):
+            with self.subTest(user=user):
+                self.note.reset_mock()
+                self.user, self.keeper.broken, self.keeper.never = user, True, True
+                self.late()
+                self.assertEqual(bool(said), self.ui._helper_notice(self.tab))
+                if said:
+                    self.assertIn(said, self.note.call_args.args[1])
+                    self.assertNotIn("断", self.note.call_args.args[1])
+                    self.assertEqual(button, self.note.call_args.args[2])
+
+    def test_playing_on_my_own_desktop_it_is_left_alone(self):
+        """换成用自己的桌面、后台还没关：助手没起来就算了，不在他玩的时候弹 Windows 的询问。"""
+        self.late(device_manager=SimpleNamespace(executor=None, uses_child_session=lambda: False))
+        self.tick()
+        self.keeper.doubt.assert_not_called()
+        self.assertFalse(self.ui._helper_notice(self.tab))
+        self.tab.device_manager.uses_child_session = lambda: True
+        self.tick()
+        self.keeper.doubt.assert_called_once()
+
+    def test_steps_above_already_say_it(self):
+        self.late(_kibo_steps=True)
+        self.assertTrue(self.ui._helper_notice(self.tab))
+        self.note.assert_called_once_with(self.tab)
+
+    def test_still_at_the_password_says_nothing_here(self):
+        self.user = False
+        self.late()
+        self.assertFalse(self.ui._helper_notice(self.tab))
+
+    def test_not_sure_gives_the_button(self):
+        self.user = None
+        self.late()
+        self.assertTrue(self.ui._helper_notice(self.tab))
+        self.assertIn("说不准", self.note.call_args.args[1])
+        self.assertTrue(self.note.call_args.args[2])
+        with patch.object(self.ui, "_world_first") as world:
+            self.ui._try_again(self.tab)
+        self.keeper.again.assert_called_once_with()
+        world.assert_not_called()
+
+    def test_the_first_start_failing_is_told_in_our_words(self):
+        """框架弹的是一整句英文的内部说法。原话进日志，给人看的说中文。"""
+        with patch.object(self.ui, "_toast") as toast:
+            self.ui._helper_not_in(self.tab, "schtasks /Create failed (code 1): ERROR: Access is denied.")
+            self.assertNotIn("schtasks", toast.call_args.args[1])
+            self.keeper.declined.assert_not_called()
+            toast.reset_mock()
+            self.ui._helper_not_in(self.tab, "host UAC cancelled while starting child-session agent")
+        self.keeper.declined.assert_called_once_with()
+        toast.assert_not_called()
+
+    def test_the_first_start_failing_at_the_password_never_says_signed_in(self):
+        """停在输密码、说不准的时候没起起来：不许说登录好了、和密码没关系，软件这时也不会自己再试。"""
+        for self.user in (False, None):
+            for why in ("schtasks /Create failed (code 1)", "host UAC cancelled while starting child-session agent"):
+                with self.subTest(user=self.user, why=why), patch.object(self.ui, "_toast") as toast:
+                    self.ui._helper_not_in(self.tab, why)
+                    self.assertIn("停在哪一步", toast.call_args.args[1])
+                    for never in ("登录好了", "和密码没关系", "自己再试"):
+                        self.assertNotIn(never, toast.call_args.args[1])
 
     def test_other_words_wait_until_it_is_back(self):
         self.keeper.broken = True

@@ -14,7 +14,7 @@ from unittest.mock import Mock, patch
 import cv2
 import numpy as np
 
-from src.kibo import game_settings as gs
+from src.kibo import game_settings as gs, tested
 from src.kibo.battle import play
 from src.kibo.channel import pages, scenes, work
 from src.kibo.channel.pages import Look, Word
@@ -334,7 +334,7 @@ class ProblemTests(unittest.TestCase):
         self.assertIn("3 处", text)
 
     def test_what_stops_a_run(self):
-        for name, now, stop in (("小地图锁定模式", "镜头朝向", True), ("柔和镜头", 2, True), ("空中骑乘快捷操作", OFF, True), ("隐藏HUD右侧按键提示", ON, True),
+        for name, now, stop in (("小地图锁定模式", "镜头朝向", True), ("柔和镜头", 2, False), ("空中骑乘快捷操作", OFF, True), ("隐藏HUD右侧按键提示", ON, True),
                                 ("移动方向视角辅助", ON, False), ("野外BOSS登场演出", ON, False), ("奇波对决邀请", ON, False), ("亮度", 56, False),
                                 ("饱和度", 41, False), ("对比度", 60, False), ("镜头水平反转", ON, False)):
             seen = {**self.whole(owner()), name: now}
@@ -342,6 +342,36 @@ class ProblemTests(unittest.TestCase):
             self.assertEqual((name, str(now), stop), (one.name, one.now, one.stop))
             self.assertIn("设置 → ", one.say)
             self.assertIn(one.want, one.say)
+
+    def test_a_value_known_to_be_fine_is_not_a_problem(self):
+        """清单里没测过、但说得清没关系的，不提；某一个值才要紧的，只说那一个。"""
+        fine = tuple(item._replace(fine=("镜头朝向",)) if item.id == "g.minimap" else item for item in tested.ITEMS)
+        with patch.object(tested, "ITEMS", fine):
+            self.assertEqual([], gs.problems({"小地图锁定模式": "镜头朝向"}))
+            self.assertEqual(1, len(gs.problems({"小地图锁定模式": "乱写的"})))
+        seen = self.whole(owner())
+        self.assertEqual([], gs.problems({**seen, "伤害跳字": "小"}, (gs.HUNT,)))
+        self.assertEqual([], gs.problems({**seen, "伤害跳字": "大"}, (gs.RUN,)))
+        (one,) = gs.problems({**seen, "伤害跳字": "大"}, (gs.HUNT,))
+        self.assertEqual(("伤害跳字", "大", "中", False), one[:3] + one[4:])
+        self.assertIn("血条", one.say)
+
+    def test_catching_has_its_own_settings(self):
+        """星结键、准心吸附，只有自动抓的时候才说。单独看设置、只打不抓，都不提。"""
+        seen = {**self.whole(owner()), "星结奇波": "h", "星结瞄准模式准心吸附": OFF, "准心吸附强度": "高"}
+        for doing in ((), gs.JOBS, (gs.HUNT,)):
+            self.assertEqual([], gs.problems(seen, doing), doing)
+        self.assertEqual({"星结奇波": True, "星结瞄准模式准心吸附": False, "准心吸附强度": False}, {p.name: p.stop for p in gs.problems(seen, (gs.HUNT, gs.CATCH))})
+        self.assertNotIn(gs.CATCH, gs.JOBS)
+
+    def test_only_what_matters_counts_as_unread(self):
+        """画质、帧数这些怎样都行的，没看清也不提。"""
+        seen = self.whole(owner())
+        for name in ("画质", "帧数", "显示模式", "垂直同步", "战斗镜头自动回正", "准心吸附强度", "星结奇波", "隐藏HUD右侧按键提示"):
+            seen.pop(name, None)
+        self.assertEqual((), gs.missing(seen))
+        for name in ("伤害跳字", "索敌方式", "地图"):
+            self.assertEqual(1, len(gs.missing({key: value for key, value in seen.items() if key != name})), name)
 
     def test_not_seen_is_not_wrong(self):
         self.assertEqual([], gs.problems({}))
@@ -379,11 +409,11 @@ class ProblemTests(unittest.TestCase):
     def test_mount_shortcut_must_match_how_the_software_calls_it(self):
         seen = self.whole(stock())
         name = "空中骑乘快捷操作"
-        self.assertFalse([p for p in gs.problems(seen, (gs.RUN,), {"骑乘方式": "连续跳跃"}) if p.name == name])
         self.assertFalse([p for p in gs.problems(seen, (gs.RUN,), {"骑乘方式": "不骑乘"}) if p.name == name])
-        (one,) = gs.problems(self.whole(owner()), (gs.RUN,), {"骑乘方式": "连续跳跃"})
-        self.assertEqual((name, True), (one.name, one.stop))
-        self.assertIn("「骑乘方式」改成「长按空格」", one.say)
+        for ride in ("长按空格", "连续跳跃"):                         # 软件那边开跑时一律改回「长按空格」：两边都是「连续跳跃」的也要拦
+            (one,) = [p for p in gs.problems(seen, (gs.RUN,), {"骑乘方式": ride}) if p.name == name]
+            self.assertEqual((True, "长按跳跃"), (one.stop, one.want))
+            self.assertEqual([], gs.problems(self.whole(owner()), (gs.RUN,), {"骑乘方式": ride}))
 
     def test_sensitivity_is_only_noted_down(self):
         """转头快慢由量转速的那一套（camera_rate）照读到的重新量，不叫用户改手感。没看清倒是要说：那边会照旧用以前量的。"""
@@ -431,6 +461,20 @@ class KeepTests(unittest.TestCase):
                 self.assertEqual({}, gs.load(self.path))
         self.path.write_text('{"at": "x", "settings": {"镜头灵敏度": 5}}', encoding="utf-8")
         self.assertEqual({"镜头灵敏度": 5}, gs.load(self.path))
+
+    def test_what_is_kept_says_when_and_whose(self):
+        self.assertEqual(("", "", {}), gs.last(self.path))
+        with patch.object(gs, "FILE", self.path):
+            gs.save({"镜头灵敏度": 5}, "aaaa1111")
+        at, who, seen = gs.last(self.path)
+        self.assertRegex(at, r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$")
+        self.assertEqual(("aaaa1111", {"镜头灵敏度": 5}), (who, seen))
+        self.assertEqual({"镜头灵敏度": 5}, gs.load(self.path))
+        self.path.write_text('{"at": "x", "settings": {"镜头灵敏度": 5}}', encoding="utf-8")
+        self.assertEqual(("x", "", {"镜头灵敏度": 5}), gs.last(self.path), "以前存的没写是哪个号")
+        self.path.write_text("{坏的", encoding="utf-8")
+        with self.assertLogs(gs.logger, "WARNING"):
+            self.assertEqual(("", "", {}), gs.last(self.path))
 
     def test_changes_since_last_time(self):
         old, new = {"镜头灵敏度": 5, "地图": "m", "亮度": 50}, {"镜头灵敏度": 8, "地图": "m", "柔和镜头": 0}
@@ -520,6 +564,7 @@ class ErrandTests(unittest.TestCase):
         stack = self.enterContext(ExitStack())
         self.file = Path(stack.enter_context(TemporaryDirectory())) / "game_settings.json"
         stack.enter_context(patch.object(gs, "FILE", self.file))
+        stack.enter_context(patch.object(work.account, "at", lambda: NS(tag="aaaa1111")))
 
     def go(self, book=None, **more):
         self.game = Game(book or owner(), **more)
@@ -537,7 +582,7 @@ class ErrandTests(unittest.TestCase):
         self.assertIn("没有要改的", got.text)
         saved = json.loads(self.file.read_text(encoding="utf-8"))
         self.assertRegex(saved["at"], r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$")
-        self.assertEqual(got.value, saved["settings"])
+        self.assertEqual((got.value, "aaaa1111"), (saved["settings"], saved["who"]))
         self.assertLess(sum(one[0] == "pull" for one in self.game.sent if isinstance(one, tuple)), 10)
 
     def test_the_default_player_is_told_what_to_change(self):
@@ -666,6 +711,8 @@ class BeforeRunTests(unittest.TestCase):
         stack.enter_context(patch("ok.og", NS(device_manager=NS(hwnd_window=NS(info=lambda refresh=False: self.window)))))
         self.tag = "aaaa1111"
         stack.enter_context(patch.object(module.account, "at", lambda: NS(tag=self.tag)))
+        self.notes = tested.Notes(Path(stack.enter_context(TemporaryDirectory())) / "tested.json")
+        stack.enter_context(patch.object(tested, "notes", lambda: self.notes))
         self.seen = {"空中骑乘快捷操作": "长按跳跃", "小地图锁定模式": "锁定方向"}
         self.did, self.lent = [], []
         self.back = work.Report(True, "已经在大世界里了。")
@@ -821,6 +868,7 @@ class ChainTests(unittest.TestCase):
             return {"ok": True, "held_seconds": a.get("seconds")}
         for one in (patch.object(gs, "FILE", Path(stack.enter_context(TemporaryDirectory())) / "game_settings.json"),
                     patch.object(work, "Shots", lambda name: NS(add=Mock())), patch.object(module.account, "at", lambda: NS(tag="aaaa1111")),
+                    patch.object(tested, "notes", Mock(return_value=tested.Notes(Path(stack.enter_context(TemporaryDirectory())) / "tested.json"))),
                     patch("ok.og", NS(device_manager=NS(hwnd_window=NS(info=lambda refresh=False: {"session": 3, "hwnd": 111})))),
                     patch.object(control, "time", NS(monotonic=lambda: self.clock, sleep=rest)),
                     patch.object(control, "look_at", lambda task, frame, boxes: game.look())):

@@ -9,9 +9,9 @@ from src.kibo.petbox.rules import CHECK, HOME, KEEP, RELEASE, Needs
 from src.kibo.petbox.store import DUTIES
 
 try:
-    from .test_petbox_kit import GRID, NOW, PLAIN, anyone, facts, pet, rng, snapshot
+    from .test_petbox_kit import GRID, NOW, PLAIN, anyone, facts, pet, rng, snapshot, species
 except ImportError:
-    from test_petbox_kit import GRID, NOW, PLAIN, anyone, facts, pet, rng, snapshot
+    from test_petbox_kit import GRID, NOW, PLAIN, anyone, facts, pet, rng, snapshot, species
 
 BOOK = facts()
 OFF = {name: {"on": False} for name in rules.RULES}
@@ -156,8 +156,15 @@ class KeepRules(unittest.TestCase):
     def test_home_guesses_from_the_species_and_says_so(self):
         """没看过工分的，当它能到这一种最高的：宁可多留。"""
         result = sort(pet(1, species=13, blank=("labour",)), pet(2, species=11, blank=("labour",)), pet(3, species=21, blank=("labour",)), settings=only("home", keep=1))
-        self.assertEqual((HOME, "搬石头最高能到 60 分（没看过它自己的），排第 1"), (result[1].group, result[1].reasons[0]))
-        self.assertEqual([HOME, RELEASE, HOME], [result[n].group for n in (1, 2, 3)])          # 石一最高 40，排不进；布团是编篮子最高的
+        self.assertEqual((HOME, "搬石头最高能到 78 分（没看过它自己的，按世界等级开到第 4 档以后得到的算），排第 1"), (result[1].group, result[1].reasons[0]))
+        self.assertEqual([HOME, RELEASE, HOME], [result[n].group for n in (1, 2, 3)])          # 石一最高 58，排不进；布团是编篮子最高的
+
+    def test_a_guess_grows_with_the_world_level_but_a_fixed_score_does_not(self):
+        """资料里的 60 是世界 1 的，世界 4 以后能到 78；固定 65 分的还是 65。以前把前一只当成 60 分，会劝人放掉它。看过的照它自己的，不加。"""
+        kinds = species(1, "会长", labour=[[1, 40, 60]]), species(2, "固定", labour=[[1, 65, 65]])
+        result = sort(pet(1, species=1, blank=("labour",)), pet(2, species=2, blank=("labour",)), settings=only("home", keep=1), book=facts(kinds))
+        self.assertEqual([HOME, RELEASE], [result[n].group for n in (1, 2)])
+        self.assertEqual("搬石头 70 分，排第 1", sort(pet(1, labour=[[1, 70, 80]]), pet(2, labour=[[1, 60, 80]]), settings=only("home", keep=1))[1].reasons[0])
 
     def test_the_unread_do_not_push_out_those_we_have_seen(self):
         """看过的 39 分是真的，没看过的 60 分是猜的：猜的不能把真的挤出去。"""

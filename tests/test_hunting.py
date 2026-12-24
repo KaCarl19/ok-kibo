@@ -29,6 +29,20 @@ class ReadTests(unittest.TestCase):
         self.assertRegex(got.most, r"^\d")
         self.assertRegex(got.lap, r"^一圈 4 处 12 只，大约 .+，在 10 分钟以内$")
 
+    def test_what_it_is_really_doing_while_reading_the_tier(self):
+        """玩家（1.1.2）：「在这看了 10 分钟了」。看等级时先要甩开旁边的奇波、掉线重进要好几分钟，不能一直写「正在看世界等级」。"""
+        from src.ui.texts import TEXTS
+        loop = start(self.plan, self.world)
+        drive(loop, self.world, until=lambda: loop.phase == "read")
+        self.world.fighting = True
+        loop.step()
+        self.assertEqual(("read", "chased"), (loop.phase, hunting.read(loop).phase))
+        self.world.fighting, self.world.scene = False, "lost"
+        loop.step()
+        self.assertEqual(("read", "lost"), (loop.phase, hunting.read(loop).phase))
+        for phase in ("chased", "lost", "down"):
+            self.assertIn(f"state.hunting.{phase}", TEXTS)
+
     def test_question(self):
         self.world.answers["sweep"] = None
         loop = start(self.plan, self.world, {"swept": False})
@@ -39,6 +53,18 @@ class ReadTests(unittest.TestCase):
         self.assertTrue(loop.reply(options[1], key))
         loop.step()
         self.assertEqual((), hunting.read(loop).ask)
+
+    def test_trouble_while_it_waits(self):
+        """等他来抓的时候，他的角色出了事，界面要看得到；答过了就没了。"""
+        self.world.put(1)
+        self.world.answers["yours"] = None
+        loop = start(self.plan, self.world, {"raise_first": False})
+        drive(loop, self.world, until=lambda: loop.question)
+        self.assertEqual("", hunting.read(loop).alarm)
+        loop.alarm = "角色倒下了，快去看一眼"
+        self.assertEqual("角色倒下了，快去看一眼", hunting.read(loop).alarm)
+        loop.reply("抓到了")
+        self.assertEqual("", hunting.read(loop).alarm)
 
     def test_answered_for_him(self):
         """单子上写明照样开始的那几问，流程自己就答了，前后有一两秒那一问还挂着。当成在等人的话，人走开以后平白收到一条「停下来了，等你选一个」。"""

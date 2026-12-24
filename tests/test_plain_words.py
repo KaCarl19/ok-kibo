@@ -169,7 +169,7 @@ class ClassifyTest(unittest.TestCase):
         for text, kind in {"显示设置自动HDR已打开, 可能导致任务运行异常!": "hdr", "AMD Radeon 滤镜": "filter",
                            "NVIDIA RTX HDR 已启用，可能导致功能异常！\n可尝试按 Alt+F3 将其关闭。": "filter",      # 要关的是显卡那边的
                            "分辨率800x600检查失败, 部分任务可能无法正常运行!": "size", "PC版需要管理员权限，请以管理员权限重启此应用！": "admin",
-                           "Windows 未接收鼠标输入，请检查游戏和助手的权限": "admin"}.items():
+                           "Windows 未接收鼠标输入，请检查游戏和助手的权限": "admin", "截到的游戏画面只有一角。请把游戏关掉重开，再点开始。": "cut"}.items():
             with self.subTest(text=text):
                 self.assertEqual("pc", classify(text))
                 self.assertEqual(kind, pc_kind(text))

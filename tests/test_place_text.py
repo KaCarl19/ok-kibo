@@ -47,6 +47,8 @@ class NearTests(unittest.TestCase):
 
     def test_closest_portal_wins(self):
         self.assertIn("灰石遗迹", place_text.near("xysg", 7900, 7900))
+        self.assertEqual("灰石遗迹", place_text.beside("xysg", 7900, 7900))
+        self.assertEqual("", place_text.beside("fls", 7900, 7900))
 
     def test_full_name_says_which_map(self):
         self.assertEqual("新芽山谷，唤雷遗迹传送点东边 120 米", place_text.full("xysg", *at(120, 0)))

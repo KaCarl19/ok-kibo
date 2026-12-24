@@ -1,5 +1,6 @@
 import math
 import unittest
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -97,7 +98,8 @@ class TabooTests(unittest.TestCase):
             self.assertFalse(allowed((0,-2), (10,-2)))
             self.assertTrue(allowed((0,2), (10,2)))
 
-    def run_route(self, options, *, frozen=False, timeout=False):
+    def run_route(self, options, *, frozen=False, timeout=False, stop=False):
+        """stop：绕行刚开始就认不出位置，接着画面停 100 秒，回来马上又认得出。"""
         world = SimWorld(obstacles=[(0,-35,3,200)], obstacle=lambda _: frozen)
         world.mounted = True
         rows, events, logs, visited = [], [], [], []
@@ -108,7 +110,16 @@ class TabooTests(unittest.TestCase):
         def visit(state):
             visited.append((state.x, state.y))
             return timeout and any(row["detour"] == "超时" for _, row in rows)
-        nav = Navigator(world.state, lambda deg: world.move_mouse_relative(deg*8), world.forward,
+        beats = []
+        def state():
+            if stop and len(beats) < 3 and any(row["detour"] == "退出加高" for _, row in rows):
+                beats.append(world.time)
+                if len(beats) == 3:
+                    world.time += 100.
+                if len(beats) > 1:
+                    return replace(world.state(), fix=False, x=None, y=None, heading=None, region=None)
+            return world.state()
+        nav = Navigator(state, lambda deg: world.move_mouse_relative(deg*8), world.forward,
                         self.fail, world.sleep, lambda: world.time, logs.append, tick=.25,
                         climb=lambda sec: world.press("space", sec), reverse=lambda sec: world.press("s", sec),
                         route_event=lambda kind, *args: events.append(kind), record_flight=record, **options)
@@ -139,6 +150,12 @@ class TabooTests(unittest.TestCase):
         start = next(t for t, r in rows if r["detour"] == "退出加高")
         end = next(t for t, r in rows if r["detour"] == "超时")
         self.assertAlmostEqual(end-start, 40., delta=.26)
+
+    def test_a_stopped_picture_does_not_use_up_the_detour(self):
+        """绕着的时候画面停了 100 秒：接着绕，不能一回来就算超时、直奔原来那点再顶一次。"""
+        rows, _, _, _ = self.run_route(dict(taboo_enabled=True), stop=True)
+        self.assertEqual((True, False), tuple(any(r["detour"] == how for _, r in rows) for how in ("到达", "超时")))
+        self.assertGreater(rows[-1][0], 100.)
 
     def test_switches_off_preserve_original_recovery(self):
         baseline = self.run_route({}, frozen=True)

@@ -223,10 +223,10 @@ class LandedTakeoffTest(unittest.TestCase):
     def test_switching_away_while_going_up_does_not_count_the_wait(self):
         """用自己的桌面，正按着空格往上升，人切出去回了条消息：当场松开，高度只算按到那一刻。原来等了二十秒就当升了二十秒，账上多出一百多米，接着一路往地上降。"""
         task = Mock(_pressed={"space", "w"}, _holding=False, _tap_interrupted=None)
-        task._game_front.side_effect = [False, False, True]
+        task._game_front.side_effect = [False, False, True, True]       # 回来以后过半秒再看一眼
         with patch("time.sleep"), patch("time.monotonic", return_value=12.5):
             KiboRouteTask._wait_front(task)
-        task._force_release.assert_called_once_with("space")
+        self.assertEqual({"space", "w"}, {one.args[0] for one in task._force_release.call_args_list}, "点着前进的也松")
         self.assertEqual(12.5, task._tap_interrupted)
         task, _ = self.spring(_tap=Mock(return_value=21.5))
         self.assertLess(task._summon_held, 6., "再加一道保险：最多当按满了要按的那么久")

@@ -690,6 +690,13 @@ class MarkTests(unittest.TestCase):
         for words in ("大约差 8 米", "太远", "还说不出是哪种", "1000, 2000", "北京时间"):
             self.assertIn(words, text)
 
+    def test_what_became_of_it_and_when_it_was_last_seen(self):
+        self.assertFalse(any("最后一次" in line or "抓到" in line for line in self.ui.mark_lines(self.mark)))
+        self.mark.update(last=self.mark["first"] + 7200, mine={"how": "away", "at": 0.})
+        text = "\n".join(self.ui.mark_lines(self.mark))
+        self.assertIn("你标的去了没有", text)
+        self.assertRegex(text, r"看到的，最后一次 \d\d:\d\d（北京时间）")
+
     def test_only_a_direction_stays_where_it_was_seen(self):
         """只看到个方向的本来就差几十米，照认出来的位置画；对到了刷新点的用刷新点。"""
         self.mark.update(edge=True, precise_hits=0, radius=55)

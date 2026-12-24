@@ -74,6 +74,15 @@ class SusuTest(unittest.TestCase):
             visible = data.visible(p.region, center, 1, 200, 200, data.keys)
             self.assertEqual([v.x for v in visible], [87, 98])
 
+    def test_skipping_does_not_hide_a_neighbour(self):
+        """跳过的那个别处会画。它不能先占着格子，把旁边那个也弄没。"""
+        p = next(p for p in self.data.points if p.category == "transfer")
+        points = [replace(p, sid=str(x), x=x, y=100) for x in (87, 89)]
+        data = SusuData(self.data.categories, points, self.data.sizes)
+        args = p.region, (100, 100), 1, 200, 200, data.keys
+        self.assertEqual(["87"], [v.sid for v in data.visible(*args)])
+        self.assertEqual(["89"], [v.sid for v in data.visible(*args, skip={"87"})])
+
     def test_plate_resolution(self):
         expected = {"boss": "UI/Icon/MapNode/tex_icon_mapnode_boss_02.png",
                     "transfer": "Assets/Arts/UI/Icon/MapNode/tex_areamap_bg_O03.png",

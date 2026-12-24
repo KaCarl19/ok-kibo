@@ -140,6 +140,9 @@ class Eyes:
             got = replace(got, foes=told, **{name: row[name] for name in ("in_battle", "active", "hp", "skill", "ultimate", "kibo", "coop")})
         return got
 
+    def bars(self, frame, t):
+        return frame.get("foes", ()) if isinstance(frame, dict) else ()
+
     def tags(self, frame):
         if not isinstance(frame, dict):
             return ()
@@ -149,7 +152,9 @@ class Eyes:
         return frame.get("plate_level", 9), next(text for (x, y), text in frame["tags"] if (x - 22, y) == (tag.x, tag.y))
 
     def special(self, frame, one):
-        """rare 是哪几处头上写着 SPECIAL：横在画面上哪里。"""
+        """rare 是哪几处头上写着 SPECIAL：横在画面上哪里。血条贴着画面最上边的，那一行在画面外面：和真的读数一样说看不到，不说没有。"""
+        if hasattr(one, "box") and one.box[1] < 3.64 * play.where(one)[1]:
+            return False
         x = one.x + 22 if isinstance(one, Tag) else (one.box[0] + one.box[2]) / 2
         return (.7, (round(x), 300)) if isinstance(frame, dict) and any(abs(x - at) < 5 for at in frame.get("rare", ())) else None
 
@@ -581,6 +586,26 @@ class TallyTests(unittest.TestCase):
             count.take(foes, k * .1)
         return count
 
+    def test_looks_go_with_the_bar(self):
+        """漏看了一眼，满血的又在旁边两百点露出来：对得上号，可也可能是它倒了、另一只正好冒出来，头上有没有 SPECIAL 从头看。原地闪一下的、没漏看过的不用。
+        只看得到星的时候，旁边冒出来一条、星却不在它底下的，也从头看；星就在它底下的才是它。"""
+        for x, missed, kept in ((760, True, True), (960, True, False), (800, False, True)):
+            count = play.Tally()
+            count.take((foe(x=760),), 1.)
+            count.rows[0].clean = count.rows[0].again = 30
+            count.take(() if missed else (foe(x=780),), 1.11)
+            count.take((foe(x=x),), 1.22)
+            with self.subTest(x=x, missed=missed):
+                self.assertEqual([(30, 30) if kept else (1, 0)], [(row.clean, row.again) for row in count.rows if row.seen == 1.22])
+        for locked in (True, False):
+            count = play.Tally()
+            count.take((foe(x=1000, y=100, locked=True),), 1.)
+            count.rows[0].clean = count.rows[0].again = 30
+            count.take((), 1.11, star=(1000, 60))
+            count.take((foe(x=970, y=113, locked=locked),), 1.22, star=None if locked else (995, 66))
+            with self.subTest(locked=locked):
+                self.assertEqual([(30, 30) if locked else (1, 0)], [(row.clean, row.again) for row in count.rows])
+
     def test_worn_down_and_gone_is_one_kill(self):
         rows = [[foe(hp=100 - 5 * k)] for k in range(15)] + [[]] * 20
         self.assertEqual(1, self.feed(*rows).kills)
@@ -588,6 +613,18 @@ class TallyTests(unittest.TestCase):
     def test_untouched_or_walked_out_of_view_is_not(self):
         self.assertEqual(0, self.feed(*[[foe(hp=100)]] * 5, *[[]] * 20).kills)
         self.assertEqual(0, self.feed(*[[foe(hp=100 - 5 * k, x=1300 + 24 * k)] for k in range(10)], *[[]] * 20).kills)
+
+    def test_what_is_left_of_it(self):
+        """掉过血、不见了的，不一定是倒了。那一刀不是冲着它去的（没锁着它，锁着旁边那只挥的）：还剩一多半的不算；剩三成的，不见以前一秒里得出过手；
+        眼前就有一条一样多的，是同一条记成了两条。锁着它挥的，剩多少都算。"""
+        for hp, blow, beside, locked, kills in ((60, 1.9, 90, False, 0), (30, 1.9, 90, False, 1), (30, .8, 90, False, 0), (30, 1.9, 30.5, False, 0), (30, 1.9, 40, False, 1), (60, 1.9, 90, True, 1)):
+            count = play.Tally()
+            for k in range(50):
+                other = foe(x=1200, hp=100. if k < 3 else beside, locked=not locked)
+                count.take([other, *([foe(x=900, hp=100. if k < 3 else hp, locked=locked)] if k < 20 else [])], k * .1, blow=blow if k * .1 > blow else -math.inf, lock=True, hands=blow if k * .1 > blow else .1, since=0.)
+            with self.subTest(hp=hp, blow=blow, beside=beside, locked=locked):
+                self.assertEqual(kills, count.kills)
+                self.assertEqual([30] if beside == 30.5 else [], count.alike, "只因为旁边有一条一样多的才没数：留个底，实机拿左边的掉落对")
 
     def test_the_one_that_comes_back_was_never_down(self):
         worn = [[foe(hp=100 - 5 * k)] for k in range(10)]
@@ -685,11 +722,11 @@ class TallyTests(unittest.TestCase):
                 self.assertEqual(kills, count.kills)
 
     def test_nobody_falls_unless_we_struck(self):
-        """从它露面到不见，我们一下都没打过：血读成多少都不算倒。技能、自己的奇波打的也算打过。"""
+        """从它露面到不见，我们一下都没打过：血读成多少都不算倒。技能、自己的奇波打的也算打过（剩一成血的；剩得多的见下面 test_what_is_left_of_it）。"""
         for hands, kills in ((98., 0), (100.5, 1), (99.8, 1), (math.inf, 1)):
             count = play.Tally()
             for k in range(60):
-                count.take([foe(hp=100 - 5 * min(k, 8))] if k < 20 else [], 100 + k * .1, blow=hands if hands < 200 else -math.inf, hands=hands)
+                count.take([foe(hp=100 - 5 * min(k, 18))] if k < 20 else [], 100 + k * .1, blow=hands if hands < 200 else -math.inf, hands=hands)
             with self.subTest(hands=hands):
                 self.assertEqual(kills, count.kills)
 
@@ -952,6 +989,18 @@ class PlateTests(unittest.TestCase):
         self.plates.take(at, t, self.reader)
         self.plates.read(self.reader, None)
         return [head.ours for head in sorted(self.plates.all, key=lambda head: head.x)]
+
+    def test_looks_are_not_handed_on_to_another(self):
+        """上面有没有 SPECIAL 看过几眼，是记在这一只头上的。不见了半秒以上、或者漏看一眼就挪了一大截的，可能是另一只：从头数。原地闪了一下的接着数，不然老看不够。"""
+        for gone, x, kept in ((.2, 800., True), (.3, 830., True), (.6, 800., False), (.3, 1000., False)):
+            self.setUp()
+            for k in range(6):
+                self.look(1. + .1 * k, 800.)
+            self.look(1.6)
+            self.plates.led_at = 1.5 if x == 1000. else -math.inf              # 锁定带着镜头转：一眼挪出去老远也对得上号
+            self.look(1.5 + gone, x)
+            with self.subTest(gone=gone, x=x):
+                self.assertEqual([7 if kept else 1], [head.clean for head in self.plates.all])
 
     def test_what_the_letters_say(self):
         says = heads.Names(("嘟噜",), ("嘟噜", "叶冠驼", "嘟嘟鸟"))
@@ -2192,6 +2241,7 @@ class Meadow:
     锁着的时候再按是解开；挨了一下不倒的才冒出血条，旁边的也跟着冒，上面的圆标近了才认得出；名牌上的字比它挂的地方固定高出二十几个像素；
     个子高的名牌、血条挂得高，近了就在画面外面，血条比星高出太多的，读数的也认不出星是它的。锁没锁着，一秒都走四米四；闪一下窜出去四米多，接着按住就一直快跑。会飞的在天上飘，飘得高了刀够不着。"""
     LOCK_M, TAG_M, HIT_M, TOP_M, TEXT = 32., 18., 5., 1.2, 27.
+    BADGE = 960 / 7.4 * 1.1         # 血条上的圆标离镜头一米时有多大。真的是 play.BADGE（120），量远近的测试换成它
 
     def __init__(self, *mobs, blow=100., yaw=0., names=("嘟噜",), misread=lambda t, text: text, lockable=True, jumps=False, elite=None, bite=4.,
                  hides=lambda t: False, level=9, tall=None, badges=None, nods=lambda t: (0., 1.), dark=.5, wakes=0., flies=None, strays=lambda mob, t: None, **more):
@@ -2274,7 +2324,7 @@ class Meadow:
             if mob.bar:
                 lit, y = mob is self.lock and t >= self.lit, top + 20         # 名牌换成血条，还在头顶上
                 if y >= 50:
-                    bar = foe(size=960 / 7.4 * 1.1 / (far + 4.), x=x, y=y, hp=mob.hp, kind=mob.kind, locked=lit and body - y <= 380, star=(x, body) if lit and body - y <= 380 else None)
+                    bar = foe(size=self.BADGE / (far + 4.), x=x, y=y, hp=mob.hp, kind=mob.kind, locked=lit and body - y <= 380, star=(x, body) if lit and body - y <= 380 else None)
                     foes.append(replace(bar, elements=Seen(self.badges[mob.name], .9)) if mob.name in self.badges and far <= 6. else bar)
                 star = (x, body) if lit and (y < 50 or body - y > 380) else star
             else:
@@ -2340,6 +2390,90 @@ class Team(Meadow):
         self.HIT_M, self.TOP_M = kept
 
 
+class RunAwayTests(unittest.TestCase):
+    """跑开：什么才算真有谁追着打，跑多久，电脑卡的时候跑不跑得动。两位玩家 2026-12-24 说没打起来却提示脱离不了战斗、人站着不动。"""
+
+    def run_off(self, scene, every=Desk.EVERY, wait=0.):
+        port = Desk(scene)
+        port.EVERY = every
+        one = play.Play(port, seed=1, lookout=Watch(), reader=Eyes())
+        port.t += wait
+        began = port.t
+        return one.retreat(), one.pinned, port.t - began, port
+
+    @staticmethod
+    def walked(port):
+        """走路键一共按住了几秒。"""
+        total, down = 0., {}
+        for t, way, name in port.sent:
+            if name in LEGS and way == "down":
+                down[name] = t
+            elif name in LEGS:
+                total += t - down.pop(name)
+        return total
+
+    def test_not_seeing_the_screen_is_not_being_chased(self):
+        """战斗界面认不出来（骑着、开着页面、背景太亮）：说不准，不能说有谁在追。隔了一阵没在看才叫它跑的，也要真的看满三秒，不能一眼就说跑不开。"""
+        for wait in (0., 60.):
+            gone, pinned, seconds, _ = self.run_off(lambda t: ({}, False), wait=wait)
+            with self.subTest(wait=wait):
+                self.assertEqual((False, "unsure"), (gone, pinned))
+                self.assertTrue(2.9 < seconds < 4., seconds)
+
+    def test_a_lamp_is_not_an_enemy(self):
+        """一直有个像预警的亮点，一条血条都没有、一滴血没掉：是灯、是红花。跑几秒就算，不跑满。"""
+        for blinks in (False, True):
+            gone, pinned, seconds, _ = self.run_off(lambda t: (dict(alerts=() if blinks and t % 1 < .5 else (Alert("红", 0.),)), True))          # 灭的那半秒，读数还说在打
+            with self.subTest(blinks=blinks):
+                self.assertEqual((False, "unsure"), (gone, pinned))
+                self.assertLess(seconds, 10.)
+
+    def test_a_warning_now_and_then_is_someone_hitting(self):
+        """隔两三秒亮一次预警，血条在镜头外面、每下都闪开了：是有谁在打，不是灯。安静下来的时候别放弃，照旧跑到甩开。刚亮起来的也不算一直亮着。"""
+        for flashes in ((2., 4.5, 7.), (1., 4., 7.5, 10.), (2., 4.5, 7.8)):
+            red = lambda t: (dict(alerts=(Alert("红", 0.),) if any(0. <= t - at < .5 for at in flashes) else (), in_battle=False), True)
+            gone, _, seconds, _ = self.run_off(red)
+            with self.subTest(flashes=flashes):
+                self.assertTrue(gone)
+                self.assertLess(seconds, flashes[-1] + 5.)
+
+    def test_one_sign_alone_proves_nothing(self):
+        """只有一条血条一直在近处，没掉血、没预警：可能是别人在打的那只。跑满了也不说有谁在追。"""
+        gone, pinned, seconds, _ = self.run_off(still_shown(foes=(foe(size=20.),)))
+        self.assertEqual((False, "unsure"), (gone, pinned))
+        self.assertGreater(seconds, 24.)
+
+    def test_really_chased(self):
+        """血条跟着，还一直掉血、一直有预警，或者是首领：真有谁在追，不许说成没有。它一阵一阵看不到的也一样。"""
+        bar, boss, red = (foe(size=20.),), (foe(size=60., kind="首领"),), (Alert("红", 0.),)
+        for name, scene in (("掉血", still_shown(foes=bar, hurt=True)), ("预警", still_shown(foes=bar, alerts=red)), ("首领", still_shown(foes=boss)),
+                            ("贴着脸", lambda t: (dict(foes=bar if t % 4 < 1 else (), hurt=t % 4 < 3, in_battle=t % 4 < 3), True))):
+            with self.subTest(name):
+                self.assertEqual((False, "chased"), self.run_off(scene)[:2])
+
+    def test_a_slow_computer_still_runs(self):
+        """一秒只有一两张画面：照样按着走。以前一张画面走零点一秒就松手，等于站着不动，真有谁在追也甩不掉。"""
+        for every in (.055, .5, .9):
+            _, pinned, seconds, port = self.run_off(still_shown(foes=(foe(size=20.),), hurt=True), every)
+            with self.subTest(every=every):
+                self.assertEqual("chased", pinned)
+                self.assertGreater(self.walked(port) / seconds, .8)
+
+    def test_no_picture_at_all_lets_go(self):
+        """画面整个停住：一秒多就松手，不会一直瞎走。"""
+        port = Desk(still_shown(foes=(foe(size=20.),)), dark_from=2.)
+        one = play.Play(port, seed=1, lookout=Watch(), reader=Eyes())
+        self.assertFalse(one.retreat())
+        self.assertEqual({}, port.held)
+        self.assertLess(max(t for t, way, name in port.sent if way == "up"), 3.4)
+
+    def test_two_looks_are_not_enough_to_say_it_is_gone(self):
+        """两张画面隔了好几秒，两眼都没看到谁：还不能说甩开了，多看两眼。"""
+        gone, _, seconds, _ = self.run_off(still_shown(in_battle=False), 2.)
+        self.assertTrue(gone)
+        self.assertGreater(seconds, 9.)
+
+
 class ArmsTests(unittest.TestCase):
     """队里谁够得着远处：主人的队里三号位隔十来米打得着天上的，别的位都不行；飞着的时候会自己换人，每一场谁在场是随机的。"""
 
@@ -2370,6 +2504,18 @@ class ArmsTests(unittest.TestCase):
         arms.swung(3, 30., 50.)
         arms.landed()
         self.assertEqual(12., arms.reach(3), "再远的不信")
+
+    def test_a_bar_too_far_for_the_letters_is_not_shot(self):
+        """头上的 SPECIAL 走到十米以内才有。顶着血条的，够得着也先走到九米以内：以前远处「没写」就当成看清了，隔着十来米一直打特殊的那只。"""
+        for start in (10., 14., 18.):
+            arms = self.known()
+            arms.hits = {3: [11.5, 11.5]}
+            field = Team(((0, start), "嘟噜"), ((1, start + 3.), "嘟噜"), far={3: 12.}, active=3, jumps=True)
+            field.names, rare = heads.Names(UnprovokedTests.KINDS, UnprovokedTests.KINDS, anyone=True), field.mobs[1]
+            field.BADGE, rare.rare, rare.shown, rare.bar = play.BADGE, True, .5, True
+            end, port = field.play(minutes=.5, count=2, alone=True, clear=lambda way, far: True, arms=arms, watch=quiet())
+            with self.subTest(start=start):
+                self.assertEqual(("special", []), (end.why, [t for t, mob in field.hits if mob is rare]))
 
     def test_four_misses_in_a_row_say_no(self):
         arms = Arms()
@@ -2472,6 +2618,220 @@ class ArmsTests(unittest.TestCase):
             with self.subTest(reach=reach):
                 self.assertEqual(("won", 1), (end.why, len(field.fallen)), field.shots)
                 self.assertEqual(close, math.dist(field.at, (0, 30)) < 5.)
+
+
+class Squad(Team):
+    """照单子指定谁上场打。blood 是各号位的血；每个号位一刀掉多少血写在 blows；blank：换过人以后认不出谁在场；wrong：(从第几秒, 到第几秒, 把在场的错认成几号位)；taken：第几秒起在场的换成了几号位（游戏自己换的）；换人过 LATE 秒才看得到。
+    dodges(打中过的时刻, 现在)：这一刻躲着、刀落空。murky：头上写着的 SPECIAL 有一半的画面认不出来，填的是第几种碰法。"""
+    LATE = .3
+
+    def __init__(self, *mobs, blood=(100, 100, 100), blows=None, taken=(math.inf, 1), blank=False, wrong=(), dodges=lambda hits, t: False, murky=None, **more):
+        super().__init__(*mobs, **more)
+        self.dodges, self.murky = dodges, murky and random.Random(murky)
+        self.team, self.blows, self.taken, self.blank, self.wrong, self.seen_who, self.swaps = blood, blows or {}, taken, blank, wrong, [(-math.inf, self.who)], []
+
+    def scene(self, t):
+        if t >= self.taken[0]:
+            self.who, self.taken = self.taken[1], (math.inf, 1)
+            self.seen_who.append((t, self.who))
+        row, ui = super().scene(t)
+        seen = next(who for at, who in reversed(self.seen_who) if at <= t)
+        row["rare"] = () if self.murky and self.murky.random() < .5 else row["rare"]
+        return {**row, "active": None if self.blank and self.swaps else self.wrong[2] if self.wrong and self.wrong[0] <= t < self.wrong[1] else seen, "hp": self.team}, ui
+
+    def touch(self, name, t, down):
+        self.blow = self.blows.get(self.who, self.blow)
+        kept, self.HIT_M = self.HIT_M, 0. if name == "attack" and self.dodges([at for at, _ in self.hits], t) else self.HIT_M
+        super().touch(name, t, down)
+        self.HIT_M = kept
+        if name.startswith("swap") and down:
+            self.swaps.append((round(t, 2), round(min(math.dist(mob.at, self.at) for mob in self.mobs), 1)))
+            self.seen_who.append((t + self.LATE, self.who))
+
+
+class WhoTests(unittest.TestCase):
+    """单子上写了几号位上场打：开打以前先换成那一位，看到上来了才动手。"""
+    PAIR = ((0, 14), "嘟噜"), ((3, 15), "嘟噜")
+
+    def fight(self, *mobs, who=0, watch=None, minutes=.7, scouts=True, bit=.3, barred=(), rare=(), after=None, **more):
+        """和群落循环一样：先只看不打，看到了才开打。barred：第几只已经顶着血条；rare：其中头上写着 SPECIAL 的；after：打倒头一只以后一刀掉多少血。"""
+        field, self.told = Squad(*mobs or self.PAIR, **more), []
+        field.BADGE = play.BADGE if barred else field.BADGE
+        for k in barred:
+            field.mobs[k].bar, field.mobs[k].shown, field.mobs[k].rare = True, .5, k in rare
+        kinds = UnprovokedTests.KINDS
+        field.names = heads.Names(kinds, kinds, anyone=True)
+        team, policy = play.careful()
+        one, port = field.play(run=False, team=team, policy=policy, minutes=minutes, count=len(field.mobs), clear=lambda way, metres: True, watch=watch, who=who,
+                               tell=lambda key, text: self.told.append((key, text)))
+        while scouts and not one.scout() and port.t - port.start < 20.:
+            port.t += .03
+        self.fought_from = port.t - port.start
+        while (end := one.strike(bit)) is None and port.t - port.start < 60 * minutes:
+            port.t += .03
+            field.blow = after if after and field.fallen else field.blow
+        one.release()
+        return field, end, port
+
+    def swaps(self, port):
+        return port.pressed("swap1", "swap2", "swap3")
+
+    def test_nobody_named_is_exactly_as_before(self):
+        for active in (1, 2, 3):
+            field, end, port = self.fight(active=active)
+            with self.subTest(active=active):
+                self.assertEqual(("won", [], []), (end.why, self.swaps(port), self.told))
+
+    def test_the_named_one_comes_up_before_the_first_blow(self):
+        for active in (1, 3):
+            field, end, port = self.fight(who=2, active=active)
+            with self.subTest(active=active):
+                self.assertEqual(("won", 2, []), (end.why, len(field.fallen), self.told))
+                self.assertEqual(["swap2"], [name for _, name in self.swaps(port)], "一处换一回")
+                (at, _), = self.swaps(port)
+                self.assertGreater(at, self.fought_from, "只看不打的时候不换：上场会甩一招")
+                self.assertGreater(min(port.strikes()), at + field.LATE + .05, "画面上看到上来了才动手")
+                self.assertGreater(field.swaps[0][1], field.HIT_M + 2., "还没走到跟前就换")
+                self.assertEqual({2}, {who for _, who, _ in field.shots})
+                held = next(t for t, way, name in port.sent if (way, name) == ("up", "swap2")) - at
+                self.assertGreater(held, .04, "点得太短，游戏认不到")
+
+    def test_however_short_the_bits_are(self):
+        """一小段一小段地打，换人那一下也要按得下去、按得够久。"""
+        for bit in (.06, .1, .14):
+            field, end, port = self.fight(who=2, bit=bit)
+            with self.subTest(bit=bit):
+                (at, _), = self.swaps(port)
+                self.assertLess(at, 3.)
+                self.assertGreater(next(t for t, way, name in port.sent if (way, name) == ("up", "swap2")) - at, .04)
+
+    def test_one_wrong_look_is_not_enough(self):
+        """只有一眼说她在场，多半是看错了：照样要换。"""
+        for at in (2.55, 2.65, 2.75, 2.85, 2.95):
+            field, end, port = self.fight(((0, 3), "嘟噜"), who=2, sick=(2,), wrong=(at, at + .1, 2))
+            with self.subTest(at=at):
+                self.assertEqual(1, len(self.told), "没上来就说没上来")
+                self.assertGreater(min(port.strikes()), 4.)
+
+    def test_already_there_nothing_is_pressed(self):
+        still, end, port = self.fight(who=2, active=2)
+        plain, _, before = self.fight(active=2)
+        self.assertEqual(("won", [], []), (end.why, self.swaps(port), self.told))
+        self.assertEqual(before.sent, port.sent, "本来就是那一位的，和不指定一模一样")
+
+    def test_down_or_nearly_so_somebody_else_fights(self):
+        """倒下了的：不叫，说一声，用在场的打，这一场照样打完。以前队里倒下一个就整趟停下来等人。"""
+        for blood, key, why in ((0, "down", "2 号位倒下了"), (20, "weak", "2 号位血太少，没换她上"), (35, "weak", "2 号位血太少，没换她上")):
+            field, end, port = self.fight(who=2, blood=(100, blood, 100))
+            with self.subTest(blood=blood):
+                self.assertEqual(("won", 2, []), (end.why, len(field.fallen), self.swaps(port)))
+                self.assertEqual([(key, f"谁上场打：{why}，这一处用现在在场的打。")], self.told, "一下都没按，不能说她上不来")
+
+    def test_somebody_else_down_still_stops(self):
+        field, end, port = self.fight(who=2, blood=(100, 100, 0))
+        self.assertEqual("downs", end.why)
+
+    def test_the_named_one_falling_in_the_fight_still_stops(self):
+        field = Squad(*self.PAIR, active=2)
+        one, port = field.play(run=False, team=play.careful()[0], policy=play.careful()[1], who=2)
+        while one.struck_at is None and port.t - port.start < 30.:
+            one.strike()
+        self.assertIsNotNone(one.struck_at)
+        field.team = (100, 0, 100)
+        self.assertEqual("downs", (one.strike(1.), one.end)[1].why)
+
+    def test_will_not_come_up(self):
+        """叫两回没上来：说一声，用在场的打。"""
+        field, end, port = self.fight(who=2, sick=(2,))
+        self.assertEqual(("won", 2), (end.why, len(field.fallen)))
+        self.assertEqual(2, len(self.swaps(port)))
+        self.assertEqual([("absent", "谁上场打：2 号位上不来，这一处用现在在场的打。")], self.told)
+        self.assertGreater(min(port.strikes()), self.swaps(port)[-1][0] + 1.)
+        self.assertLess(min(port.strikes()), self.swaps(port)[0][0] + 5., "两回没上来就不等了，不用等满 CALL_S")
+
+    def test_cannot_see_who_is_there(self):
+        """换了以后谁在场一直认不出来：不能一直干等，也不来回按。"""
+        field, end, port = self.fight(who=2, blank=True)
+        self.assertEqual(("won", 1), (end.why, len(self.told)))
+        self.assertLessEqual(len(self.swaps(port)), 2)
+
+    def test_never_swaps_next_to_a_doubt(self):
+        """有没有特殊奇波还没看清、旁边有名字可疑的：不换。"""
+        doubt = lambda t: play.MAYBE if t < 4. else play.NONE
+        field, end, port = self.fight(who=2, watch=Watch(doubt), scouts=False)
+        self.assertGreater(self.swaps(port)[0][0], 4.)
+        self.assertEqual(("won", {2}), (end.why, {who for _, who, _ in field.shots}))
+        field, end, port = self.fight(((0, 9), "嘟噜"), ((2, 10), "彩嘟噜"), who=2)
+        self.assertEqual([], self.swaps(port))
+        self.assertEqual([], [mob for _, mob in field.hits if mob.name == "彩嘟噜"])
+
+    def test_never_swaps_while_a_bar_is_too_far_for_the_letters(self):
+        """顶着血条的，头上的 SPECIAL 走到十米以内才有，打起来以后小地图图标也不亮：十米外「没写」不算看清了，不换。以前选了 2 号位的，隔着十来米就按了换人。"""
+        for far in (10.5, 11.5, 13.):
+            for near in (((0, 8), "嘟噜"), ((0, far), "嘟噜")):
+                for side in (-3., 3.):
+                    field, end, port = self.fight(near, ((side, far), "嘟噜"), who=2, watch=quiet(), barred=(0, 1), rare=(1,))
+                    with self.subTest(far=far, near=near[0][1], side=side):
+                        self.assertEqual(("special", [], []), (end.why, self.swaps(port), field.hits))
+
+    def test_looks_from_too_far_do_not_count(self):
+        """那一行有一半机会认不出来：在远处看过的那些眼不算，走到九米以内要从头看满一阵才换。"""
+        for near, far, side, murky in itertools.product(((0, 8), (0, 14)), (9.5, 10., 10.5), (-6, 2), (1, 2, 3)):
+            field, end, port = self.fight((near, "嘟噜"), ((side, far), "嘟噜"), who=2, watch=quiet(), barred=(1,), rare=(1,), murky=murky)
+            with self.subTest(near=near, far=far, side=side, murky=murky):
+                self.assertEqual(("special", [], []), (end.why, self.swaps(port), field.hits))
+
+    def test_plain_ones_with_bars_far_away_only_put_it_off(self):
+        """远处顶着血条的都是普通的：走近了照样换，照样打完，不说她上不来。"""
+        for far in (10.5, 13.):
+            field, end, port = self.fight(((0, far), "嘟噜"), ((3, far), "嘟噜"), who=2, watch=quiet(), barred=(0, 1))
+            with self.subTest(far=far):
+                self.assertEqual(("won", ["swap2"], []), (end.why, [name for _, name in self.swaps(port)], self.told))
+                self.assertGreater(min(port.strikes()), self.swaps(port)[0][0] + field.LATE)
+
+    def test_a_special_one_showing_up_ends_it_without_a_swap(self):
+        field, end, port = self.fight(who=2, watch=quiet(lambda t: t > 1.), scouts=False)
+        self.assertEqual(("special", [], []), (end.why, self.swaps(port), port.strikes()))
+
+    def test_not_changed_back_in_the_middle(self):
+        """打起来以后游戏自己换了人：不来回换，接着打。"""
+        field, end, port = self.fight(who=2, blow=9., taken=(6., 3), minutes=1.)
+        self.assertEqual({2, 3}, {who for _, who, _ in field.shots})
+        self.assertEqual(1, len(self.swaps(port)))
+        self.assertEqual("won", end.why)
+
+    def test_no_counter_before_the_named_one_is_up(self):
+        """还没换上来就挨打：只闪，不反制，那也是在场的那位出手。"""
+        for who, want in ((0, "counter"), (2, "dodge")):
+            port = Desk(still_shown())
+            port.scene = lambda t: (dict(foes=(foe(hp=100 - t),), alerts=(Alert("黄", 103.4),) if 3.2 <= t < 3.9 else ()), True)
+            one = play.Play(port, minutes=.07, seed=1, lookout=Watch(), reader=Eyes(), who=who, team=play.careful()[0], policy=play.careful()[1])
+            one.run()
+            with self.subTest(who=who):
+                self.assertEqual([want], [name for t, name in port.pressed("counter", "dodge") if t < 4.])
+
+    def test_slow_is_said(self):
+        """一直有血掉、可是照这样一只要打半分钟以上：说一声。打得快的、一滴血没掉的（多半没打着）不说。"""
+        for blow, said in ((.6, ["slow"]), (1.2, ["slow"]), (12., []), (100., [])):
+            field, end, port = self.fight(((0, 9), "嘟噜"), blow=blow, minutes=.6)
+            with self.subTest(blow=blow):
+                self.assertEqual(said, [key for key, _ in self.told][:1])
+        field, end, port = self.fight(((0, 9), "嘟噜"), blow=0., minutes=.6)
+        self.assertEqual(("miss", []), (end.why, self.told))
+
+    def test_hard_to_hit_is_not_slow(self):
+        """每一下都疼、只是老打不中（躲开了、让树挡着、飞起来了）：不怪伤害低，不叫人换。"""
+        for blow, holds in ((15., lambda hits, t: len(hits) >= 2), (10., lambda hits, t: len(hits) >= 3),
+                            *((12., lambda hits, t, gap=gap: bool(hits) and t - hits[-1] < gap) for gap in (3., 4., 6.))):
+            field, end, port = self.fight(((0, 9), "嘟噜"), blow=blow, dodges=holds, minutes=1.)
+            with self.subTest(blow=blow, hits=len(field.hits)):
+                self.assertGreaterEqual(len(field.hits), 2)
+                self.assertEqual([], self.told)
+
+    def test_slow_is_counted_afresh_after_each_one(self):
+        """头一只三刀就倒，后一只磨不动：照后一只算，不和头一只平均。"""
+        field, end, port = self.fight(((0, 9), "嘟噜"), ((3, 10), "嘟噜"), blow=40., after=1.2, minutes=.8)
+        self.assertEqual(["slow"], [key for key, _ in self.told])
 
 
 class UnprovokedTests(unittest.TestCase):
@@ -2784,6 +3144,52 @@ class UnprovokedTests(unittest.TestCase):
         self.assertEqual(2, sum(name == "嘟噜" for _, name in field.fallen), end)
         self.assertLessEqual(sum(mob is field.elite for _, mob in field.hits), 1)
         self.assertLess(next(row["t"] for row in rows if "end" in row) - max(t for t, name in field.fallen if name == "嘟噜"), 20.)
+
+    def test_reads_the_name_before_locking_among_strangers(self):
+        """12-23 19:48 那趟第 6 处：单子上的倒了，旁边站着几只单子外的雾球蛙，每转到一面，名字还没认出来就先锁上，锁上了又解开，多花了二十来秒。
+        刚认出过单子外的，眼前这块又没认准是谁：先认名字（最多多等一秒半），正转着的那一圈也不从头来。混着一只单子上的，照样锁到它。"""
+        for third, late in itertools.product(("菇噜噜", "嘟噜"), (.4, .7, 1.2)):
+            field, last = self.listed(((0, 8), "嘟噜"), ((-4, 12), "菇噜噜"), ((-12, 2), "菇噜噜"), ((12, 2), third), big=()), {}
+            show = field.port.scene
+
+            def scene(t):
+                row, ui = show(t)
+                tags = []
+                for at, name in row["tags"]:            # 每回转到它，过 late 秒字才认得出来
+                    k = min((k for k, mob in enumerate(field.mobs) if field.seen(mob)), key=lambda k: abs(field.seen(field.mobs[k])[0] - at[0]))
+                    first, seen = last.get(k, (t, t))
+                    last[k] = first if t - seen <= .4 else t, t
+                    tags.append((at, name if t < 1.9 or t - last[k][0] >= late else ""))
+                return {**row, "tags": tuple(tags)}, ui
+            field.port.scene = scene
+            end, port = field.play(minutes=1., count=2, clear=lambda way, metres: True)
+            with self.subTest(third=third, late=late):
+                if third == "嘟噜":
+                    self.assertEqual(("won", 2), (end.why, end.kills), field.hits)
+                else:
+                    self.assertEqual("won", end.why)
+                    self.assertLessEqual(len(port.pressed("target")), 2, "开头一下，转满一圈让锁定帮忙找一下")
+                    self.assertLess(port.t - port.start - field.hits[-1][0], 7.)
+
+    def test_the_same_one_overhead_is_not_waited_for_twice(self):
+        """12-23 19:48 那趟第 4 处：锁到的飞在画面最上边，名牌一直看不到，等满八秒放过它；换一块名牌去锁，又锁回它身上，又等了六秒。同一个方向、又没有名牌的，半秒就解开，也不算又放过了一只。
+        隔了十五度的是另一只，照样等。它降下来、露出了名牌的，照打。"""
+        for x, down, once in ((1064, math.inf, True), (700, math.inf, False), (1064, 16., True)):
+            def scene(t):
+                at = [when for when, _ in port.pressed("target")]
+                on, x_, low = len(at) % 2 == 1 and t - at[-1] >= .5, 935 if len(at) < 2 else x, t >= down
+                tags = [((1056, 226), "嘟噜")] * (t >= 2.3) + [((x_, 300), "嘟噜")] * (low and on)
+                return dict(star=((x_, 430) if low else (x_, 111)) if on else None, tags=tuple(tags)), True
+            port = Desk(scene)
+            one = play.Play(port, minutes=.5, seed=1, lookout=Watch(), reader=Eyes(), names=heads.Names(self.KINDS, self.KINDS, anyone=True), alone=True, aloof=True, count=3)
+            one.run()
+            with self.subTest(x=x, down=down):
+                _, freed, again, *more = [t for t, _ in port.pressed("target")]
+                self.assertTrue(8. < freed - 2.5 < 12., freed)
+                self.assertEqual(once, more[0] - again < 2., port.pressed("target"))
+                self.assertEqual(once, (one.lofty, one.nameless) == (1, 1))
+                if down < math.inf:
+                    self.assertGreater(port.strikes()[0], down)
 
     def test_a_small_one_in_the_way_is_felled_but_does_not_count(self):
         """单子外的小怪正好挡在跟前，顺手打了，不算在只数里。站在一边的不走过去。"""
@@ -3260,14 +3666,12 @@ class UnprovokedTests(unittest.TestCase):
                 self.assertLess(port.strikes()[0], 4.)
 
     def test_a_bar_back_at_the_top_edge_is_not_trusted(self):
-        """血条断开过、贴着画面最上边又露出来：写没写 SPECIAL 那一行在画面外面，看不出是不是原来那只。以前看清过几眼的照样算数，第一眼就挥。"""
-        class Top(Eyes):
-            def special(self, frame, one):
-                return False if hasattr(one, "box") and one.box[1] < 3.52 * (one.box[2] - one.box[0]) / 7.4 else super().special(frame, one)
-        for gap in (.6, .8, 1.1):
-            one = play.Play(Desk(still_shown()), lookout=Watch(), reader=Top(), names=heads.Names(self.KINDS, self.KINDS, anyone=True), tall={"嘟噜": .75})
+        """血条断开过、贴着画面最上边又露出来：写没写 SPECIAL 那一行在画面外面，看不出是不是原来那只。以前看清过几眼的照样算数，第一眼就挥。
+        没断开过、只看清了四眼就到了最上边的也一样：还没看够，等看得到再说。"""
+        for gap, seen in ((.6, 20), (.8, 20), (1.1, 20), (.6, 4)):
+            one = play.Play(Desk(still_shown()), lookout=Watch(), reader=Eyes(), names=heads.Names(self.KINDS, self.KINDS, anyone=True), tall={"嘟噜": .75})
             one.healthy, legs, swung, back = 3, one._legs, [], 9.375 + gap
-            rows = [(7. + .125 * k, 150) for k in range(16)] + [(9. + .125 * k, 80) for k in range(4)] + [(9.5 + .125 * k, 0) for k in range(int((gap - .125) / .125))] + [(back + .125 * k, 82) for k in range(5)]
+            rows = [(9. - .125 * k, 150) for k in range(seen, 0, -1)] + [(9. + .125 * k, 80) for k in range(4)] + [(9.5 + .125 * k, 0) for k in range(int((gap - .125) / .125))] + [(back + .125 * k, 82) for k in range(5)]
             for t, y in rows:
                 one.port.t = one.port.ui_at = one.seen_t = 100. + t
                 frame = dict(foes=(foe(x=960, y=y, size=34., locked=True, star=(960, y + 110)),) if y else (), star=None, tags=())
@@ -3277,8 +3681,8 @@ class UnprovokedTests(unittest.TestCase):
                 with patch.object(one, "_legs", lambda foes, now, reach: (got.append(legs(foes, now, reach)), got[-1])[1]):
                     one._think(play.Shot(frame, 100. + t, True), True, True)
                 swung += [t] if got and got[-1] and one.free else []
-            with self.subTest(gap=gap):
-                self.assertTrue([t for t in swung if t < 9.5], "断开以前看得清清楚楚，照打")
+            with self.subTest(gap=gap, seen=seen):
+                self.assertEqual(seen > 4, bool([t for t in swung if t < 9.5]), "断开以前看得清清楚楚，照打")
                 self.assertEqual([], [t for t in swung if t >= back])
 
     def test_no_counter_while_it_is_not_sure(self):
@@ -3904,40 +4308,119 @@ class UnprovokedTests(unittest.TestCase):
                 self.assertEqual(("special", []), (end.why, [t for t, mob in field.hits if mob is rare]))
                 self.assertEqual({}, port.held)
 
+    def joined(self, seed, blind=(4, 2), fresh=False, tall=0., beside=False):
+        """打着打着冒出一只特殊的，返回它露面以后什么时候挨的打。几只、在哪、飞多高、什么时候冒出来都照 seed 随便摆。
+        blind：它每露出来一回，血条的头几张、名牌的头几张画面认不出上面那一行；填一个数是每张画面都有这么大的机会认出来。fresh：它露面以前没有被惊动，头上是名牌；不然一露面就顶着血条。
+        tall：这一群的名牌、血条都比身子高这么多米，走近了就在画面最上边。beside：不照时候，打倒了一只普通的以后，一秒里在它旁边冒出来。"""
+        r = random.Random(seed)
+        mine, spots, flies, looks, luck = r.randint(3, 6), [], {}, [], random.Random(seed + 1)
+        while len(spots) <= mine:
+            a, d = math.radians(r.uniform(-40, 40)), r.uniform(4, 14)
+            at = d * math.sin(a), d * math.cos(a)
+            spots += [at] * all(math.dist(at, one) > 1.8 for one in spots)
+        for k in range(mine + 1):
+            if r.random() < .5:
+                flies[k] = lambda t, low=r.uniform(.2, 1.4), top=r.uniform(1.8, 4.), long=r.uniform(4, 14), off=r.uniform(0, 9): low + (top - low) * (.5 + .5 * math.sin((t + off) * 2 * math.pi / long))
+        field = Team(*((at, "嘟噜") for at in spots), blow=r.choice((100., 45., 25.)), jumps=r.random() < .8, flies=flies, dark=r.uniform(.45, .9), wakes=r.uniform(.2, 1.1), tall={"嘟噜": tall} if tall else None)
+        field.TOP_M, field.names = 2.3, heads.Names(self.KINDS, self.KINDS, anyone=True)
+        rare, scene = field.mobs[-1], field.port.scene
+        rare.rare, rare.shown = True, r.uniform(2.5, 14.)
+        if beside:
+            rare.shown, nth, wait, off = math.inf, r.randint(1, mine), r.uniform(0., 1.), (r.uniform(-1.5, 1.5), r.uniform(-1.5, 1.5))
+
+        def shy(t):
+            if rare.shown == math.inf and len(field.fallen) >= nth:
+                rare.shown, rare.at = max(t, field.fallen[nth - 1][0] + wait), tuple(a + b for a, b in zip(field.hits[-1][1].at, off))
+            if fresh and t < rare.shown:
+                rare.stirred, rare.bar = math.inf, False
+            row, ui = scene(t)
+            spot = field.seen(rare) if rare.hp > 0 else None
+            far = spot and math.dist(rare.at, field.at) > 10.           # 十米以外没有名牌
+            row = {**row, "tags": tuple(tag for tag in row["tags"] if not far or abs(tag[0][0] - spot[0]) > 3)}
+            if not isinstance(blind, tuple):
+                return {**row, "rare": tuple(at for at in row["rare"] if luck.random() < blind)}, ui
+            if not spot or not any(abs(x - spot[0]) < 3 for x in ([(bar.box[0] + bar.box[2]) / 2 for bar in row["foes"]] if rare.bar else [tag[0][0] for tag in row["tags"]])):
+                return {**row, "rare": ()}, ui
+            if not looks or t - looks[-1] > .05:
+                looks[:] = [*(looks if looks and t - looks[-1] <= .5 else ()), t]
+            return {**row, "rare": () if len(looks) <= blind[not rare.bar] else row["rare"]}, ui
+        field.port.scene = shy
+        one, port = field.play(run=False, alone=True, aloof=True, grand=True, minutes=1., count=mine, clear=lambda way, metres: True, watch=quiet())
+        one.fingers.rnd = random.Random(seed)
+        one.run()
+        self.assertTrue(field.hits, "普通的照打")
+        return [round(t - rare.shown, 2) for t, mob in field.hits if mob is rare]
+
     def test_a_bar_that_was_gone_is_looked_at_afresh(self):
         """锁着的那只在头顶、只看得到星，它的血条再露出来，对上了刚走出画面的另一条：以前借走人家看清过的五眼，只看一眼就挥刀。那只是特殊的，头几眼又正好没认出 SPECIAL，就挨了一刀。
-        几只、在哪、飞多高、什么时候冒出来都是随便摆的，这几种是老代码会打着它的。它每露出来一回，血条的头四眼、名牌的头两眼都认不出上面那一行。"""
-        for seed in (760,):
-            r = random.Random(seed)
-            mine, spots, flies, looks = r.randint(3, 6), [], {}, []
-            while len(spots) <= mine:
-                a, d = math.radians(r.uniform(-40, 40)), r.uniform(4, 14)
-                at = d * math.sin(a), d * math.cos(a)
-                spots += [at] * all(math.dist(at, one) > 1.8 for one in spots)
-            for k in range(mine + 1):
-                if r.random() < .5:
-                    flies[k] = lambda t, low=r.uniform(.2, 1.4), top=r.uniform(1.8, 4.), long=r.uniform(4, 14), off=r.uniform(0, 9): low + (top - low) * (.5 + .5 * math.sin((t + off) * 2 * math.pi / long))
-            field = Team(*((at, "嘟噜") for at in spots), blow=r.choice((100., 45., 25.)), jumps=r.random() < .8, flies=flies, dark=r.uniform(.45, .9), wakes=r.uniform(.2, 1.1))
-            field.TOP_M, field.names = 2.3, heads.Names(self.KINDS, self.KINDS, anyone=True)
-            rare, scene = field.mobs[-1], field.port.scene
-            rare.rare, rare.shown = True, r.uniform(2.5, 14.)
-            def shy(t):
-                row, ui = scene(t)
-                spot = field.seen(rare) if rare.hp > 0 else None
-                far = spot and math.dist(rare.at, field.at) > 10.           # 十米以外没有名牌
-                row = {**row, "tags": tuple(tag for tag in row["tags"] if not far or abs(tag[0][0] - spot[0]) > 3)}
-                if not spot or not any(abs(x - spot[0]) < 3 for x in ([(bar.box[0] + bar.box[2]) / 2 for bar in row["foes"]] if rare.bar else [tag[0][0] for tag in row["tags"]])):
-                    return {**row, "rare": ()}, ui
-                if not looks or t - looks[-1] > .05:
-                    looks[:] = [*(looks if looks and t - looks[-1] <= .5 else ()), t]
-                return {**row, "rare": () if len(looks) < (5 if rare.bar else 3) else row["rare"]}, ui
-            field.port.scene = shy
-            one, port = field.play(run=False, alone=True, aloof=True, grand=True, minutes=1., count=mine, clear=lambda way, metres: True, watch=quiet())
-            one.fingers.rnd = random.Random(seed)
-            end = one.run()
+        1413：普通的那条从画面最上边出去，不到半秒，特殊的正好在同一个地方露出来，也借走了（画面边上断开不到半秒也算断开，去掉这一条它就挨打）。"""
+        for seed in (760, 1413):
             with self.subTest(seed=seed):
-                self.assertEqual([], [round(t - rare.shown, 2) for t, mob in field.hits if mob is rare], end)
-                self.assertTrue(field.hits, "普通的照打")
+                self.assertEqual([], self.joined(seed))
+
+    def test_five_looks_are_not_enough(self):
+        """头上那一行一半机会认不出来，两千种摆法里有三种，血条看满五眼、六眼都没写着 SPECIAL，就挥了；另外五千种里还有七种。现在两次细看中间的画面也看，看满十八眼。"""
+        for seed in (760, 925, 940, 2501, 5587, 6052, 6320, 6352, 6362, 6420):
+            with self.subTest(seed=seed):
+                self.assertEqual([], self.joined(seed, .5))
+        for seed in (2, 925, 1372):         # 头十二张画面（半秒多）一直认不出来，后来才认得出
+            with self.subTest(blind=seed):
+                self.assertEqual([], self.joined(seed, (12, 2)))
+
+    def test_not_looked_at_enough_and_out_of_the_picture(self):
+        """还没看够几眼，它的血条就从画面上边出去了，人还在跟前：以前眼前没有「没看够的」，就接着挥。"""
+        for seed in (755, 1700):
+            with self.subTest(seed=seed):
+                self.assertEqual([], self.joined(seed, (12, 2)))
+
+    def test_a_line_out_of_the_picture_is_not_a_look(self):
+        """旁边那条血条一直看得到，头上那一行却在画面上边外面：等于一眼都没看过，不是「没写」。以前只管正要打的那一条，旁边的不管，照挥（个子高的走近了、飞着的、挨着人冒出来的都这样）。
+        隔得远的、那一行看得清的、早就看够了的，不碍事。"""
+        for y, size, seen, free in ((60, 30., 0, False), (60, 8., 0, True), (300, 30., 0, True), (60, 30., 20, True)):
+            one = play.Play(Desk(still_shown()), lookout=Watch(), reader=Eyes(), names=heads.Names(self.KINDS, self.KINDS, anyone=True))
+            one.healthy, bars = 3, lambda k: (foe(x=960, y=300, size=34., locked=True, star=(960, 410)), foe(x=1300, y=y if k >= seen else 120, size=size))
+            for k in range(seen + 25):
+                one.port.t = one.port.ui_at = one.seen_t = t = 105. + .125 * k
+                one._think(play.Shot(dict(foes=bars(k), star=None, tags=()), t, True), True, True)
+            with self.subTest(y=y, size=size, seen=seen):
+                self.assertEqual(free, one.free)
+        for seed, more in ((730, dict(tall=2.6)), (5276, dict(tall=2.6)), (5726, dict(tall=2.6)), (6276, dict(beside=True))):          # 认字全准，照样挨过刀的
+            with self.subTest(seed=seed):
+                self.assertEqual([], self.joined(seed, 1, **more))
+
+    def test_a_plate_does_not_borrow_looks_from_the_one_before(self):
+        """特殊的那只刚露出名牌，正好对上了不见了两秒半的、镜头一转挪走了的那一块：以前名字算认过、上面也算看过二十眼，当场就挥。3043：它一露面就顶着血条，对上了旁边普通的那块名牌，以前一眼都不用看。"""
+        for seed, fresh in ((393, True), (833, True), (3043, False)):
+            with self.subTest(seed=seed):
+                self.assertEqual([], self.joined(seed, fresh=fresh))
+
+    def test_seen_only_in_between_is_remembered(self):
+        """中间那一张上认出来了：当场松手，这条血条以后也不打（下一眼它可能让树枝整条挡住）。旁边那条照旧。"""
+        one = play.Play(Desk(still_shown()), lookout=Watch(), reader=Eyes(), names=heads.Names(self.KINDS, self.KINDS, anyone=True))
+        one.healthy, bars = 3, (foe(x=960, y=300, size=34.), foe(x=1300, y=300, size=34.))
+        for k in range(3):
+            one.port.t = one.port.ui_at = one.seen_t = t = 105. + .125 * k
+            one._think(play.Shot(dict(foes=bars, star=None, tags=()), t, True), True, True)
+        one._go("forward")
+        self.assertTrue(one.port.held)
+        one._peep(dict(foes=bars, rare=(1300,)), t + .055)
+        self.assertEqual(({}, [(960, False), (1300, True)]), (one.port.held, sorted((round(row.x), row.rare) for row in one.tally.rows)))
+
+    def test_the_pictures_in_between_are_looked_at_too(self):
+        """两次细看中间还有一张画面。新冒出来的那条，SPECIAL 只在中间那几张上认得出来：也要停手。"""
+        for between in (True, False):
+            field, slow = Meadow(((0, 8), "嘟噜"), ((-2, 9), "嘟噜"), jumps=True), []
+            field.names = heads.Names(self.KINDS, self.KINDS, anyone=True)
+            rare = field.mobs[1]
+            rare.rare, rare.shown, rare.bar = True, 4., True
+            one, port = field.play(run=False, minutes=.4, alone=True, count=2, watch=quiet())
+            think, look = one._think, one.reader.special
+            one._think = lambda *some: (slow.append(1), think(*some), slow.clear())
+            one.reader.special = lambda frame, foe: look(frame, foe) if between and not slow and not isinstance(foe, Tag) else None
+            end = one.run()
+            with self.subTest(between=between):
+                self.assertEqual(between, not [mob for _, mob in field.hits if mob is rare])
+                self.assertEqual(between, end.why == "special")
 
     def test_half_of_a_rare_name_is_never_let_through(self):
         """「异色」两个字老是认错一个，SPECIAL 那行又被挡着：花多久也不能照资料放行。它被惊动了、换成血条，也一样不打。"""
@@ -4172,6 +4655,114 @@ class StarTests(unittest.TestCase):
     @staticmethod
     def every(start, stop, step=.125):
         return [round(start + step * k, 3) for k in range(math.ceil((stop - start) / step))]
+
+    # 主人 12-23 晚上三趟里数错的几截：(怎么错的, 该数几只, 哪几秒挥了刀, ((哪一秒, 转了几度；空的是按锁定), …), ((哪一秒, 血条, 星, 刚看到的名牌…), …))。
+    # 血条是 (哪种, 剩几成血, 在镜头哪边, 圆标多大, 锁没锁着, 在第几行)；第几行记录里没有，照刚才那块名牌写的
+    TRIPS = (
+        ("一条血跟着星走到了新的一只身上", 2, (2.21, 2.61, 3.1, 3.45, 3.86, 4.2, 4.58), (), (
+            (1.05, (), (1166, 608)), (1.23, (), (1121, 599)), (1.35, (("小怪", 56.5, 14, 28.9, 1, 340), ), None), (1.48, (("小怪", 56.3, 12, 30.0, 1, 340), ), None),
+            (1.62, (("小怪", 45.4, 11, 30.9, 1, 340), ), None), (1.76, (("小怪", 30.6, 8, 25.1, 1, 340), ), None), (1.88, (("小怪", 29.5, 10, 24.7, 0, 340), ), None),
+            (2.01, (("小怪", 30.5, 11, 25.7, 1, 340), ), None), (2.13, (), None), (2.26, (), None, (1312, 410)), (2.45, (), (1198, 559), (1198, 416)), (2.54, (), (1200, 551)),
+            (2.66, (), (1204, 557), (1202, 410)), (2.82, (), (1209, 569), (1207, 414)), (2.93, (), None, (1207, 424)), (3.04, (), (1217, 583), (1214, 421)),
+            (3.21, (), (1205, 575), (1212, 405)), (3.3, (), (1201, 568)), (3.42, (), (1193, 521), (1201, 395)), (3.61, (), (1197, 523), (1193, 344)), (3.66, (), None),
+            (3.79, (), (1178, 626)), (3.92, (("小怪", 44.8, 13, 22.3, 1, 364), ), None), (4.04, (("小怪", 44.8, 12, 22.3, 1, 364), ), None), (4.16, (("小怪", 40.1, 10, 23.9, 1, 364), ), None),
+            (4.29, (("小怪", 26.6, 9, 24.9, 1, 364), ), None), (4.42, (("小怪", 25.7, 11, 24.2, 1, 340), ), None), (4.54, (), (1135, 654)), (4.66, (), None), (4.85, (), None), (4.94, (), None),
+            (5.07, (), None), (5.21, (), None), (5.32, (), None), (5.44, (), None), (5.58, (), None), (5.73, (), None), (5.9, (), None), (6.01, (), None), (6.13, (), None),)),
+        ("刚倒的那只又活了", 2, (1.13, 1.54, 6.66, 7.35), ((4.43, 110), (4.66, None), (9.24, 72)), (
+            (1.05, (), (815, 407), (812, 225)), (1.17, (), None, (801, 219)), (1.3, (), (803, 417), (795, 220)), (1.49, (), (792, 375), (789, 239)), (1.62, (), (791, 331), (780, 129)),
+            (1.74, (), None), (1.89, (), (819, 388)), (2.02, (), (820, 318)), (2.14, (), (856, 288)), (2.27, (), None), (2.39, (), None), (2.58, (), None), (2.67, (), None),
+            (2.8, (), None), (2.96, (), None), (3.05, (), None), (3.17, (), None), (3.34, (), None), (3.43, (), None), (3.56, (), None), (3.75, (), None), (3.86, (), None),
+            (3.99, (), None), (4.11, (), None), (4.24, (), None), (4.5, (), None), (4.61, (), None, (982, 148)), (4.74, (), None, (978, 146)), (4.9, (), None, (982, 154)),
+            (4.99, (), None, (987, 177)), (5.12, (), (996, 309), (992, 192)), (5.3, (), (1003, 303), (997, 188)), (5.39, (), (1007, 299), (1005, 171)), (5.52, (), (1015, 301), (1012, 167)),
+            (5.68, (), (1025, 322), (1021, 175)), (5.81, (), (1033, 344), (1029, 191)), (5.93, (), (1040, 357), (1039, 204)), (6.11, (), (1054, 355), (1045, 199)),
+            (6.24, (), (1067, 351), (1059, 184)), (6.36, (), (1063, 378), (1064, 185)), (6.49, (), (1070, 390), (1068, 195)), (6.61, (), (1074, 391), (1075, 190)),
+            (6.71, (), (1075, 396), (1075, 191)), (6.86, (), (1141, 381), (1114, 173)), (6.96, (), (1182, 413)), (7.08, (), (1177, 329)), (7.27, (), (1190, 308)), (7.39, (), None),
+            (7.52, (), None), (7.64, (("小怪", 4.7, 9, 31.8, 0, 193), ), None), (7.77, (("小怪", 4.9, 13, 30.4, 1, 340), ), None), (7.9, (), (1121, 336)), (8.03, (), None), (8.15, (), None),
+            (8.27, (), None), (8.42, (), None), (8.55, (), None), (8.67, (), None), (8.8, (), None), (8.93, (), None), (9.05, (), None), (9.31, (), None), (9.42, (), None),)),
+        ("一条记成两条", 0, (2.04, 3.41, 4.25, 4.66, 5.07, 5.85), (), (
+            (1.08, (("精英", 93.8, 2, 53.1, 1, 340), ), None), (1.21, (("精英", 93.5, 13, 56.1, 0, 340), ), None), (1.34, (("精英", 95.6, 14, 55.5, 0, 340), ), None),
+            (1.46, (("小怪", 89.2, 34, 64.9, 0, 340), ), None), (1.59, (("精英", 90.6, 25, 29.4, 1, 340), ("小怪", 100.0, 40, 14.1, 0, 340)), None),
+            (1.73, (("精英", 90.5, 16, 24.6, 1, 340), ("小怪", 63.1, 26, 18.0, 0, 340), ("小怪", 10.5, 24, 15.4, 0, 340), ("小怪", 100.0, 21, 10.7, 0, 340)), None),
+            (1.84, (("精英", 85.7, 15, 23.5, 1, 340), ("小怪", 88.9, 21, 14.6, 0, 340), ("小怪", 63.5, 17, 10.0, 0, 340)), None),
+            (1.96, (("精英", 53.9, 14, 22.3, 1, 340), ("小怪", 52.7, 16, 10.0, 0, 340)), None), (2.09, (("精英", 85.8, 14, 21.6, 1, 340), ("小怪", 83.8, 16, 10.0, 0, 340)), None),
+            (2.21, (("精英", 84.4, 13, 20.9, 0, 340), ), None), (2.35, (("精英", 85.0, 6, 21.8, 1, 340), ), None, (1183, 425)),
+            (2.47, (("精英", 84.2, 5, 27.0, 1, 340), ("小怪", 100.0, 13, 13.0, 0, 445)), None),
+            (2.59, (("精英", 84.2, 7, 29.0, 1, 340), ("小怪", 90.4, 15, 14.1, 0, 445), ("小怪", 80.8, 12, 10.5, 0, 445)), None),
+            (2.71, (("精英", 84.3, 8, 29.3, 1, 445), ("小怪", 81.8, 12, 10.4, 0, 445)), None),
+            (2.87, (("精英", 82.2, 9, 29.2, 0, 445), ("小怪", 86.5, 15, 14.1, 0, 445), ("小怪", 80.8, 11, 10.5, 0, 445)), None),
+            (2.99, (("精英", 82.0, 10, 28.9, 1, 445), ("小怪", 82.1, 11, 10.5, 0, 445)), None), (3.24, (("精英", 82.1, 11, 28.6, 1, 445), ("精英", 61.2, 11, 10.5, 0, 445)), None),
+            (3.32, (("精英", 82.0, 12, 28.4, 1, 340), ("精英", 46.9, 11, 10.0, 0, 340)), None), (3.43, (("精英", 81.8, 13, 28.1, 1, 340), ("小怪", 77.4, 10, 10.9, 0, 340)), None),
+            (3.56, (("精英", 82.1, 14, 27.9, 1, 340), ("小怪", 15.2, 14, 14.2, 0, 340)), None), (3.69, (("精英", 81.9, 10, 28.2, 1, 340), ("小怪", 80.8, 7, 10.5, 0, 340)), None),
+            (3.81, (("精英", 82.1, 9, 29.6, 1, 340), ("小怪", 83.3, 6, 10.5, 0, 340)), None),
+            (3.94, (("小怪", 26.1, 10, 15.0, 1, 340), ("精英", 81.9, 10, 29.9, 0, 340), ("小怪", 87.8, 6, 10.0, 0, 340)), None), (4.08, (("精英", 82.7, 12, 29.5, 1, 340), ), None),
+            (4.18, (("精英", 80.1, 13, 29.3, 1, 340), ("小怪", 70.3, 10, 15.0, 0, 340), ("小怪", 81.2, 5, 10.8, 0, 340)), None),
+            (4.31, (("精英", 80.2, 14, 28.9, 1, 340), ("小怪", 34.2, 9, 15.0, 0, 340), ("小怪", 82.3, 5, 10.7, 0, 340)), None),
+            (4.5, (("精英", 81.1, 15, 29.7, 1, 340), ("小怪", 75.9, 8, 15.7, 0, 340), ("小怪", 86.1, 4, 10.7, 0, 340)), None),
+            (4.62, (("精英", 79.4, 11, 30.7, 1, 340), ("小怪", 75.4, 3, 15.9, 0, 340), ("小怪", 81.9, -1, 11.2, 0, 340)), None),
+            (4.75, (("精英", 79.3, 11, 31.5, 1, 340), ("小怪", 100.0, 0, 18.5, 0, 340)), None),
+            (4.88, (("精英", 80.0, 12, 31.1, 1, 340), ("小怪", 75.8, 2, 16.2, 0, 340), ("小怪", 80.5, -2, 11.8, 0, 340)), None),
+            (5.0, (("精英", 78.5, 11, 30.9, 1, 340), ("小怪", 77.5, 0, 16.2, 0, 340), ("小怪", 80.5, -3, 11.8, 0, 340)), None),
+            (5.12, (("精英", 77.7, 11, 31.1, 1, 340), ("小怪", 74.8, 0, 16.8, 0, 340), ("小怪", 82.6, -4, 11.6, 0, 340)), None),
+            (5.26, (("精英", 78.0, 11, 31.0, 1, 340), ("小怪", 75.8, -1, 16.8, 0, 340), ("小怪", 81.6, -5, 11.8, 0, 340)), None),
+            (5.37, (("精英", 74.0, 11, 31.0, 1, 340), ("小怪", 75.8, -2, 16.8, 0, 340), ("小怪", 81.8, -6, 11.9, 0, 340)), None),
+            (5.5, (("精英", 74.5, 11, 30.8, 0, 340), ("小怪", 76.2, -3, 17.0, 0, 340), ("小怪", 81.8, -7, 11.9, 0, 340)), None),
+            (5.64, (("精英", 73.7, 12, 30.3, 1, 340), ("小怪", 75.2, -3, 17.4, 0, 340), ("小怪", 81.8, -7, 11.9, 0, 340)), None),
+            (5.76, (("精英", 71.2, 16, 30.5, 1, 340), ("小怪", 76.0, -2, 17.4, 0, 340), ("小怪", 81.1, -7, 12.2, 0, 340)), None),
+            (5.87, (("精英", 71.8, 17, 29.3, 1, 340), ("小怪", 75.2, -5, 18.5, 0, 340)), None), (6.03, (("精英", 13.6, 17, 25.5, 1, 340), ("小怪", 77.0, -8, 18.2, 0, 340)), None, (719, 523)),
+            (6.12, (("精英", 76.2, 14, 23.6, 1, 340), ("小怪", 81.0, -23, 14.2, 0, 340)), None),
+            (6.25, (("精英", 70.4, 15, 24.5, 1, 340), ("小怪", 75.9, -13, 18.5, 0, 543), ("小怪", 82.1, -26, 14.3, 0, 340)), None),
+            (6.37, (("精英", 71.4, 14, 23.6, 1, 340), ("小怪", 76.4, -15, 18.9, 0, 543), ("小怪", 81.4, -28, 15.3, 0, 340)), None),
+            (6.5, (("精英", 66.7, 10, 25.1, 1, 340), ("小怪", 12.5, -16, 20.5, 0, 543), ("小怪", 81.4, -30, 15.9, 0, 340)), None),)),
+        ("转出了画面", 0, (1.18,), (), (
+            (1.01, (("精英", 50.2, -14, 30.9, 1, 340), ("小怪", 100.0, -27, 19.5, 0, 340)), None), (1.12, (("小怪", 100.0, -27, 19.6, 0, 340), ), (711, 247)),
+            (1.25, (("小怪", 100.0, -24, 19.5, 0, 340), ), (747, 194)), (1.37, (("小怪", 100.0, -25, 19.6, 0, 340), ), (755, 176)), (1.5, (("小怪", 100.0, -26, 19.2, 0, 340), ), (764, 156)),
+            (1.63, (("小怪", 86.8, -24, 19.5, 0, 340), ), (800, 143)), (1.75, (("小怪", 65.0, -22, 19.3, 0, 340), ), (853, 127)), (1.9, (("小怪", 43.5, -17, 15.5, 0, 340), ), (895, 200)),
+            (2.03, (("小怪", 65.0, -18, 15.8, 0, 340), ), (905, 170)), (2.15, (("小怪", 65.1, -19, 17.4, 0, 340), ), (981, 212)), (2.28, (("小怪", 64.7, -23, 20.3, 0, 340), ), (1283, 289)),
+            (2.4, (("精英", 30.1, 24, 25.1, 0, 340), ), (1526, 302)), (2.53, (("精英", 30.3, 16, 16.8, 1, 340), ), None), (2.65, (("精英", 30.4, 15, 15.1, 1, 340), ), None),
+            (2.78, (("精英", 30.4, 15, 13.8, 1, 340), ), None), (2.9, (("精英", 30.2, 15, 13.2, 1, 340), ), None), (3.06, (("精英", 30.5, 15, 13.1, 1, 340), ), None),
+            (3.15, (("精英", 30.3, 15, 13.5, 1, 340), ), None), (3.29, (("精英", 29.9, 15, 14.0, 1, 340), ), None), (3.47, (("精英", 30.1, 15, 14.9, 1, 340), ), None),
+            (3.56, (("精英", 30.3, 15, 15.8, 1, 340), ), None), (3.68, (("精英", 30.5, 15, 16.7, 1, 340), ), None), (3.86, (("精英", 30.3, 15, 17.9, 1, 340), ), None),
+            (3.96, (("精英", 29.9, 15, 18.8, 1, 340), ), None),)),
+        ("只看到一眼的", 0, (3.7, 4.17), ((6.42, -72), (7.17, -72), (7.56, 13), (7.95, None)), (
+            (1.0, (), (1028, 240), (1035, 137), (438, 263)), (1.12, (), (1025, 250), (1025, 137), (427, 241)), (1.22, (), (1021, 269)), (1.5, (), (1017, 284), (1021, 163)),
+            (1.53, (), (1015, 276), (1015, 169)), (1.6, (), (1013, 266)), (1.94, (), (1005, 267), (1006, 151), (338, 245)), (1.99, (), (1007, 283)), (2.1, (), (1006, 300), (1006, 176)),
+            (2.33, (), (1004, 307), (1004, 187)), (2.4, (), (1002, 302), (1002, 182)), (2.54, (), (1001, 299)), (2.76, (), (999, 303), (1000, 167)), (2.87, (), None, (997, 172)),
+            (3.07, (), (992, 352), (993, 195)), (3.19, (), (986, 357), (987, 197)), (3.35, (), (981, 351)), (3.42, (), (977, 357), (983, 171)), (3.6, (), (968, 389), (974, 162)),
+            (3.72, (), (944, 433), (954, 181)), (3.83, (), (927, 448)), (4.0, (), (905, 423)), (4.09, (), (917, 355)), (4.2, (), (914, 313)), (4.4, (), (920, 309)), (4.55, (), (916, 422)),
+            (4.75, (), (929, 348)), (4.87, (), (918, 333)), (5.0, (("小怪", 4.3, -3, 28.1, 0, 190), ), None), (5.32, (), None), (5.7, (), None), (5.85, (), None), (5.92, (), None),
+            (6.02, (), None), (6.19, (), None), (6.47, (), None), (6.61, (), None), (6.91, (), None), (7.32, (), None), (7.39, (), None, (1248, 307)), (7.87, (), None, (1090, 299)),
+            (7.98, (), None),)),
+    )
+
+    def test_counts_real_trips_right(self):
+        """头两截以前各少一只：倒了一只，血条跟着星走到了刚露出名牌的那只身上；前面倒的那只，让后来盯上的这只顶出来的血条「改了回来」。
+        中间两截以前凭空多出来：一条血条忽大忽小记成了两条，没了一条；还剩六成多血的，镜头一转出了画面。最后一截只看到过一眼血条，还是不数，等有了更准的凭据再说。"""
+        for why, kills, blows, turns, looks in self.TRIPS:
+            one, most = self.begin(names=None, alone=True, aloof=True, grand=True), [0]
+            one.heads.names = heads.Names(("小夜蝠",), ("小夜蝠",), anyone=True)
+            for t, *what in sorted((*((t, "刀") for t in blows), *((t, "转", way) for t, way in turns), *((t, "看", *row) for t, *row in looks)), key=lambda row: row[0]):
+                now = 100. + t
+                if what[0] == "刀" or what[1] is None and what[0] == "转":
+                    one.fingers.last["attack" if what[0] == "刀" else "target"], one.fingers.count = now, one.fingers.count + 1
+                elif what[0] == "转":
+                    one.heads.turning(now - .1)
+                    one.heads.turned(what[1], now)
+                    one.tally.turned(what[1])
+                else:
+                    _, foes, star, *tags = what
+                    x = lambda side: 960 + 960 * math.tan(math.radians(side))
+                    bars = foes and [foe(size=size, x=x(side), hp=hp, kind=kind, locked=bool(locked), y=y, star=(x(side), y + 150) if locked else None) for kind, hp, side, size, locked, y in foes]
+                    most.append(self.looks((t, bars or (), star, *((at, "小夜蝠") for at in tags))))
+            with self.subTest(why):
+                self.assertEqual((kills, sorted(most)), (one.tally.kills, most), "数过的不能又改回去")
+
+    def test_a_kill_not_counted_for_a_twin_is_written_down(self):
+        """因为眼前有一条血一样多的才没数的，记一笔，只记一回：实机照左边的掉落对，对不上就把这一条去掉。"""
+        one, notes = self.begin(names=None, alone=True, aloof=True, grand=True), []
+        one.diary = SimpleNamespace(row=lambda **row: notes.append(row.get("alike")), clip=lambda *some: None)
+        one.tally.alike.append(30)
+        self.looks((1., (foe(x=900),), None), (1.12, (foe(x=900),), None))
+        self.assertEqual([[30]], [said for said in notes if said])
 
     def test_a_flash_two_looks_long_is_still_a_flash(self):
         """两眼隔得长一点，盖住两眼就是四成五：星灭了多久从头一眼没看到它算起，不从最后一次看到它算。血条看得到的、血条出了画面只剩星的、刚从名牌换成血条的，都一样。"""

@@ -216,7 +216,7 @@ class ConsentTests(Queue):
         self.assertFalse(share.agreed())
         consent.agree("upload_found")
         self.assertTrue(share.agreed())
-        with patch.dict(consent.KINDS, upload_found=2):
+        with patch.dict(consent.KINDS, upload_found=consent.KINDS["upload_found"] + 1):
             self.assertFalse(share.agreed(), "说明改过，要重新问")
         consent.withdraw("upload_found")
         self.assertFalse(share.agreed())
@@ -665,11 +665,17 @@ class MineTests(Queue):
 
 class OffTests(Case):
     def test_only_the_owners_address_in_the_code(self):
-        """只有主人自己的那一个网址，加密的。12-23 部署好填上的。"""
-        self.assertIn(cloud.ADDRESS, ("", ""))         # 空的：这一版不带「参加大家的统计」（主人 2026-12-23，头一个测试版）
+        """只有主人自己的那一个网址，加密的。1.1.2 起公开版也开着：打包时把它清空了，这里会红（主人 2026-12-24）。"""
+        self.assertEqual("https://stats.kacarl.com", cloud.ADDRESS)
         text = (ROOT / "src/kibo/stats_cloud.py").read_text("utf-8")
-        self.assertNotRegex(text.replace(cloud.ADDRESS or "\0", "", 1), r"https?://(?!127\.0\.0\.1)[\w-]+\.\w")
+        self.assertNotRegex(text.replace(cloud.ADDRESS, "", 1), r"https?://(?!127\.0\.0\.1)[\w-]+\.\w")
         self.assertNotRegex(text, "workers.dev")
+
+    def test_where_to_look_at_the_chart(self):
+        """给所有人看的网页，就是那个网址的首页。网址空着就没有。"""
+        self.assertEqual("https://stats.kacarl.com/", cloud.chart())
+        with patch.object(cloud, "ADDRESS", ""):
+            self.assertEqual("", cloud.chart())
 
     def test_only_one_way_out(self):
         """会往外发的只有 web 一个函数，本机统计和装包那一半碰不到网络。"""
@@ -870,6 +876,26 @@ class SummaryTests(Case):
                 self.assertIsNone(cloud.read_summary(wrong, "1"))
 
 
+    def test_whole_is_what_the_page_says(self):
+        """网页最上面的总数是一片一片加起来的。软件说的也得是那两个数，不能只加单独给出来的几处。"""
+        rows, tiles = ((101, 40, 2, {"异色": 2}, .01, .1), (102, 30, 0, {}, 0, .1)), {"xysg": [[34, 90, 3, {"异色": 3}, .01, .1], [54, 25, 0, {}, 0, .1]], "fls": [[11, 20, 1, {}, 0, .2]]}
+        self.assertEqual((135, 4), cloud.read_summary(json.dumps(summary(*rows, areas=tiles)), "1")["whole"])
+        for older in ({}, {"areas": {}}):
+            self.assertEqual((70, 2), cloud.read_summary(json.dumps(summary(*rows, **older)), "1")["whole"], "没有一片一片的，网页也是把几处加起来")
+        for wrong in ([], {"xysg": [[34, "90", 3, {}, 0, 0]]}, {"xysg": [[34, 90, -3, {}, 0, 0]]}, {"xysg": [[34, 90]]}, {"xysg": [[34, 90, 3, {"<b>": 1}, 0, 0]]}):
+            with self.subTest(wrong):
+                self.assertIsNone(cloud.read_summary(json.dumps(summary(*rows, areas=wrong)), "1"))
+
+    def test_the_chance_of_one_look(self):
+        low, high = cloud.odds(900, 20)
+        self.assertAlmostEqual(cloud.edge(20, -1.96) / 900, low)
+        self.assertAlmostEqual(cloud.edge(21, 1.96) / 900, high)
+        self.assertTrue(low < 20 / 900 < high)
+        self.assertEqual(1, cloud.odds(1, 1)[1], "不会超过每次都出")
+        self.assertEqual(0, cloud.odds(40, 0)[0])
+        self.assertEqual(["不到 0.01%", "0.012%", "0.5%", "1.3%", "10%", "57%"], [cloud.percent(one) for one in (.00001, .000123, .005, .0125001, .0996, .567)])
+
+
 class AskTests(Queue):
     def test_everyone_only_after_a_yes(self):
         text = json.dumps(summary((101, 40, 2, {}, 0, 0)))
@@ -897,6 +923,7 @@ class RealTableTests(unittest.TestCase):
         days = [Day("2026-12-21", region, dict.fromkeys(snap.table_for(region).ids.tolist(), SURE), {}) for region in regions]
         got = cloud.pack(stats.observations(days), ID)
         self.assertLess(len(cloud.wire(got).encode()), cloud.BODY / 3)
+        self.assertLess(max(len(one["looked"]) for one in got["maps"].values()), cloud.POINTS * .8, "快到上限了：超过的话整包都不发，两边的 POINTS、BODY 要一起放宽")
         names = {name for region in regions for row in snap.table_for(region).rows for name, _share in row["kibo"]}
         self.assertLessEqual(names, cloud._split().keys() or names, "每种奇波都要查得到类型各占多少")
         full = cloud.estimate(cloud.mine(days), "奇波")

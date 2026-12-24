@@ -4,7 +4,7 @@ import unittest
 from contextlib import chdir
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 from tests.qt_pixels import canvas_color
 
@@ -568,15 +568,16 @@ class SweptAndMarkTests(unittest.TestCase):
     def test_tabs_fit_the_side_panel(self):
         tab = self.tab
         self.fly()
+        tab.chests.choose(on=True)                                   # 画着宝箱的时候最多，五个
         tab._open_swept()
         self.app.processEvents()
         buttons = tab.panel_tabs.buttons()
-        self.assertEqual(["找点位", "图层", "看过多少", "画线"], [b.text() for b in buttons])
+        self.assertEqual(["找点位", "图层", "宝箱", "看过多少", "画线"], [b.text() for b in buttons])
         for button in buttons:
             self.assertGreaterEqual(button.width(), button.sizeHint().width())
         self.assertTrue(tab.layers.rect().contains(tab.swept_panel.mapTo(tab.layers, tab.swept_panel.rect().bottomRight())))
         self.assertEqual(0, tab.verticalScrollBar().maximum())       # 清单再长也在自己里面滚，不把整页撑出滚动条
-        self.assertLess(tab.swept_panel.heightForWidth(276), 330)
+        self.assertLess(tab.swept_panel.heightForWidth(322), 330)
 
     def test_a_broken_layer_never_holds_up_positioning(self):
         """换图时顺便刷新图层；它出错也不能连累后面的事：同一串里还要开取定位的定时器。"""
@@ -616,6 +617,33 @@ class SweptAndMarkTests(unittest.TestCase):
         self.assertEqual((4200., 4096.), canvas.center)
         kept = self.marks.marks()[0]
         self.assertEqual((mark["x"], mark["y"]), (kept["x"], kept["y"]))        # 原始位置一个没改
+
+    def test_told_ones_fade_and_come_back(self):
+        """图上点那只，也能说抓到了、去了没有；标过的变淡，还点得到，改得回来。"""
+        tab, canvas = self.tab, self.tab.canvas
+        self.snap = dict(id=7, x=4200., y=4096., ground=1., sure=.97, kibo=[["铃兰兔", .62]])
+        mark = self.see(4096., 4096.)
+        tab.swept_switch.setChecked(False)
+        canvas.center, canvas.zoom, canvas.follow = (4148., 4096.), 1., False
+        light = lambda: canvas.grab().toImage().pixelColor(round(canvas.width() / 2 + 52), round(canvas.height() / 2) + 11).lightness()
+        bright = light()
+        for words, how in (("抓到了", "caught"), ("改回还在", ""), ("去了没有", "away"), ("改回还在", "")):
+            rows = {}
+            with patch.object(self.ui, "QMenu") as menu:
+                menu.return_value.addAction.side_effect = lambda text: rows.setdefault(text, Mock())
+                menu.return_value.exec.side_effect = lambda _at: rows[words]
+                self.press(52)
+            self.assertEqual(how == "", "已经抓到了" in rows or "你标的去了没有" in rows, "要改回来的，菜单里写着怎么样了")
+            tab._refresh_marks()
+            self.assertEqual("今日特殊奇波 1 只" + ("，还在 0 只" if how else ""), tab.summary.text())
+            (self.assertLess if how else self.assertEqual)(light(), bright)
+        self.assertEqual([mark["id"]], [one["id"] for one in self.marks.marks()])
+        self.snap = {}
+        self.see(6000., 4096.)
+        self.marks.say(mark["id"], "away")
+        for _ in range(2):
+            tab.summary.clicked.emit()
+            self.assertGreater(canvas.center[0], 5900, "一只一只看过去的，只看还在的")
 
     def press(self, dx):
         from PySide6.QtCore import QEvent, QPointF, Qt
@@ -687,7 +715,7 @@ class LineTests(unittest.TestCase):
         self.enterContext(chdir(self.folder))
         self.ui, self.app, self.drafts = ui, QApplication.instance() or QApplication([]), Drafts()
         self.options = dict(bosses=((400, 512, 40, "巨兽"),))
-        self.enterContext(patch.object(line_route, "open_map", lambda region: named(region, **self.options)))
+        self.enterContext(patch.object(line_route, "open_map", lambda region, *_: named(region, **self.options)))
         self.fly = self.enterContext(patch.object(line_layer.actions, "fly_line", return_value=""))
         self.enterContext(patch.object(line_layer.LineLayer, "_busy", staticmethod(lambda: "")))
         self.enterContext(patch.object(ui, "drafts", self.drafts))
@@ -854,13 +882,32 @@ class LineTests(unittest.TestCase):
         tab._see_line(kept)
         self.assertIsNone(tab.line.saved)
 
+    def test_lines_brought_to_the_other_map_are_one_click_away(self):
+        """导进来的全在另一张图：点一下就换过去，头一条整个露出来。只换看的图，不去动定位。"""
+        from src.kibo import line_route, line_store
+        from tests.test_line_route import P
+        from tests.test_line_store import named
+        tab, canvas = self.tab, self.tab.canvas
+        points = P(150, 512), P(650, 512)
+        tab._open_page(3)
+        kept = line_store.save_all(tab.line.folder, [line_store.Line(line_route.from_line(named("fls"), points), points, name="去城里")])
+        tab.line_panel._brought(kept)
+        tab.service.set_region.reset_mock()
+        tab.line_panel.door.clicked.emit()
+        self.app.processEvents()
+        self.assertEqual(("fls", "fls", "去城里"), (canvas.region, tab.region_box.currentData(), tab.line.saved.name))
+        for point in points:
+            self.assertTrue(canvas.rect().contains(canvas._screen(*point).toPoint()))
+        self.assertIn("点一条就能看", tab.line_panel.said.text())
+        tab.service.set_region.assert_not_called()
+
     def test_a_saved_area_is_shown_with_its_frame(self):
         from src.kibo import line_route
         from src.kibo.line_store import Line
         from tests.test_line_route import P
         from tests.test_line_store import named
         tab, canvas = self.tab, self.tab.canvas
-        w = named(targets=((500, 500),))
+        w = named(targets=((600, 500),))                     # (500, 500) 正好落在真新芽的一块空气墙里，看不到
         kept = tab.line.save(Line(line_route.over_targets(w, w.targets), box=(*P(150, 200), *P(850, 900))), "一片")
         canvas.center, canvas.zoom = (100., 100.), 1.
         tab.line_panel.chosen.emit(kept)

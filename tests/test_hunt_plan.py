@@ -862,6 +862,18 @@ class GroundTests(unittest.TestCase):
         self.assertIsNone(hp.landing(flat, stands, here=(15., 3.), shut=lambda x, z: True)[0])
         self.assertIsNone(hp.landing(self.land(lambda x, z: np.where(x > 8., 30., 20.)), stands, here=(15., 3.))[0], "隔着坎")
 
+    def test_closer_than_usual(self):
+        """抓特殊奇波要落得近：二十一米外看不清它旁边挨没挨着别的。不说多近的，和原来一样。"""
+        flat, stands = self.land(lambda x, z: x * 0. + 10.), ((0., 0., 10.),)
+        self.assertEqual(hp.landing(flat, stands), hp.landing(flat, stands, near=hp.LAND_NEAR_M, far=hp.LAND_FAR_M))
+        others = [(14. * math.sin(math.radians(a)), 14. * math.cos(math.radians(a)), 10.) for a in range(0, 360, 60)]
+        for near, far in ((12., 20.), (16., 20.), (22., 25.)):
+            for rest in ((), others):
+                place, _ = hp.landing(flat, stands, near=near, far=far, others=rest)
+                with self.subTest(near=near, far=far, others=len(rest)):
+                    self.assertTrue(near <= math.dist(place, (0., 0.)) <= far, place)
+        self.assertEqual((None, math.inf), hp.landing(flat, stands, near=12., far=20., shut=lambda x, z: math.hypot(x, z) < 21.), "近处都不许落，不会放宽到远处")
+
     def test_steep_everywhere_is_reported_not_hidden(self):
         s = hp.with_ground([spot("a")], self.land(lambda x, z: x * 1.2))[0]
         self.assertGreater(s.rough, hp.ROUGH_M)

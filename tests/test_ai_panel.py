@@ -1658,6 +1658,9 @@ class NodTests(Doors):
 
     def test_long_words_do_not_fill_the_card(self):
         self.assertEqual("长" * 60 + "，30 分钟", self.a._given(NS(tool="hunt_species", args={"name": "长" * 300, "minutes": 30})))
+        for who, said in ((0, ""), (2, "，2 号位"), (2., "，2 号位")):           # 有的模型填的是带小数点的
+            self.assertEqual("水灵仔，新芽山谷，60 分钟" + said, self.a._given(NS(tool="hunt_species", args={"name": "水灵仔", "region": "新芽山谷", "minutes": 60., "who": who})))
+        self.assertEqual("水灵仔，1.5 分钟", self.a._given(NS(tool="hunt_species", args={"name": "水灵仔", "minutes": 1.5})))
 
     def test_cards_that_just_moved_up_do_not_take_the_tap(self):
         body = self.panel("nods", 420, 600)

@@ -1,5 +1,6 @@
 """看门狗：没有进展时只触发一次，暂停不计时。"""
 
+import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
@@ -114,6 +115,70 @@ class StallWatchTest(unittest.TestCase):
         self.now = 360
         self.assertFalse(watch.start().check())
         self.assertFalse(watch._thread.is_alive())
+
+    def test_sleep_is_not_a_stall_and_the_count_starts_over(self):
+        """电脑睡了 8 小时，看门狗比跑图先醒：不能说成 8 小时没有进展。醒来以后真没动静，照样停。"""
+        watch = self.make()
+        for self.now in (5, 10):
+            self.assertFalse(watch.tick())
+        self.now = woke = 10 + 8 * 3600
+        with self.assertLogs("src.kibo.stall_watch", level="WARNING") as logs:
+            self.assertFalse(watch.tick())
+        self.assertIn("电脑刚才停了 480 分钟，重新开始计时", logs.output[0])
+        for step in range(5, 180, 5):
+            self.now = woke + step
+            self.assertFalse(watch.tick())
+        self.now = woke + 180
+        self.assertTrue(watch.tick())
+        self.assertEqual(([180], "任务线程没有响应"), (self.hits, watch.reason))
+
+    def test_sleep_while_flying_does_not_count_as_no_movement(self):
+        """正往前飞着睡过去。跑图先醒、报过平安，人还在原地，也不能怪它没动。醒来以后真的不动，照样停。"""
+        watch = self.make()
+        watch.travel("fls", 10, 8, .25)
+        self.now = woke = 8 * 3600
+        watch.travel("fls", 10, 8, .25)
+        with self.assertLogs("src.kibo.stall_watch", level="WARNING"):
+            self.assertFalse(watch.tick())
+        for step in range(5, 185, 5):
+            self.now = woke + step
+            watch.travel("fls", 10, 8, .25)
+            self.assertFalse(watch.tick())
+        self.now = woke + 185
+        self.assertTrue(watch.tick())
+        self.assertEqual(([180], "持续前进但未确认位移"), (self.hits, watch.reason))
+
+    def test_ordinary_checks_never_restart_the_count(self):
+        """平时 5 秒一次、偶尔慢到二十几秒，都不算电脑停过，180 秒照停，也不记那句话。"""
+        for gap in (5, 29):
+            with self.subTest(gap=gap):
+                watch = self.make()
+                with self.assertNoLogs("src.kibo.stall_watch"):
+                    while not watch.tick():
+                        self.now += gap
+                        self.assertLess(self.now, 180 + gap)
+                self.assertEqual([self.now], self.hits)
+
+    def test_a_short_stop_is_told_in_seconds(self):
+        watch = self.make()
+        self.now = 40
+        with self.assertLogs("src.kibo.stall_watch", level="WARNING") as logs:
+            self.assertFalse(watch.tick())
+        self.assertIn("停了 40 秒", logs.output[0])
+
+    def test_the_running_watch_survives_sleep(self):
+        """真的线程也走这条路，不只是那个方法自己对。"""
+        watch = self.make()
+        with self.assertLogs("src.kibo.stall_watch", level="WARNING") as logs:
+            watch.start(.01)
+            self.addCleanup(watch.stop)
+            self.now = 8 * 3600
+            until = time.monotonic() + 3
+            while not logs.output and not watch.fired and time.monotonic() < until:
+                time.sleep(.01)
+        self.assertFalse(watch.fired)
+        self.assertEqual([], self.hits)
+        self.assertTrue(watch._thread.is_alive())
 
     def test_message_is_plain_chinese(self) -> None:
         text = MESSAGE.format(seconds=200)

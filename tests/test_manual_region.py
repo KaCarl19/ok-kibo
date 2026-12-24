@@ -259,7 +259,7 @@ class ManualRegionTests(unittest.TestCase):
                   patch.object(app.special_kibo, "detect_score", return_value=(False, .1)),
                   patch.object(app.special_kibo, "detect_location", return_value=(not single, .91, icon)),
                   patch.object(app.kibo_screen, "rim_candidate", return_value=icon),
-                  patch.object(app.kibo_screen, "marker", return_value=reading)):
+                  patch.object(app.kibo_screen, "markers", return_value=[reading] if reading else [])):
                 service, _, events = simulate([sample(100+i) for i in range(len(self.frames))], home=home, alerts=True)
                 self.assertEqual(service.fix, home)
                 self.assertFalse(service.worker.special_kibo_failed)

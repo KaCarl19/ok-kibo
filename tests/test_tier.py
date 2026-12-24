@@ -173,6 +173,7 @@ class Game:
         self.toast, self.later, self.cloudy = "", [], 0.
         self.cooling = False
         self.blind = False                                  # 面板上的小球一直看不清
+        self.bare = False                                   # 大地图左上角没有等级按钮
         self.esc_to_world = False                           # 在面板上按 Esc 会不会一路关到大世界
         self.numb = self.changed = -math.inf                # 换完等级以后几秒里按 Esc 不算；什么时候换的
         self.script = {}                                    # 第几眼时变成什么画面
@@ -207,7 +208,7 @@ class Game:
         if self.place == "world":
             return real("骑着", *toast), BLANK
         if self.place == "map":
-            return look(*ON_MAP, (self.region, .499, .049), (s.TIERS[self.tier - 1].name, .081, .153), *toast), BLANK
+            return look(*ON_MAP, (self.region, .499, .049), *(() if self.bare else ((s.TIERS[self.tier - 1].name, .081, .153),)), *toast), BLANK
         if self.place == "panel":
             words, frame = panel(self.middle, self.tier, self.top, self.low, wave=self.wave, fade=.3 if self.blind else 1.)
             return replace(words, words=words.words + tuple(Word(*row) for row in toast)), frame
@@ -384,6 +385,44 @@ class ReadTests(unittest.TestCase):
         self.assertFalse(other.run(read(standing=True)).ok, "写得出是别的图的，照写着的算")
         for text, name in (("新芽山", "新芽山谷"), ("利斯城", "弗利斯城邦"), ("新芽", ""), ("怯影之翼", "")):
             self.assertEqual(name, t.region_in(text))
+
+    def test_an_account_without_the_button(self):
+        """玩家（1.1.2）：「卡在看等级」。大地图左上角没有等级按钮的，以前停在大地图上不关，群落循环当成走错了画面，关掉、清零、从头再读。
+        自己开的地图自己关，说清是没看到，不是图没认出来。"""
+        game = Game(bare=True)
+        done = game.run(read())
+        self.assertEqual((False, None, "unseen", "world", ["m", "esc"]), (done.ok, done.value, done.note, game.place, game.keys))
+        self.assertIn("没看到世界等级", done.message)
+        self.assertLess(game.at, 20)
+        game = Game(bare=True, place="map")                    # 地图是别人开着的，不替他关
+        self.assertEqual((False, []), (game.run(read()).ok, game.sent))
+        game = Game(bare=True)                                 # 关不掉的也有个头，两样都说
+        act = game.act
+        game.act = lambda move: game.sent.append((game.place, "esc")) if game.place == "map" else act(move)
+        done = game.run(read())
+        self.assertEqual((False, "unseen"), (done.ok, done.note))
+        self.assertIn("大地图", done.message)
+        self.assertLess(game.at, 60)
+
+    def test_the_tier_read_before_the_words_went_away_still_counts(self):
+        """先看清了是第 5 档，点了按钮以后那行字没了：现在是第几档照样报，不能说成这个号没有等级按钮。"""
+        game = Game()
+        act = game.act
+
+        def gone(move):
+            if getattr(move, "what", "") == "等级按钮":
+                game.bare = True
+                return None
+            return act(move)
+        game.act = gone
+        done = game.run(read())
+        self.assertEqual((True, (5, None), "", "world"), (done.ok, done.value, done.note, game.place))
+
+    def test_a_map_whose_name_stays_covered_is_closed_too(self):
+        game = Game(region="怯影")
+        done = game.run(read())
+        self.assertEqual((False, "", "world"), (done.ok, done.note, game.place), "认不出是哪张图的，不能说成没有按钮")
+        self.assertIn("哪张图", done.message)
 
     def test_balls_that_cannot_be_read_only_cost_the_list(self):
         game = Game(blind=True)

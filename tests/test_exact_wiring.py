@@ -50,7 +50,7 @@ class Keys:
             return "画面"
 
         class Scene:
-            moved, shift = True, None
+            moved, stopped, shift = True, True, None
 
             def __init__(scene, slowed):
                 self.slowed = slowed
@@ -363,6 +363,13 @@ class AttachTests(unittest.TestCase):
         self.assertTrue(nav.exact_level_sure())
         task._level_doubt = module.time.monotonic() + 9.       # 镜头有没有放平没看准：丢了定位不能照推算的位置接着飞
         self.assertFalse(nav.exact_level_sure())
+        self.assertIsNone(nav.exact_leveled())
+        task._leveled_at = module.time.monotonic() - 5.
+        self.assertEqual(task._leveled_at, nav.exact_leveled()[0])
+        self.assertAlmostEqual(5., nav.exact_leveled()[1], delta=1.)
+        self.assertFalse(nav.exact_rates_new(), "还没开跑量过的，不算没量过的号")
+        task._rates_who, task._camera_rates = "甲", None
+        self.assertTrue(nav.exact_rates_new())
 
     def test_flying_past_while_climbing_still_counts_as_seen(self):
         """2026-12-22 实飞：22 个登记点从旁边飞过去了，可是那几秒正按着空格边飞边升，主循环停着没记账，回头又补飞一遍。"""

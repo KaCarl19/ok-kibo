@@ -256,6 +256,7 @@ class NoForgottenPlaces(unittest.TestCase):
     ALLOWED = {
         "src/ui/floating.py": 1,       # main_window() 自己
         "src/ui/GuideTab.py": 3,       # 引导是主窗口的子控件，只管自己窗口里的按键和控件
+        "src/ui/MapTab.py": 2,         # 「每天刷新」那一块是不是就摆在旁边，看是不是同一个窗口
         "src/ui/PatrolTab.py": 1,      # 画键盘焦点框，要的就是自己所在的窗口
         "src/ui/egg_layer.py": 1,      # 开始之前要问的话，就出在按钮所在的那个窗口上
         "src/ui/go_layer.py": 1,       # 同上

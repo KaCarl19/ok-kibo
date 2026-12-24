@@ -347,6 +347,66 @@ class OpenTests(unittest.TestCase):
         self.assertEqual([], game.keys)
 
 
+class DailyTests(unittest.TestCase):
+    """凌晨 4 点的月卡、奖励画面：用户开了「自动关掉每日月卡和奖励画面」，打群落、作业也替他关；没开的照旧停下来请他关。"""
+    CLOSE, STOPPED = ["空白处关闭"], "游戏停在「获得奖励的画面」，「自动关掉每日月卡和奖励画面」没有打开。请自己关掉奖励画面，回到大世界后再点继续。"
+
+    def go(self, start, monthly, later=()):
+        """走回大世界。返回 (到了没有, 停下的话, 点过哪几下, 按过哪几个键)。monthly 是 None 的，这双手没说过开没开。"""
+        game, clicks, keys = Game(start), [], []
+        for scene, after in later:
+            game.goto(scene, after)
+
+        def spot(x, y, what=""):
+            clicks.append(what)
+            game.act(what)
+        hands = Mock(look=game.look, key=lambda name, hold=.05: keys.append(name), spot=spot, now=lambda: game.at, sleep=game.sleep, own=True)
+        if monthly is not None:
+            hands.monthly = monthly
+        try:
+            return work.go(hands, "world") in s.WORLD, "", clicks, keys
+        except work.Halted as halt:
+            return False, str(halt), clicks, keys
+
+    def test_the_reward_page_is_closed_once_when_the_switch_is_on(self):
+        self.assertEqual((True, "", self.CLOSE, []), self.go("reward", True))
+
+    def test_the_switch_off_leaves_it_to_the_user(self):
+        """没开的、说不清开没开的（Mock 什么都答应），一下都不点。"""
+        for monthly in (False, None, 1, "开"):
+            with self.subTest(monthly=monthly):
+                self.assertEqual((False, self.STOPPED, [], []), self.go("reward", monthly))
+
+    def test_the_claim_page_counts_down_and_only_the_reward_is_clicked(self):
+        self.assertEqual((True, "", self.CLOSE, []), self.go("monthly_card", True, [("reward", 6)]))
+        self.assertEqual((False, self.STOPPED, [], []), self.go("monthly_card", False, [("reward", 6)]))
+
+    def test_anything_about_money_on_the_page_is_never_clicked(self):
+        for more in ("前往", "购买", "￥30"):
+            page = Look((Word("获得", .5, .3), Word("点击下方空白处关闭", .5, .89), Word(more, .5, .6)))
+            with self.subTest(more=more):
+                ok, why, clicks, _ = self.go(page, True)
+                self.assertEqual((False, []), (ok, clicks))
+                self.assertTrue(why)
+
+    def test_the_switch_is_the_one_in_the_run_settings(self):
+        """作业和打群落的手，看的都是跑图设置里那一个。每次现看：跑到一半打开的，马上算数。"""
+        from src.kibo.game_launcher import MONTHLY
+        from src.tasks.AIControlTask import _Hands
+        from src.tasks.hunt_hands import RouteHands
+        for kind in (_Hands, RouteHands):
+            hands, route = kind.__new__(kind), SimpleNamespace(config={})
+            hands.task = SimpleNamespace(executor=SimpleNamespace(get_task_by_class_name={"KiboRouteTask": route}.get))
+            with self.subTest(kind=kind.__name__):
+                for value, on in ((None, False), (False, False), ("开", False), (True, True)):
+                    route.config = {MONTHLY: value}
+                    self.assertIs(on, hands.monthly)
+                route.config = None
+                self.assertIs(False, hands.monthly)
+                hands.task.executor.get_task_by_class_name = lambda name: None
+                self.assertIs(False, hands.monthly)
+
+
 class FlyOffTests(unittest.TestCase):
     """旁边有奇波在追：骑上坐骑升高一点，往前飞一百米左右，停几秒。"""
 
@@ -1656,6 +1716,14 @@ class FightTests(unittest.TestCase):
     def test_other_servers_are_left_alone(self):
         got = self.fight(Look(world().words, minimap=True, mounted=False, lang="ja"))
         self.assertEqual((False, []), (got.ok, self.made))
+
+    def test_not_known_yet_waits_instead_of_calling_it_foreign(self):
+        blank = Look(minimap=True, mounted=False, lang="")
+        self.assertTrue(self.fight(blank, blank, world()).ok, "多看两眼就认出来了")
+        self.made.clear()
+        got = self.fight(blank)
+        self.assertEqual((False, []), (got.ok, self.made))
+        self.assertIn("还没认出", got.text)
 
     def test_team_level_is_a_guess_from_the_three_best(self):
         self.levels = [80, None, 41, 60, 55]

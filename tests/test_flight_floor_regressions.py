@@ -65,7 +65,7 @@ class FlightFloorRegressionTests(unittest.TestCase):
         self.nav.lookahead = lambda _: Mock(green_profile=lambda *a: (float("inf"), 0, 0),
                                             green_rise=lambda *a: (float("inf"), 0), point=lambda *a: (0, False))
         self.flight.floor = self.flight.height = 145
-        book = SimpleNamespace(targets={1: (0, -190)}, scanned=set())
+        book = SimpleNamespace(targets={1: (0, -190)}, scanned=set(), behind=lambda key, xy: False)
         self.nav.scan_ahead = lambda state, points, lead: TouchProbe.target_ahead(
             state, points, book, lead, SCAN_REACH_M)
         self.nav._height_trusted = lambda: True

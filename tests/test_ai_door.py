@@ -205,7 +205,8 @@ class DoorTests(unittest.TestCase):
 
     def test_hunting(self):
         """没说哪张图：先看人在的那张有没有。单子由写单子的地方把关，那句话原样告诉它。"""
-        from src.kibo import hunt_plan
+        from src.kibo import hunt_plan, odds
+        self.enterContext(patch.object(odds, "special_odds", return_value={"data": {"respawn": {"one_in": 512.}}}))      # 不靠本机展开的游戏数据
         spot = lambda site, *kinds, kind="群落": SimpleNamespace(site=site, kind=kind, members=tuple((one, 2.) for one in kinds))
         books = {"xysg": SimpleNamespace(spots=[spot("群落12", "500001", "500002"), spot("群落13", "500002")]),
                  "fls": SimpleNamespace(spots=[spot("群落40", "500001"), spot("群落41", "500002", kind="首领")])}
@@ -228,6 +229,9 @@ class DoorTests(unittest.TestCase):
             for minutes in (0, 24 * 60 + 1):
                 got, given = self.going(lambda: self.door.hunt_species("水灵仔", minutes=minutes), hunt="")
                 self.assertEqual((False, []), (got["ok"], given))
+            got, given = self.going(lambda: self.door.hunt_species("水灵仔", who=2.), hunt="")
+            self.assertEqual((2, True), (given[0][0]["who"], "2 号位上场" in got["summary"]))
+            self.assertEqual((False, []), (lambda got: (got[0]["ok"], got[1]))(self.going(lambda: self.door.hunt_species("水灵仔", who=4), hunt="")))
             got, _ = self.going(lambda: self.door.hunt_species("水灵仔"), hunt=ValueError("轮着去几处，要在 1 到 24 之间"))
             self.assertEqual((False, "轮着去几处，要在 1 到 24 之间。"), (got["ok"], got["summary"]))
         with patch.object(hunt_plan, "load", lambda region: None):
@@ -598,6 +602,9 @@ class DoorTests(unittest.TestCase):
         self.route.config[actions.SOURCE] = "整图全覆盖"                          # 设置是借的，飞完就还回去了
         self.route.info["跑图状态"] = "捡蛋结束：新芽山谷，用时 20 分钟，捡到 14 个。"
         self.assertEqual(("捡蛋", "", "done", "捡蛋结束：新芽山谷，用时 20 分钟，捡到 14 个。", "", ""), show("idle", "done"))
+
+        self.route.config[actions.SOURCE], self.route.info = actions.CHESTS, {"进度": "新芽山谷 第 3/20 处宝箱"}
+        self.assertEqual(("捡宝箱", "第 3/20 处宝箱", "running", None, "", "在新芽山谷"), show())
 
         with patch.object(actions._run, "started_at", 5.):
             self.route.config[actions.SOURCE], self.route.info = actions.HUNT, {"进度": "第 2/8 处「水灵仔」，已经打了 14 只，刷了 23 分钟。到现在出过一只的机会大约 3%"}

@@ -14,9 +14,6 @@ from src.tasks.KiboRouteTask import KiboRouteTask, _flight_settings
 
 class MountTests(unittest.TestCase):
     def setUp(self):
-        replay = patch.object(KiboRouteTask, "_replay_routes", return_value=False)
-        replay.start()
-        self.addCleanup(replay.stop)
         self.tmp = TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
@@ -24,6 +21,7 @@ class MountTests(unittest.TestCase):
             self.task = task = KiboRouteTask(Mock(), Mock())
         task.config = task.default_config.copy()
         task.config[m.METHOD] = m.AUTO  # 这些用例覆盖「先指向再点击」回退；默认已改为仅点击
+        task.config.update({"路线来源": "路线文件", m.USE: m.AUTOMATIC})      # 跑整张图不换坐骑，默认也不换：这里测的是自己画的线、选了「自动」的
         # 使用任务真实的输入分派。助手、前台、帧与计时等待均离线替代。
         task._child = Mock()
         task.sleep = Mock()
@@ -101,7 +99,7 @@ class MountTests(unittest.TestCase):
 
     def test_defaults_and_risk_refusal_send_no_input(self):
         task = self.task
-        self.assertEqual(task.config[m.USE], m.AUTOMATIC)
+        self.assertEqual(task.default_config[m.USE], m.NONE)
         with self.assertRaisesRegex(RuntimeError, "风险"):
             task._prepare_mounts(self.state, self.root)
         task.config[m.USE] = m.NONE
@@ -307,6 +305,7 @@ class MountTests(unittest.TestCase):
         self.task._inspect_mount_wheel = Mock(return_value=(wheel[0],reference))
         self.task._mount_trial_site = Mock(return_value=True)
         self.task._switch_mount = Mock()
+        self.task._on_a_flyer = Mock(return_value=False)          # 开始时站着，要去轮盘里挑
         return frame, wheel
 
     def test_auto_swap_priority_and_ambiguous_icons(self):
@@ -582,19 +581,43 @@ class WheelMovedTests(unittest.TestCase):
 
 class ReplayMountTest(unittest.TestCase):
     def test_replay_routes_keep_current_mount(self):
-        task = Mock()
-        from src.tasks.KiboRouteTask import FULL_MAP
-        task.config = {m.USE: m.AUTOMATIC, "我已了解键鼠模拟的封号风险": True, "路线来源": FULL_MAP}
-        task._wheel_requested.return_value = True
-        task._replay_routes.return_value = True
-        self.assertFalse(KiboRouteTask._prepare_mounts(task, Mock()))
-        task._auto_mount.assert_not_called()
+        """整图路线、自己的录制都是照一种坐骑飞的：自动选坐骑会试骑别的并留在上面，不许去选。整图指定了哪一格也不看。"""
+        from src.tasks.KiboRouteTask import FULL_MAP, MY_REPLAY
+        for source, slot in ((FULL_MAP, m.AUTOMATIC), (FULL_MAP, "上"), (MY_REPLAY, m.AUTOMATIC)):
+            task = KiboRouteTask.__new__(KiboRouteTask)
+            task.config = {m.USE: slot, "我已了解键鼠模拟的封号风险": True, "路线来源": source}
+            task._auto_mount = task._use_slot = Mock()
+            self.assertFalse(task._prepare_mounts(Mock()))
+            task._auto_mount.assert_not_called()
+
+    def test_other_errands_keep_the_mount_too(self):
+        """玩家（1.1.2）：去捡蛋时先换坐骑，结果没起飞。已经骑好了的，不开轮盘、不赶他下来。用户点名了哪一格的照换。"""
+        from src.tasks.KiboRouteTask import CHESTS, EGGS, GOTO, HUNT
+        for source in (EGGS, CHESTS, HUNT, GOTO):
+            with self.subTest(source):
+                task = Mock(config={m.USE: m.AUTOMATIC, "我已了解键鼠模拟的封号风险": True, "路线来源": source})
+                self.assertFalse(KiboRouteTask._prepare_mounts(task, Mock()))
+                task._auto_mount.assert_not_called()
+                task._wheel_walk.assert_not_called()
+                self.assertIn("不换坐骑", task.log_info.call_args.args[0])
+                task.config[m.USE] = "上"
+                KiboRouteTask._prepare_mounts(task, Mock())
+                task._use_slot.assert_called_once()
+
+    def test_already_on_one_that_flies(self):
+        """别的路线：右下的提示写着飞得起来的，就骑着它；只能跑的、站着的、看不出来的，才去轮盘里挑。"""
+        for hint, picks in (("空中", 0), ("地面", 0), ("陆行", 1), ("步行", 1), (None, 1)):
+            with self.subTest(hint):
+                task = Mock(config={m.USE: m.AUTOMATIC, "我已了解键鼠模拟的封号风险": True, "路线来源": "路线文件"})
+                task._wheel_hud.return_value, task._auto_mount.return_value = hint, False
+                task._on_a_flyer = lambda: KiboRouteTask._on_a_flyer(task)
+                self.assertFalse(KiboRouteTask._prepare_mounts(task, Mock()))
+                self.assertEqual(picks, task._auto_mount.call_count)
 
     def test_own_route_still_picks_mount(self):
         task = Mock()
         task.config = {m.USE: m.AUTOMATIC, "我已了解键鼠模拟的封号风险": True, "路线来源": "路线文件"}
         task._wheel_requested.return_value = True
-        task._replay_routes.return_value = True
         task._auto_mount.return_value = False
         KiboRouteTask._prepare_mounts(task, Mock())
         task._auto_mount.assert_called_once()

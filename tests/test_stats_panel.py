@@ -442,6 +442,10 @@ class TallyTests(Page):
         self.quiet()
         self.says("12 个人凑在一起的，今天早上算好的", "新芽山谷：看过 940 次，出过 20 只，按游戏里定的概率该出 9.8 只")
         self.assertEqual("比该出的多", self.shown()[0].tag)
+        self.assertEqual("看一次出一只的机会大约 1.4% 到 3.4%。平均看 45 次出一只。", self.shown()[0].more[1])
+        self.assertEqual("看一次出一只的机会多半不到 9.2%，一只还没出过。看得还不多，没出过不等于不出，说不准。", self.shown()[1].more[1])
+        self.says("两张图一共看过 940 次，出过 20 只。和网页最上面是同一种加法。")
+        self.silent("合在一起")
         for _ in range(4):
             self.beat()
         self.assertEqual(1, len([path for path, _body in self.told if "summary" in path]), "一天才算一次，不用老去要")
@@ -450,13 +454,68 @@ class TallyTests(Page):
         self.assertFalse(body.who.isVisible())
         self.says("新芽山谷：看过 3 次")
 
+    def test_everyones_say_the_same_as_the_page(self):
+        """网页的总数把看得少的地方一片一片合起来也算了，比这几处加起来多。多出来的是什么要说清，不然看着像算错了。"""
+        self.agree()
+        self.reply["/v1/summary"] = 200, json.dumps({"schema": 1, "version": "1", "made": day(0), "people": 12, "maps": {"xysg": [[101, 40, 2, {"异色": 2}, .01, .2]]},
+                                                     "areas": {"xysg": [[88, 60, 3, {"异色": 3}, .01, .2]], "fls": [[11, 25, 1, {"闪光": 1}, 0, .3]]}})
+        body = self.open("tally", 480, 420)
+        body.who.set_current("theirs")
+        self.quiet()
+        self.says("新芽山谷：看过 40 次，出过 2 只", "两张图一共看过 85 次，出过 4 只。和网页最上面是同一种加法。", "比上面多出来的，是还看得太少、没单独写出来的地方合在一起的。")
+        self.assertIn("出过不到 5 只，还说不准，别太当真。", self.shown()[0].more[1])
+        body.how.set_current("kibo")
+        self.quiet()
+        self.assertFalse(any("机会" in text for one in self.shown() for text in one.more), "一处会出好几种，分不出是谁的机会")
+        body.who.set_current("mine")
+        self.quiet()
+        self.silent("两张图一共")
+
+    def test_looked_long_enough_and_still_nothing(self):
+        """看了几千次一只没出，才不用再说「说不准」。"""
+        self.agree()
+        self.reply["/v1/summary"] = 200, json.dumps({"schema": 1, "version": "1", "made": day(0), "people": 12, "maps": {"xysg": [[101, 2000, 0, {}, 0, .002]]}})
+        body = self.open("tally", 480, 420)
+        body.who.set_current("theirs")
+        self.quiet()
+        self.assertEqual("看一次出一只的机会多半不到 0.18%，一只还没出过。", self.shown()[0].more[1])
+
+    def test_five_found_but_still_far_apart(self):
+        """看 414 次出 5 只：网页写说不准，软件也得写。"""
+        self.agree()
+        self.reply["/v1/summary"] = 200, json.dumps({"schema": 1, "version": "1", "made": day(0), "people": 7, "maps": {"xysg": [[101, 414, 5, {"异色": 5}, .0039, .0282]]}})
+        body = self.open("tally", 360, 300)
+        body.who.set_current("theirs")
+        self.quiet()
+        self.assertEqual("看一次出一只的机会大约 0.39% 到 2.8%。出过 5 只了，可这两个数还差得远，说不准。", self.shown()[0].more[1])
+
+    def test_only_whole_areas_have_enough(self):
+        """一处一处的都不够数，网页上一片一片的已经有了：不能还说「大家的还没有」。"""
+        self.agree()
+        self.reply["/v1/summary"] = 200, json.dumps({"schema": 1, "version": "1", "made": day(0), "people": 6, "maps": {}, "areas": {"xysg": [[88, 60, 3, {"异色": 3}, .01, .2]]}})
+        body = self.open("tally", 360, 300)
+        body.who.set_current("theirs")
+        self.quiet()
+        self.says("一处一处的都还看得太少", "两张图一共看过 60 次，出过 3 只。和网页最上面是同一种加法。点「看大家的概率图」")
+        self.fits("只有一片一片的")
+
+    def test_the_chart_is_for_everyone(self):
+        """没参加的也能看：点了是打开网页，软件自己什么都不发。"""
+        body = self.open("share")
+        self.assertFalse(self.desk().on)
+        self.fits("最窄的时候")
+        self.tap(body.chart)
+        self.assertEqual("see_chart", self.shell.do.call_args.args[0].do)
+        self.assertEqual("看大家的概率图", body.chart.text())
+        self.assertEqual(([], False), (self.told, self.cloud.PATH.exists()))
+
     def test_everyones_not_there_yet(self):
         self.agree()
         self.reply["/v1/summary"] = 404, '{"ok":false,"why":"none"}'
         body = self.open("tally", 360, 300)
         body.who.set_current("theirs")
         self.quiet()
-        self.says("大家的还没有", "参加的人还不够多")
+        self.says("大家的还没有", "要至少 5 个人参加，同一处一共看过 20 次，这里才会写出来", "每天早上 5:10")
         self.fits("大家的还没有")
         self.reply["/v1/summary"] = OSError()
         self.desk().ask(again=True)
@@ -504,14 +563,14 @@ class TallyTests(Page):
 
 
 class ManyTests(Page):
-    POINTS = 1200
+    POINTS = 1000                                      # 一包里一张图最多收这么多处，真的最多六百多
 
     def test_a_beat_stays_short(self):
         """一千多处，数好以后每一拍都不能卡。"""
         for back in range(1, 4):
             self.fly(back, {101 + n: ["异色"] for n in range(0, 40, 5)})
         body = self.open("tally", 700, 600)
-        self.assertEqual(1200, len(self.shown()))
+        self.assertEqual(1000, len(self.shown()))
         took = []
         for i in range(12):
             if i % 4 == 3:
@@ -603,8 +662,9 @@ class JoinTests(Page):
         self.assertIn("开始参加了", self.said[-1])
 
     def test_what_leaves_is_written_out_in_full(self):
-        """会传什么，和包里有的一样一样对得上。多一样、少一样，都要把 consent.KINDS 里的版本号加一，再改这一条。"""
-        self.assertEqual(1, self.consent.KINDS["upload_found"])
+        """会传什么，和包里有的一样一样对得上。多一样、少一样、给谁看变了，都要把 consent.KINDS 里的版本号加一，再改这一条。
+        第 2 版（1.1.2）：传的没变，多写了结果放在网页上、谁都看得到。"""
+        self.assertEqual((2, 1), (self.consent.KINDS["upload_found"], self.cloud.SCHEMA))
         self.assertEqual({"schema", "install", "version", "day", "maps"}, self.s.MADE.keys())
         for name in ("install", "version", "day", "looked", "found", *self.s.snap.REGIONS.values()):
             self.assertIn(name, wording()["stats.legend"], "原文里的字要有解释")
@@ -615,7 +675,7 @@ class JoinTests(Page):
                           "· 哪几处出过特殊奇波、是哪种特殊：异色、闪光这些。没认出来就写没认出类型", "· 这些编号是照哪一版资料写的",
                           "· 一串随机编号。靠它不重复数，也靠它删你传过的。点了同意才有，随时能换一个"],
                          next(one for one in words(body) if "哪一天" in one).split("\n"))
-        self.says("UID", "截图", "电脑的名字", "那边的网站免不了看得到你的网络地址，收的程序不看也不记")
+        self.says("UID", "截图", "电脑的名字", "那边的网站免不了看得到你的网络地址，收的程序不看也不记", "放在网页上，谁都看得到", "至少 5 个人看过、一共看过 20 次")
 
     def test_sample_is_the_real_thing(self):
         self.fly(2, {101: ["异色"]})
@@ -663,6 +723,34 @@ class JoinTests(Page):
             self.assertTrue(bench.rect().contains(QRect(one.mapTo(bench, QPoint(0, 0)), one.size())), f"「{one.text()}」在窗口外面")
         self.assertTrue(body.shut.hasFocus())
 
+    def test_tick_comes_back_into_sight_when_the_sample_arrives(self):
+        """头一次数要等：原文是后来才有的，这一块又长高一截，打勾和按钮不能被顶到窗口外面去。"""
+        from src.ui.panels import registry
+        from src.ui.panels.bench import Workbench
+        self.fly(1)
+        self.wait = Event()
+        made = {key: spec.make() for key, spec in specs().items()}
+        page = registry.PageSpec("stats", "stats.page", "grid", modes=registry.ADVANCED, group="look", wide=((1, ("tally", "share")),))
+        bench = Workbench(specs(), {"stats": page}, lambda slot: made[slot.split("/")[-1]])
+        self.addCleanup(bench.deleteLater)
+        bench.resize(992, 704)
+        bench.go("stats")
+        bench.show()
+        bench.activateWindow()
+        settle()
+        self.body = body = made["share"]
+        self.beat()
+        self.assertTrue(self.desk().counting.busy)
+        body.lead(True)
+        env.pump(.1)
+        self.says("正在找最近一天的给你看")
+        self.wait.set()
+        self.quiet()
+        env.pump(.1)
+        self.says("昨天的这一份")
+        for one in (body.agree, body.join):
+            self.assertTrue(bench.rect().contains(QRect(one.mapTo(bench, QPoint(0, 0)), one.size())), f"「{one.text()}」在窗口外面")
+
     def test_tick_is_never_remembered(self):
         body = self.open("share", 560, 460)
         self.tap(body.see)
@@ -684,9 +772,9 @@ class JoinTests(Page):
 
     def test_asked_again_when_more_would_leave(self):
         self.agree()
-        with patch.dict(self.consent.KINDS, upload_found=2):
+        with patch.dict(self.consent.KINDS, upload_found=self.consent.KINDS["upload_found"] + 1):
             body = self.open("share", 560, 460)
-            self.says("会传的东西和上次不一样了", "你没有参加")
+            self.says("这里写的和上次不一样了", "你没有参加")
             self.fits("说明改过")
             self.tap(body.see)
             space(body.agree)
@@ -694,6 +782,57 @@ class JoinTests(Page):
             self.tap(body.join)
             self.assertTrue(self.desk().on)
             self.silent("和上次不一样")
+
+
+    def test_from_the_front_page(self):
+        """首页那句话带过来的：会传什么已经翻开了。点的是「参加」也不替他打勾，不打勾一样开始不了。"""
+        for tick in (False, True):
+            with self.subTest(tick):
+                body = self.open("share", 560, 460)
+                body.lead(tick)
+                env.pump(.1)
+                self.quiet()
+                self.assertTrue(body.area.isVisible() and body.agree.isVisible())
+                self.assertEqual((tick, not tick), (body.agree.hasFocus(), body.shut.hasFocus()))
+                self.assertEqual((False, False), (body.agree.isChecked(), body.join.isEnabled()))
+                self.assertEqual(tick, any("还差一步" in one for one in words(body)))
+                self.fits("首页带过来的")
+                body._join()
+                self.assertFalse(self.consent.ever("upload_found"))
+                self.assertEqual(([], False), (self.told, self.cloud.PATH.exists()))
+
+    def test_saying_no_here_counts_as_an_answer(self):
+        body = self.open("share", 560, 460)
+        self.tap(body.see)
+        self.assertEqual("先不参加", body.shut.text())
+        self.tap(body.shut)
+        self.assertEqual(("share_no", True), (self.shell.do.call_args.args[0].do, self.shell.do.call_args.args[0].arg))
+        self.assertFalse(body.area.isVisible())
+        self.shell.do.reset_mock()
+        self.agree()
+        self.tap(body.see)
+        self.tap(body.shut)                                    # 参加着，只是收起来
+        self.shell.do.assert_not_called()
+
+    def test_enough_for_one_packet(self):
+        """问他之前先看装不装得出一包。只在本机数，编号不造，一个请求都不发。"""
+        self.assertFalse(self.s.enough(day(1), day(0)))
+        self.fly(3)
+        self.assertFalse(self.s.enough(day(1), day(0)), "只看刚跑完的那一两天")
+        self.fly(0, {101: ["异色"]})
+        self.assertTrue(self.s.enough(day(1), day(0)))
+        self.tables = {}
+        self.assertFalse(self.s.enough(day(1), day(0)), "没有刷新资料，装不出来")
+        self.assertEqual(([], False, False), (self.told, self.cloud.PATH.exists(), self.consent.ever("upload_found")))
+
+    def test_may_ask_only_those_who_never_said_yes(self):
+        self.assertTrue(self.s.may_ask())
+        with patch.object(self.cloud, "ADDRESS", ""):
+            self.assertFalse(self.s.may_ask())
+        self.agree()
+        self.assertFalse(self.s.may_ask())
+        self.consent.withdraw("upload_found")
+        self.assertFalse(self.s.may_ask(), "参加过又停了的，不再去劝")
 
 
 class StateTests(Page):
@@ -892,7 +1031,7 @@ class WordTests(unittest.TestCase):
         body, have = code.partition("panels.WORDS.update")[2] or code, wording().keys()
         asked = set(re.findall(r'"(stats\.\w+)"', body))
         self.assertLessEqual(asked, have)
-        built = {key for key in have if re.match(r"stats\.(v_|why_|yes_|no_|mine|theirs|place|kibo$|page|tally|share|nodata|never|failed|counting|flying|asking|none|offline|odd_)", key)}
+        built = {key for key in have if re.match(r"stats\.(v_|why_|yes_|no_|mine|theirs|place|kibo$|page|tally|share|nodata|never|failed|counting|flying|asking|none|offline|thin|odd_)", key)}
         self.assertEqual({f"says.{key}" for key in specs()}, have - asked - built, "写了没用到，或者「加面板」那一列里少了一句说明")
 
     def test_every_answer_of_the_other_side_has_words(self):

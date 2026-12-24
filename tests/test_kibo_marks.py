@@ -12,7 +12,7 @@ from src.kibo.map_service import MapService
 from apmap.bsm.locator import CENTER, RADIUS
 from apmap.bsm.render import METERS_PER_PIXEL
 from apmap.bsm.special_kibo import icon_to_map
-from src.kibo.kibo_marks import CROSSED, KiboMarks, flown, is_likely, judge, record_position
+from src.kibo.kibo_marks import CROSSED, KiboMarks, flown, is_likely, is_over, judge, outcome, record_position
 from src.kibo.records import BEIJING
 
 
@@ -30,6 +30,117 @@ class MarksTests(unittest.TestCase):
                     svc._apply("special_kibo", 0)
                     now = max(now, now - age)
                     self.assertEqual("只看到个方向" in svc.mark_notice("fls"), fresh)
+
+    def test_how_the_catching_went_stays_on_the_mark(self):
+        with TemporaryDirectory() as d:
+            path = Path(d) / "marks"
+            store = KiboMarks(path)
+            id = store.observe("fls", 100, 100, False)["id"]
+            self.assertNotIn("catch", store.marks()[0])
+            before = store.version
+            self.assertTrue(store.note_catch(id, "caught", "抓到了异色加多利。接着跑图。"))
+            self.assertGreater(store.version, before)
+            kept = KiboMarks(path).marks()[0]["catch"]
+            self.assertEqual(("caught", "抓到了异色加多利。接着跑图。"), (kept["how"], kept["text"]))
+            store.observe("fls", 101, 100, False)
+            self.assertEqual("caught", store.marks()[0]["catch"]["how"], "又看到一眼，记过的还在")
+            before = store.version
+            for odd in ("没有这一只", "", None):
+                self.assertFalse(store.note_catch(odd, "left", "没走过去。"))
+            self.assertEqual(before, store.version)
+
+    def test_a_new_one_on_the_same_spot_is_not_the_caught_one(self):
+        """抓到了以后隔一阵又在近处看准：同一处又冒出来一只，不能还写着「已经抓到了」。刚抓完那几眼、只在边上闪过的、只看到一眼的都不算。"""
+        with TemporaryDirectory() as d:
+            clock = [datetime(2030, 1, 1, 12, tzinfo=BEIJING).timestamp()]
+            store = KiboMarks(Path(d) / "marks", clock=lambda: clock[0])
+
+            def see(seconds, edge=False):
+                clock[0] += seconds
+                store.observe("fls", 100, 100, edge)
+                return (store.marks()[0].get("catch") or {}).get("how")
+            see(0)
+            id = store.marks()[0]["id"]
+            for how, stays in (("caught", False), ("gone", False), ("spared", True), ("left", True), ("unsure", True)):
+                with self.subTest(how):
+                    store.note_catch(id, how, "那一句。")
+                    self.assertEqual([how] * 5, [see(1.), see(5.), see(20., True), see(1., True), see(20.)])
+                    self.assertEqual(how if stays else None, see(1.))
+                    self.assertEqual(how if stays else None, see(1.))
+
+    def test_what_he_says_about_one_can_be_taken_back(self):
+        """他标的「抓到了」「去了没有」存得住，点错改得回来。一只都不少，没标过的旧档照样读。"""
+        with TemporaryDirectory() as d:
+            path = Path(d) / "marks"
+            store = KiboMarks(path)
+            one, two, three = (store.observe("fls", 100 + 1000 * i, 100, False)["id"] for i in range(3))
+            self.assertEqual([""] * 3, [outcome(mark) for mark in store.marks()])
+            before = store.version
+            self.assertTrue(store.say(one, "caught") and store.say(two, "away"))
+            self.assertGreater(store.version, before)
+            store = KiboMarks(path)
+            self.assertEqual(["caught", "away", ""], [outcome(mark) for mark in store.marks()])
+            self.assertEqual({one: "caught", two: "away"}, store.over_today())
+            self.assertTrue(store.say(one, ""))
+            self.assertEqual({two: "away"}, store.over_today())
+            self.assertNotIn("mine", store.marks()[0], "没人说过的样子，和没点过一样")
+            before = store.version
+            for odd in ("没有这一只", "", None):
+                self.assertFalse(store.say(odd, "caught"))
+            self.assertEqual(before, store.version)
+
+    def test_his_word_beats_the_software_until_it_catches_again(self):
+        with TemporaryDirectory() as d:
+            store = KiboMarks(Path(d) / "marks")
+            id = store.observe("fls", 100, 100, False)["id"]
+            store.note_catch(id, "caught", "抓到了。")
+            self.assertTrue(is_over(store.marks()[0]))
+            store.say(id, "")
+            self.assertEqual("", outcome(store.marks()[0]), "软件说抓到了，他说还在：听他的")
+            store.note_catch(id, "spared", "留给你的。")
+            self.assertEqual("spared", outcome(store.marks()[0]))
+            store.say(id, "away")
+            store.note_catch(id, "left", "没走过去。")
+            self.assertEqual("away", outcome(store.marks()[0]), "没走到跟前的，不能盖掉他说的")
+            store.note_catch(id, "gone", "它跑了。")
+            self.assertEqual("gone", outcome(store.marks()[0]))
+
+    def test_said_gone_comes_back_only_when_seen_again(self):
+        """标过「去了没有」的地方，再路过又在近处看准两眼，自动改回还在。反过来没有：多久没看到、从旁边飞过没看到，都不会自己改成不在。"""
+        with TemporaryDirectory() as d:
+            clock = [datetime(2030, 1, 1, 12, tzinfo=BEIJING).timestamp()]
+            store = KiboMarks(Path(d) / "marks", clock=lambda: clock[0])
+
+            def see(seconds, edge=False):
+                clock[0] += seconds
+                store.observe("fls", 100, 100, edge)
+                return outcome(store.marks()[0])
+            self.assertEqual("", see(0))
+            id = store.marks()[0]["id"]
+            clock[0] += 5 * 3600
+            store.recheck([[(clock[0] - 60 + i, "fls", 100, 100, True) for i in range(30)]])
+            self.assertEqual(("", 1), (outcome(store.marks()[0]), len(store.marks())))
+            for how in ("away", "caught"):
+                with self.subTest(how):
+                    store.say(id, how)
+                    self.assertEqual([how] * 5, [see(1.), see(5.), see(20., True), see(1., True), see(20.)])
+                    self.assertEqual("", see(1.))
+
+    def test_the_same_one_marked_twice_comes_back_too(self):
+        """同一个刷新点上的两条是同一只，说的话写在先看到的那条上；后来看到的是另一条，也要改回来。"""
+        with TemporaryDirectory() as d:
+            clock = [datetime(2030, 1, 1, 12, tzinfo=BEIJING).timestamp()]
+            store = KiboMarks(Path(d) / "marks", clock=lambda: clock[0], snapper=lambda region, spots: dict(id="p1", x=100., y=100., sure=.9))
+            first = store.observe("fls", 100, 100, False)["id"]
+            clock[0] += 1
+            other = store.observe("fls", 400, 100, False)["id"]
+            self.assertEqual([first], [mark["id"] for mark in store.marks()])
+            store.say(first, "away")
+            self.assertEqual({first: "away", other: "away"}, store.over_today())
+            for seconds, want in ((20., "away"), (1., "")):
+                clock[0] += seconds
+                self.assertEqual(other, store.observe("fls", 400, 100, False)["id"])
+                self.assertEqual(want, outcome(store.marks()[0]))
 
     def test_stop_clears_notice_but_preserves_mark(self):
         with TemporaryDirectory() as d:
@@ -317,10 +428,27 @@ class LikelyTests(unittest.TestCase):
 
     def test_only_what_was_seen_often_and_from_several_sides(self):
         store = self.store({}, {"id": "闪了一下", "source": "画面测距＋小地图", "hits": 1}, {"id": "交会过但只有几眼", "hits": 3},
-                           {"id": "只知道方向", "radius": 40}, {"id": "近处看准了", "edge": False, "precise_hits": 5, "source": "小地图图标推算"},
+                           {"id": "只知道方向", "radius": 40}, {"id": "近处看准了", "x": 3000., "edge": False, "precise_hits": 5, "source": "小地图图标推算"},
                            {"id": "看错了的", "doubt": "多半看错了"}, {"id": "和别的是同一只", "same_as": "近处看准了"}, {"id": "别的图上的", "region": "fls"})
         self.assertEqual(["看了很多眼"], [m["id"] for m in store.likely("xysg")])
         self.assertEqual({"看了很多眼", "别的图上的"}, {m["id"] for m in store.likely()})
+
+    def test_what_sits_on_a_star_or_on_another_one_is_not_a_second_one(self):
+        """同一只有时会画出两个图标，几条方向线能在它旁边又交出一处来。"""
+        near = 12 / METERS_PER_PIXEL["xysg"]
+        star = {"id": "星", "x": 3000., "edge": False, "precise_hits": 5, "source": "小地图图标推算"}
+        store = self.store(star, {"id": "贴着星", "x": 3000. + near}, {}, {"id": "贴着它", "x": 1000. + near}, {"id": "远一点", "x": 1000. + 3 * near, "together": {"看了很多眼": 3}},
+                           {"id": "同一个刷新点", "x": 5000., "snap": {"id": 7}}, {"id": "同一个刷新点的另一条", "x": 5100., "snap": {"id": 7}})
+        self.assertEqual(["看了很多眼", "远一点", "同一个刷新点"], [m["id"] for m in store.likely()])
+
+    def test_close_to_a_star_it_must_have_been_seen_together_with_it(self):
+        """离星 40 米以内的：同一拍里各认出过一个图标，才是另一只。没同时看到过的，多半是同一只走开了。旧档没写，也当同一只。"""
+        step = 1 / METERS_PER_PIXEL["xysg"]
+        star = {"id": "星", "edge": False, "precise_hits": 5, "source": "小地图图标推算"}
+        for away, together, seen in ((25, {}, 0), (25, {"together": {"星": 2}}, 0), (25, {"together": {"星": 3}}, 1), (25, {"together": {"别的": 9}}, 0), (45, {}, 1)):
+            with self.subTest(away=away, together=together):
+                self.assertEqual(seen, len(self.store(star, {"x": 1000. + away * step, **together}).likely()))
+        self.assertEqual(1, len(self.store({**star, "together": {"看了很多眼": 3}}, {"x": 1000. + 25 * step}).likely()), "记在哪一条上都算")
 
     def test_a_few_good_lines_that_meet_on_a_spawn_point_are_enough(self):
         """2026-12-22 新号 (3171, 5172)：只看到 5 眼，几条线却交得准、正好落在一个刷新点上。软件不去看；专门飞过去，真有一只。"""

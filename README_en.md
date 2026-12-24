@@ -24,7 +24,7 @@
 </p>
 
 > [!CAUTION]
-> **Read this first: you may be banned.** Automatic runs, egg collection, farming and everything else that uses the mouse and keyboard **can get your account banned, in the background too**. The app presses keys and moves the mouse for you, which may break the game's rules. If the publisher detects it, you may be banned. If you do not want that risk, use only the map or 帮我盯着 (Watch for me). Those two never touch your mouse or keyboard. [Read the full risk](#ban-risk)
+> **Read this first: you may be banned.** Automatic runs, egg and chest collection, farming and everything else that uses the mouse and keyboard **can get your account banned, in the background too**. The app presses keys and moves the mouse for you, which may break the game's rules. If the publisher detects it, you may be banned. If you do not want that risk, use only the map or 帮我盯着 (Watch for me). Those two never touch your mouse or keyboard. [Read the full risk](#ban-risk)
 
 <p align="center">
   <a href="https://github.com/KaCarl19/ok-kibo/releases/latest"><img src="https://img.shields.io/github/v/release/KaCarl19/ok-kibo?style=flat-square&label=latest&labelColor=112f3d&color=ad1a68" alt="Latest version"></a>
@@ -59,7 +59,7 @@ Click a clip to see it on the website (Chinese). Unless noted, these are real re
 
 <picture><img src="https://kacarl19.github.io/ok-kibo/media/tag-risk-en.svg" height="38" alt="Uses mouse and keyboard, ban risk"></picture>
 
-It follows the real terrain close to the ground, goes around mountains, checks the places where Kibo appear, and goes back for missed spots at the end. The author completed both maps in one go twice, once in 51 minutes and once in 72.
+It follows the real terrain close to the ground, goes around mountains, checks the places where Kibo appear, and goes back for missed spots at the end. In the latest runs, 新芽山谷 took 21 minutes and 弗利斯城邦 took 29, and each missed only two of the places where Kibo appear.
 
 The clip shows a dragon mount. A dragon has not completed a whole map yet, so take the [butterfly mount](#choosing-a-mount) for your first run.
 
@@ -183,7 +183,7 @@ The first run covers only 新芽山谷. The author's own runs took about half an
 
 **Ban risk: yes, the same as in the foreground.** The background only keeps your own mouse and keyboard free. It does not lower the risk. Read the [full risk](#ban-risk) first.
 
-1. [Install](#install), open the app and choose 在后台跑，不打扰我 (In the background).
+1. [Install](#install), open the app and choose 在后台跑 (In the background). Try one run on your own desktop first.
 2. Follow [Setting up the background desktop](#setting-up-the-background-desktop). This takes a few extra steps once.
 3. Log in to the game on that desktop, change the five settings and get on the butterfly mount.
 4. Read the risk notice, tick the box yourself, then click 开始跑图 (Start). You can keep using your PC.
@@ -194,7 +194,7 @@ The game and the app use a lot of memory, so a PC with 16 GB may stutter. Whethe
 
 ## Ban risk
 
-**Everything that uses the mouse and keyboard can get your account banned.** The app presses keys and moves the mouse for you, which may break the game's rules. If the publisher detects it, you may get a warning, a login restriction or a ban, and you may lose your characters, Kibo and anything you paid for. The app cannot promise that it will not be detected. You take this risk yourself. **Running in the background carries the same risk.**
+**Everything that uses the mouse and keyboard can get your account banned.** The app presses keys and moves the mouse for you. The publisher's [fair-play statement](https://www.taptap.cn/moment/874001843280152587) (Chinese) forbids cheats and third-party tools, and its [letter of December 7](https://www.taptap.cn/moment/879126562593572783) says accounts found using cheats or scripts will be punished. If the publisher detects it, you may get a warning, a login restriction or a ban, and you may lose your characters, Kibo and anything you paid for. The app cannot promise that it will not be detected. You take this risk yourself. **Running in the background carries the same risk.**
 
 None of these features start until you tick 我已了解键鼠模拟的封号风险 (I understand the ban risk of simulated input). You can take the tick back at any time under 设置 (Settings), 我同意过的事 (Things I agreed to).
 
@@ -203,7 +203,7 @@ None of these features start until you tick 我已了解键鼠模拟的封号风
 | Look at 地图 (Map) | No. It only looks at the game picture. |
 | Play yourself with 帮我盯着 (Watch for me) | No. It only looks at the game picture. |
 | 开始跑图 (Start) | **Yes.** You have to tick a box first. |
-| Collect eggs, or farm Kibo repeatedly | **Yes.** It asks once more the first time. |
+| Collect eggs or daily chests, or farm Kibo repeatedly | **Yes.** It asks once more the first time. |
 
 For everything else, see the [feature list](#features).
 
@@ -278,12 +278,12 @@ Only trust the GitHub release page and the links on this page. Copies from other
 
 ## First run
 
-After installing, the home page of the app takes you through three steps of its own.
+After installing, the home page of the app takes you through three steps of its own. After that it shows a short list of four things to try, which ticks itself. You can bring it back under 帮助 (Help), 新手引导 (Getting started).
 
 **1. Choose where it runs.** Pick one of three:
 
-- **在后台跑，不打扰我 (In the background):** uses the mouse and keyboard, ban risk. The game runs on a second, hidden desktop, so you can keep using your PC. This needs some [one-time setup](#setting-up-the-background-desktop).
-- **用我现在的桌面 (On my current desktop):** uses the mouse and keyboard, ban risk. Works right away. Open the game yourself and enter the open world first. Leave the mouse and keyboard alone while it runs.
+- **用我现在的桌面 (On my current desktop), use this the first time:** uses the mouse and keyboard, ban risk. Works right away. Open the game yourself and enter the open world first. Leave the mouse and keyboard alone while it runs.
+- **在后台跑 (In the background), for later:** uses the mouse and keyboard, ban risk. The game runs on a second, hidden desktop, so you can keep using your PC. Disconnect game controllers first: a controller may also control the game in the background. This needs a few minutes of [one-time setup](#setting-up-the-background-desktop), four steps shown in the app.
 - **我自己玩，只帮我盯着 (I play, it only watches):** does not touch the mouse and keyboard. The app only looks at the picture.
 
 **2. Prepare two things in the game.** Press <kbd>Esc</kbd> in the game and click the gear at the top left to open the settings. In the row of small icons at the very bottom, the leftmost is 控制 (Controls) and the rightmost is 其他 (Other).
@@ -305,7 +305,15 @@ Then get on the butterfly mount. If you do not have it, see [Choosing a mount](#
 
 The first run covers only 新芽山谷. The app first estimates 45 minutes; the author's own runs took about half an hour. You can change the map on the home page later.
 
-To stop, click 停止 (Stop) or press <kbd>F9</kbd>. <kbd>F9</kbd> works in any window and can be changed in Settings.
+**What happens after you click Start** (on your own desktop):
+
+1. It counts down 5 seconds. Take your hands off the mouse and keyboard.
+2. The game comes to the front and the flight begins. It covers the ok-kibo window. That is normal.
+3. The first time, it stops in the air and turns around for about ten seconds to measure the camera. It is not stuck.
+4. To stop, press <kbd>F9</kbd>. It works in any window and can be changed in Settings.
+5. When it is done, press <kbd>Alt</kbd>+<kbd>Tab</kbd> to come back and see what it found.
+
+In the background, keep using your PC. You can also stop it with the red 停止 (Stop) button.
 
 The switch at the top right changes between 简易 (Simple) and 进阶 (Advanced). Simple shows only the common pages. Switching does not affect a run in progress.
 
@@ -316,11 +324,12 @@ The game picture is shown on the 后台桌面 (Background desktop) page. Closing
 <details>
 <summary><strong>Step by step (first time only)</strong></summary>
 
-1. On the home page, choose 在后台跑，不打扰我. Then open 后台桌面 (Background desktop) on the left and click 启动 (Start).
-2. If it says Windows 未启用子会话 (child sessions are off), click 启用 (Enable) below, then click 启动 again. This is needed once. If it asks for administrator rights, close the app, right-click its icon and choose Run as administrator.
-3. If it asks for a password, enter your Windows account password, not your PIN. For a Microsoft account, use that account's password. It is stored in Windows Credential Manager and the app does not send it anywhere. No password, a wrong password or a failed sign-in: see [Cannot sign in](#cannot-sign-in) below.
-4. When the desktop appears, open the game in it as you normally would, log in, enter the open world, change the five settings and get on your mount.
-5. **If your clicks do nothing there, turn off 仅查看 (View only) at the bottom right of that page.** Turn it back on when you are done. Do the same whenever the app stops and asks for your help.
+1. **Turn on the Windows feature.** Choose 在后台跑 (In the background) on the home page. If administrator rights are needed, the app shows a button that restarts it as administrator.
+2. **Sign in to the background desktop.** Click 现在登录 (Sign in now). If it asks for a password, enter your Windows account password, not your PIN. For a Microsoft account, use that account's password. It is stored in Windows Credential Manager and the app does not send it anywhere. No password, a wrong password or a failed sign-in: see [Cannot sign in](#cannot-sign-in) below.
+3. **Open the game in it.** Click 我来打开 (I'll open it) and your mouse works on that desktop. Open the launcher and log in as usual. Close the game and its launcher on your own desktop first.
+4. **Enter the open world.** The step ticks itself once the app knows where you are. Then change the five settings and get on your mount.
+
+Whichever step you are on, the app says there what to do. If the app later asks for your help and your clicks do nothing, turn off 仅查看 (View only) at the bottom right of the 后台桌面 (Background desktop) page.
 
 </details>
 
@@ -331,21 +340,25 @@ The game picture is shown on the 后台桌面 (Background desktop) page. Closing
 
 **Try this first: restart the PC, then click 启动 (Start) without entering a password.** Windows only skips the password if you have signed in to the PC again after this feature was turned on. Signing in with a PIN, fingerprint or face is fine.
 
-If you entered a password before, make the app forget it: on the 后台桌面 (Background desktop) page click 设置 (Settings) at the bottom left, then 忘记 (Forget) next to 已保存的密码 (Saved password).
+If you entered a password before, make the app forget it: on the 后台桌面 (Background desktop) page click 设置 (Settings) at the bottom left, then 忘掉 (Forget) next to 已保存的密码 (Saved password). Otherwise 启动 signs in with the saved one again.
 
 If it still fails, look at the code in the message:
 
 | Code | What it means | What to do |
 | --- | --- | --- |
-| 2055 | Wrong password | Enter your Windows password, not the PIN. For a Microsoft account, use that account's password. |
+| 2055 | Wrong password | Forget the saved password first, then enter it again: your Windows password, not the PIN. For a Microsoft account, use that account's password. |
 | 3079 | Windows does not allow this account to sign in this way, most likely because it has no password | Forget the saved password, restart, then click 启动 without a password. |
-| 3335 | Too many wrong attempts, the account is locked for a while | Stop trying. Wait 15 minutes or so, restart, then click 启动 without a password. |
-| 516, 264, 2308 | Not about the password: the Windows remote desktop service cannot be reached | Restart first. If that does not help, press <kbd>Win</kbd>+<kbd>R</kbd>, run `services.msc` and find Remote Desktop Services. If its startup type is Disabled, set it to Manual, then start it. "Optimizer" tools often turn it off. |
+| 3335 | Too many wrong attempts, the account is locked for a while | Stop trying. Forget the saved password, wait 15 minutes or so, restart, then click 启动 without a password. |
+| 516, 264, 1796, 2308 | Not about the password: the Windows remote desktop service cannot be reached | Restart first. If that does not help, press <kbd>Win</kbd>+<kbd>R</kbd>, run `services.msc` and find Remote Desktop Services. If its startup type is Disabled, set it to Manual, then start it. "Optimizer" tools often turn it off. |
 | 3847, 4615 | The password has expired | Set a new password in Windows first. |
+| 2823, 3591 | This Windows account is disabled or has expired | Sign in to the PC with an account that works. |
 
+- **Any other code:** restart first. If that does not help, send the author a screenshot of that page.
+- **You can already see the desktop, but the app says its helper did not start:** this has nothing to do with the password. Click 再试一次 (Try again), and choose Yes if Windows asks for permission. You do not need to open the app again in there. If the launcher shows "The request is not supported" (不支持该请求) there, this PC most likely cannot run programs that need admin rights on that desktop: use your current desktop, then click 打包 (Pack) on the 帮助 (Help) page and send the result to the author.
 - **Your account has no password:** restart as described above. Usually it stops asking.
 - **Passwordless Microsoft account:** try the restart first. If it still asks, the only way is to turn off "Passwordless account" on the security page of your Microsoft account and set a password. Otherwise use your current desktop.
-- **Nothing works:** use your current desktop. Map runs and egg collection work the same there; only repeated farming does not.
+- **Forgot the password:** try the restart first as well. If it still asks and you use a Microsoft account, set a new password on the Microsoft account website.
+- **Nothing works:** use your current desktop. Map runs and egg collection work the same there; daily chests and repeated farming do not.
 
 That no password is needed after a restart comes from Microsoft's documentation. The author has not tried it on a PC without a password.
 
@@ -413,11 +426,15 @@ Everything below was tested on one PC only, the author's: mostly 1920×1080, bac
 
 **These use the mouse and keyboard, with a [ban risk](#ban-risk):**
 
-- **Automatic run:** home page, or 自动跑图 in Advanced. Works. Both maps were completed in one go twice.
+- **Daily page:** 每天刷新 on the left. Things that renew at 4:00 every morning, on one page. Pick some and it does them in one go. If you stop halfway, it continues from there next time.
+- **Automatic run:** home page, or 自动跑图 in Advanced. Works. Both maps have been completed.
+- **Let the app plan a route** <kbd>Experimental</kbd>: 自动跑图 in Advanced, route set to 让软件规划. Choose the flight height and the longest time, and it plans a route by itself.
+- **Daily chests** <kbd>Trial</kbd>**:** 每天刷新 (Daily) on the left. The purple chests move every day; the app flies to each place, looks, and opens the chest if there is one. Background only, about 1 to 3 minutes per place. It skips places it cannot see clearly, and runs from mimics without fighting. In one full round of both maps it opened 18 chests in 49 places.
 - **Egg collection:** 去捡蛋 (Collect eggs) under 今天的发现 (Found today) on the home page, and below the map. Works. Do a run first: the app notes which nests have eggs as it passes them. Large nests guarded by Kibo cannot be collected.
-- **Repeated farming** <kbd>Experimental</kbd>: 反复打奇波 in Advanced. Background desktop only. The longest session so far was 22 minutes.
+- **Repeated farming** <kbd>Experimental</kbd>: 反复打奇波 in Advanced. Background desktop only. The longest session so far was 22 minutes. You can choose which team member fights. It only uses normal attacks, so pick a melee character whose normal attacks are strong.
 - **Go to a place** <kbd>Experimental</kbd>: click a spot on the map, then 去这里 (Go here). It stops outside boss areas.
 - **Draw a line and fly it** <kbd>Experimental</kbd>: 画路线 (Draw route) on the map, then 飞这条 (Fly this).
+  Lines you drew in APbetterMap can be brought over: click 搜索与图层 (Search and layers) on the map, open the 画线 (Draw) tab and click 从更好的地图导入 (Import from APbetterMap). It accepts the old app's whole folder, a route file it saved, or a share code starting with `APBR1:`. You get a list first, showing how much of each line can be flown, and tick what you want. Each stroke becomes its own line. The old app's files are not changed.
 - **Warehouse and homestead** <kbd>Experimental</kbd>: 仓库家园 in Advanced. It pages through the game screens, then suggests which Kibo could be released and how to staff the homestead. It only looks: you do the locking, releasing and assigning yourself from its lists.
 - **Connect your own AI** <kbd>Experimental</kbd>: AI in Advanced. You need your own API key and pay that provider directly. Asking it questions does not use the mouse and keyboard. Letting it look through the game, or letting another AI program on your PC operate the app, does.
 - **Teams and upgrades:** 配队养成. Suggests what to farm today and which characters to bring. The results have not been compared with real fights. Entering characters and levels yourself does not use the mouse and keyboard. 去游戏里看一遍 (Look through the game), which pages through your characters and bag for you, does.
@@ -426,9 +443,11 @@ Everything below was tested on one PC only, the author's: mostly 1920×1080, bac
 
 - **Map and position:** 地图 (Map). Works.
 - **Watch for me:** 帮我盯着 on the home page. You play, it looks at the picture and notes rare Kibo.
-- **Sightings:** 发现 (Found). Works. Each one has a time, a place and a screenshot.
+- **Chest finder:** 小工具 (Tools) on the left. Shows 362 one-time chests on three maps, in seven groups by how they open. You tick the ones you have opened: the app cannot tell, and it does not open them for you.
+- **Sightings:** 发现 (Found). Works. Each one has a time, a place and a screenshot; the ones still there come first. Mark one 抓到了 (Caught) or 去了没有 (Not there), and take it back if you slip.
 - **Several game accounts:** automatic. Works. Each account's records are kept apart.
 - **Local statistics:** 统计 (Statistics) in Advanced. Counts how often each place was checked and what appeared there.
+- **Shared chance map:** <https://stats.kacarl.com/>, open to everyone (Chinese). If you like, turn on 参加大家的统计 (Join the shared statistics) under 统计 to send, anonymously, which places you checked and what appeared. **Off by default**, and you can turn it off at any time.
 
 **Not available yet:**
 
@@ -449,7 +468,7 @@ Everything below was tested on one PC only, the author's: mostly 1920×1080, bac
 
 ## Updating
 
-This page describes **1.1.2**. Compared with 1.1.1 it changes one thing: flying close to the ground, egg collection and repeated farming keep working after a game update. Version 1.1 has a completely new interface. If you are updating from 1.0, start with [what changes](#coming-from-10). If you still use 1.0.8, read the [1.0.8 guide](https://github.com/KaCarl19/ok-kibo/blob/v1.0.8/README.md) (Chinese).
+This page describes **1.2.0**. The interface is completely different from 1.0. If you are updating from 1.0, start with [what changes](#coming-from-10). If you still use 1.0.8, read the [1.0.8 guide](https://github.com/KaCarl19/ok-kibo/blob/v1.0.8/README.md) (Chinese).
 
 If a run is in progress, stop it first. How the update happens depends on how you open the app:
 
@@ -485,7 +504,7 @@ If the connection drops during an update, open the app again later. If it was cl
 
 By default the app never touches anything that costs money: no gacha, no top-ups, no purchases. When it sees such a screen, it stops and waits for you. Please leave 允许操作氪金内容 (Allow paid content) off.
 
-At 4 a.m. Beijing time the monthly card screen appears. By default the app stops and waits until you close it. The first time, it asks whether it may close that screen itself from then on. It only clicks close.
+At 4 a.m. Beijing time the monthly card screen appears. By default the app closes it for you: it waits for the claim screen to pass, then clicks the empty area below the 获得 (Obtained) screen once. If it sees a price or 购买 (Buy), it stops and waits for you. To turn this off, open 自动跑图 (Automatic run) in the advanced view and switch off 4 点的月卡画面自动关掉.
 
 ## What leaves your PC
 
@@ -493,6 +512,7 @@ Sightings, screenshots and recordings stay on your PC. The items below are off b
 
 - **Your own AI:** your question and the calculated results go to the provider you chose. The AI page lists everything that was sent.
 - **Phone notifications:** the notification text and where the rare Kibo is.
+- **Shared statistics:** one small package a day with the spawn points you checked and which rare Kibo appeared where. It contains no name, no game account and no time of day. It carries a random number, used to avoid counting twice and to delete what you sent. The combined result is public on a web page.
 
 The app also goes online to check for and download new versions. It connects to GitHub, and sometimes to MirrorChyan, PyPI and mirrors in China. If you saved a MirrorChyan CDK in Settings, that CDK is sent to MirrorChyan.
 
@@ -508,6 +528,12 @@ The app also goes online to check for and download new versions. It connects to 
 
 ## After a run
 
+1. **Where it is:** click a sighting in 发现 (Found), then 在地图上看 (Show on map). The star is the Kibo.
+2. **Getting there:** go yourself. Or click the star, choose 去这里 (Go here), then click 去这里 once more below the map. The app uses the mouse and keyboard, flies above it and does not land.
+3. **Mark it afterwards:** in 发现, click 抓到了 (Caught), or 去了没有 (Not there) if it was gone. Use 看错了 (Wrong) only if there was never one there.
+
+New ones appear every day at 4 a.m. Beijing time, and the old ones are gone. Finding none is common: running the same map again on the same day usually gives the same result, so pick the other map.
+
 - 上一趟 (Last run) on the home page shows the time, the number of finds and the missed spots.
 - 发现 (Found) has one line per sighting, with a screenshot and position.
 - In Advanced, 每趟结果 (Results per run) opens the folder of a run. `summary.md` in that folder is the full report.
@@ -516,9 +542,9 @@ Positions are read from the picture and can be a few metres off. Those marked as
 
 ## Known problems
 
-- The author's PC has crashed with a blue screen three times while the game and the app were both open. The crash records show that all three stopped inside the game's own anti-cheat driver. Whether it also happens without the app is not known. Save your work before you open them.
+- The author's PC has crashed with a blue screen four times while the game and the app were both open. The records of the first three show that they stopped inside the game's own anti-cheat driver; the fourth has the same stop code. Whether it also happens without the app is not known. Two of them happened while many other programs were being opened and closed, so avoid that during a run. Save your work before you open them.
 - The app and the game use a lot of memory. A PC with 16 GB may stutter.
-- After a game update, 1.1.2 keeps using the previous terrain data and tells you so. If the game changed the map, it may bump into new things. In 1.1.1 and earlier, flying close to the ground, egg collection and repeated farming stop working until you update ok-kibo.
+- After a game update, the app keeps using the previous terrain data and tells you so. If the game changed the map, it may bump into new things. In 1.1.1 and earlier, flying close to the ground, egg collection and repeated farming stop working until you update ok-kibo.
 
 ## Common questions
 
@@ -526,6 +552,13 @@ Positions are read from the picture and can be a few metres off. Those marked as
 <summary><strong>The app cannot tell where I am</strong></summary>
 
 Close the game's menus so the whole minimap at the top left is visible. The minimap must be set to 锁定方向 (Fixed direction). Do not stand on water.
+
+</details>
+
+<details>
+<summary><strong>The character in the background moves by itself</strong></summary>
+
+This is most likely a game controller. While the game runs in the background, your controller may control it too. Unplug it or turn it off, and use the keyboard and mouse. To play something else with the controller, wait until the app has stopped. If it still happens, stop the app, open 帮助 (Help), click 打包 (Pack) and send the picture it makes to the author privately.
 
 </details>
 
@@ -558,10 +591,12 @@ Delete the file to get the new interface back.
 
 ## Getting help
 
+**Look it up first.** Click 帮助 (Help) at the bottom left of the app and pick the problem closest to yours. If it is not there, pack the records.
+
 [Join the QQ group (1125272810)](https://qm.qq.com/q/8X1QPu2DQc) or [open an issue](https://github.com/KaCarl19/ok-kibo/issues). Tell us the version, what you clicked, what happened, the time, and whether it ran in the background or on your own desktop.
 
 > [!WARNING]
-> 帮助 (Help), 打包 (Pack) puts the app's records into one file in your Downloads folder. It is not sent automatically. **Send this file to the author privately. Do not post it in an issue or in the group.** It shows when you played and where you went. With screenshots, it also shows your in-game name and UID.
+> 帮助 (Help), 打包 (Pack) puts the app's records into one picture in your Downloads folder. It is not sent automatically. On QQ, **tick 原图 (Original) when you send it, and do not send a screenshot of it**, or the records are lost. **Send this picture to the author privately. Do not post it in an issue or in the group.** It shows when you played and where you went. With screenshots, it also shows your in-game name and UID. Your Windows user name and UID are removed from the text records first. If you ran text recognition from 更多工具 (More tools), the records hold the words that were on screen, which may include your in-game name.
 
 See what the author is working on under [Progress](https://ok-kibo-feedback.shimakazebz.workers.dev/) (Chinese).
 
@@ -572,5 +607,13 @@ See the [source setup instructions](README.md#从源码运行) (Windows, Python 
 ok-kibo is free. If you paid for it, ask the seller for a refund. [GitHub Sponsors](https://github.com/sponsors/KaCarl19) and [爱发电](https://ifdian.net/a/kacarl) support development without unlocking extra features.
 
 [Apache License 2.0 with the Commons Clause and additional terms](LICENSE) applies. **Selling the software is prohibited.** Third-party map tiles, point data, game imagery and the separately distributed proprietary height model are excluded.
+
+Work by others:
+
+- Points and icons on the big map: [素素地图 (Susu Map)](https://lsxy.susudesu.com), [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/), taken on 8 December 2026, not modified.
+- Version 1.1.1 and earlier included points, region outlines and a few small icons compiled by 星原档案室／普罗米利亚星图. Source: <https://promilia.wiki>; licence: [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/); data version: CN open beta 3217420; not modified. They are no longer included from 1.1.2 on. The base map of 夏露露村 is game imagery downloaded from that site and is still used.
+- Game icons, imagery and text belong to the rights holders of the game.
+
+They did not take part in this project and do not endorse it.
 
 ok-kibo is made by a player. It is not official software and has no connection with the game's developer or publisher.

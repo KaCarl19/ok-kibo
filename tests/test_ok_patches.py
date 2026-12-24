@@ -284,7 +284,7 @@ class OldBoxesTests(unittest.TestCase):
 class RouteSelfLaunchTest(unittest.TestCase):
     def controller(self, task, exists, reachable=True, *, reply=None, sessions=None, refresh=None,
                    registrations=None, on_wait=None, on_ping=None, exit_event=None, start_timeout=1,
-                   registration_timeout=1, elevated=True, client_override=None, own=""):
+                   registration_timeout=1, elevated=True, client_override=None, own="", user=None, tab=None):
         from src.ui import ok_patches
 
         calls = []
@@ -333,6 +333,8 @@ class RouteSelfLaunchTest(unittest.TestCase):
                 patch("ok.child_session.host.settings", return_value={"elevate": elevated}), \
                 patch("ok.child_session.win_api.child_session_id", side_effect=next_session), \
                 patch("ok.child_session.win_api.current_session_id", return_value=1), \
+                patch("src.kibo.child_apps.has_user", side_effect=lambda _session: user() if callable(user) else user), patch("ok.og.main_window", SimpleNamespace(child_session_tab=tab), create=True), \
+                patch("src.kibo.helper_trail.clues", return_value="线索在这里"), \
                 patch("ok.og.device_manager", manager, create=True), patch("ok.core.events.communicate") as comm:
             result = c._start_child_session({"device": "windows"})
         return result, calls, comm
@@ -394,19 +396,73 @@ class RouteSelfLaunchTest(unittest.TestCase):
         self.assertIn(DESK_SIGN_IN, ASKS)
         for left in (None, {"session": 6, "pid": 20}):          # 上一次登录留下的登记，不算登好了
             seen.clear()
-            self.controller(task, exists=False, registrations=[left] * 400, start_timeout=120, on_wait=lambda: seen.append((self.elapsed, task.asks)))
+            self.controller(task, exists=False, registrations=[left] * 400, start_timeout=120, user=False, on_wait=lambda: seen.append((self.elapsed, task.asks)))
             self.assertEqual({""}, {asks for at, asks in seen if at < 20})
             self.assertEqual({DESK_SIGN_IN}, {asks for at, asks in seen if at > 30})
         self.assertEqual("", task.asks, "不等了就收掉")
         new, seen[:] = {"session": 7, "pid": 27, "elevated": True}, []
-        self.controller(task, exists=False, registrations=[None] * 80 + [new] * 3, start_timeout=120, on_wait=lambda: seen.append(task.asks))
+        self.controller(task, exists=False, registrations=[None] * 80 + [new] * 3, start_timeout=120, user=False, on_wait=lambda: seen.append(task.asks))
         self.assertEqual((DESK_SIGN_IN, ""), (seen[-1], task.asks))
+
+    def test_says_which_of_the_three_it_is(self):
+        """12-24 玩家截图：桌面都看到了，还叫他填密码。没登录进去、登录好了助手没起来、说不准，各说各的。"""
+        from src.kibo.game_launcher import ASKS, DESK_LATE, DESK_SIGN_IN, DESK_UNSURE
+        mod, task = self.patches(), self.route()
+        task.asks = ""
+        self.assertLessEqual({DESK_LATE, DESK_UNSURE}, ASKS)
+        told = SimpleNamespace(_logged_in=True, view=SimpleNamespace(is_connected=True))
+        for user, tab, ask, why in ((False, None, DESK_SIGN_IN, mod._SESSION_WAIT), (True, None, DESK_LATE, mod._SESSION_LATE), (None, None, DESK_UNSURE, mod._SESSION_UNSURE),
+                                    (None, told, DESK_LATE, mod._SESSION_LATE), (False, told, DESK_UNSURE, mod._SESSION_UNSURE)):
+            for left in (None, {"session": 6, "pid": 20}):
+                with self.subTest(user=user, told=tab is not None, left=left), self.assertLogs("ok.kibo.ok_patches", "WARNING") as log:
+                    seen = []
+                    _, _, comm = self.controller(task, exists=False, registrations=[left] * 400, start_timeout=120, user=user, tab=tab, on_wait=lambda: seen.append((self.elapsed, task.asks)))
+                    self.assertEqual({""}, {asks for at, asks in seen if at < 20})
+                    self.assertEqual({ask}, {asks for at, asks in seen if at > 30})
+                    self.assertEqual(why, self.reason(comm))
+                    self.assertEqual(why is mod._SESSION_LATE, "线索在这里" in "".join(log.output))
+        for text in (DESK_LATE, mod._SESSION_LATE, mod._SESSION_MUTE):
+            self.assertIn("登录好了", text)
+            self.assertNotIn("PIN", text)
+
+    def test_just_typed_the_password_gives_the_helper_a_moment(self):
+        """停在输密码好久，刚填好：助手也要十几秒，不能马上就说它没起来。"""
+        from src.kibo.game_launcher import DESK_LATE, DESK_SIGN_IN
+        task, seen = self.route(), []
+        task.asks = ""
+        self.controller(task, exists=False, registrations=[None] * 400, start_timeout=120, user=lambda: self.elapsed >= 60, on_wait=lambda: seen.append((self.elapsed, task.asks)))
+        self.assertEqual({DESK_SIGN_IN}, {asks for at, asks in seen if 30 < at < 60})
+        self.assertEqual({""}, {asks for at, asks in seen if 61 < at < 80})
+        self.assertEqual({DESK_LATE}, {asks for at, asks in seen if at > 90})
+
+    def test_turned_away_says_the_code_at_once(self):
+        task, seen = self.route(), []
+        task.asks = ""
+        tab = SimpleNamespace(_kibo_signin="saved", _kibo_code=2055, _status=dict(saved_user="x"), _starting=False, _logged_in=False, view=SimpleNamespace(is_connected=False))
+        for session in (None, 7):                               # 有时候连接断了，那块停在登录的桌面还留着
+            seen.clear()
+            _, _, comm = self.controller(task, exists=False, sessions=[session] * 400, registrations=[None] * 400, user=False, start_timeout=30, tab=tab, on_wait=lambda: seen.append((self.elapsed, task.asks)))
+            self.assertIn("没登录进去（代码 2055）", self.reason(comm))
+            self.assertTrue(all("（代码 2055）" in asks for at, asks in seen if at > 1))
+            self.assertEqual({""}, {asks for _at, asks in seen[:1]}, "还没去连，上一次的代码不算这一次的")
+            self.assertIn("到「后台桌面」页点「重新填密码」", self.reason(comm), "人在首页，那个按钮不在这里")
+        from src.kibo.plain_words import classify
+        from src.ui import desk
+        for code in (*desk.FAILS, 8455):
+            tab._kibo_code = code
+            self.assertEqual("desk", classify(desk.turned_away(tab)), code)
+        tab._starting = True
+        self.assertEqual("", desk.turned_away(tab), "又去登录了，上一次的不再说")
+
+    def test_cannot_read_the_state_is_not_called_not_signed_in(self):
+        _, _, comm = self.controller(self.route(), exists=False, registrations=OSError("读不出来"))
+        self.assertEqual(self.patches()._SESSION_UNSURE, self.reason(comm))
 
     def test_what_it_says_is_for_people(self):
         from src.kibo.plain_words import classify, plain
         from src.ui.ui_state import _spoken
         mod = self.patches()
-        for text in (mod._SESSION_WAIT, mod._SESSION_STALE, mod._SESSION_MUTE, mod._SESSION_CHANGED, mod._SESSION_PERMISSION):
+        for text in (mod._SESSION_WAIT, mod._SESSION_LATE, mod._SESSION_UNSURE, mod._SESSION_MUTE, mod._SESSION_CHANGED, mod._SESSION_PERMISSION):
             with self.subTest(text):
                 self.assertNotIn("子会话", text)
                 self.assertIn("「后台桌面」页", text)
@@ -532,10 +588,10 @@ class RouteSelfLaunchTest(unittest.TestCase):
         old = {"session": 6, "pid": 20, "elevated": True}
         result, calls, comm = self.controller(self.route(), False,
                                               registrations=[old] * 60,
-                                              start_timeout=25, registration_timeout=1)
+                                              start_timeout=25, registration_timeout=1, user=True)
         self.assertEqual((result, calls, self.elapsed), (False, [], 25))
         self.client.try_call.assert_not_called()
-        self.assertEqual(self.reason(comm), self.patches()._SESSION_STALE)
+        self.assertEqual(self.reason(comm), self.patches()._SESSION_LATE)
 
     def test_current_session_registration_keeps_login_window(self):
         # 助手已经登记在当前子会话但还连不上，等待也不能短于框架原来的登录时限。
@@ -587,11 +643,11 @@ class RouteSelfLaunchTest(unittest.TestCase):
         old = {"session": 6, "pid": 20, "elevated": True}
         result, calls, comm = self.controller(
             self.route(), False, sessions=[6, 6, 7], registrations=[old] * 10, reachable=False,
-            start_timeout=2)
+            start_timeout=2, user=True)
         self.assertEqual((result, calls, self.elapsed), (False, [], 2))
         self.assertEqual(self.client.try_call.call_count, 1)
         self.manager.do_refresh.assert_not_called()
-        self.assertEqual(self.reason(comm), self.patches()._SESSION_STALE)
+        self.assertEqual(self.reason(comm), self.patches()._SESSION_LATE)
 
     def test_illegal_session_after_relock_still_rejected(self):
         for bad in (1, 0, -3, True, 7.0, "7"):
@@ -786,6 +842,23 @@ class RouteSelfLaunchTest(unittest.TestCase):
             tab._launch_generation = 5
             _fallback_agent_after_status(tab, {"session": 7})
         self.assertEqual(start.call_count, 2)
+
+    def test_not_started_while_it_still_asks_for_the_password(self):
+        """一次登录只起一回。停在输密码时就起掉，等他填好就没有人再起了：桌面看得到，助手永远不来。"""
+        from src.ui import ok_patches
+        now, user = [100.], [False]
+        tab = SimpleNamespace(_disposed=False, _logged_in=False, _launch_generation=4, view=SimpleNamespace(is_connected=True), _start_agent_launcher=Mock(), _kibo_began=95.)
+        with patch("ok.child_session.win_api.child_session_id", return_value=7), patch("ok.child_session.win_api.current_session_id", return_value=1), \
+                patch("src.kibo.child_apps.has_user", side_effect=lambda _session: user[0]), patch.object(ok_patches.time, "monotonic", lambda: now[0]):
+            look = lambda: ok_patches._fallback_agent_after_status(tab, {"session": 7})
+            look()
+            tab._start_agent_launcher.assert_not_called()
+            user[0] = True
+            look()
+            tab._start_agent_launcher.assert_called_once_with()
+            user[0], now[0] = False, 300.
+            look()
+            self.assertEqual(2, tab._start_agent_launcher.call_count, "万一是 Windows 说错了，也不能永远不起")
 
     def test_status_fallback_rejects_unknown_or_main_session(self):
         from src.ui.ok_patches import _after_session_login, _fallback_agent_after_status

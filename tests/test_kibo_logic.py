@@ -287,7 +287,7 @@ class ObservationTests(unittest.TestCase):
         from src.kibo.map_service import MapService
         svc = Mock(generation=1)
         for edge, precise, confirmed, expected in (
-                (None, [], [], "本帧无可信定位"), (True, [], [], "仅边缘方向"),
+                (None, [], [], "本帧无可信定位"), ((("fls", 1., 1., True, .9),), [], [], "仅边缘方向"),
                 (None, [1], [], "候选待核"), (None, [1], [1], "有坐标，精确确认")):
             svc.apply_sightings.return_value = confirmed
             with self.assertLogs("ok", level="INFO") as logs:

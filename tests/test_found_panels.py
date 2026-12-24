@@ -105,6 +105,35 @@ class Data(Plain):
         self.assertEqual({"g": "you", "d": "auto"}, {one.id: one.wrong for one in finds if one.wrong}, "说过看错了的也在，才找得回来；同一只只列一行")
         self.assertEqual(frozenset({"e"}), twins_of(store))
 
+    def test_which_are_still_there_comes_first(self):
+        """还在的在前，最后看到的最前；标过的收到后面，看错了的最后。只数一只都不少。"""
+        from src.ui.panels.p_found import old_of, today_of, together
+        t0, hour = at(22, 9).timestamp(), 3600
+        store = self.store(mark("a", t0, last=t0 + 9 * hour), mark("b", t0 + hour, x=5000.), mark("c", t0 + 2 * hour, x=6000., last=t0 + 3 * hour), mark("d", t0 + 4 * hour, x=7000.),
+                           mark("e", t0 + 5 * hour, x=7100., near_at=t0 + 6 * hour, last=t0 + 11 * hour), mark("f", t0, x=8000., same_as="b", near_at=t0 + 10 * hour),
+                           deleted=(mark("g", t0 + 5, x=9000.),))
+        store.say("d", "away")
+        store.say("c", "caught")
+        finds = {one.id: one for one in today_of(store)}
+        self.assertEqual(["b", "a", "e", "d", "c", "g"], list(finds))
+        self.assertEqual(at(22, 15), finds["e"].last, "只在边上闪过的，不算看到它")
+        self.assertEqual(at(22, 19), finds["b"].last, "同一只的另一条后来看到过，照最晚的")
+        self.assertEqual([("away", True), ("caught", True), ("", False)], [(finds[id].caught, finds[id].over) for id in "dcb"])
+        self.assertIn("改回还在", finds["d"].told)
+        self.assertIn("最后看到 18:00", finds["a"].said)
+        old = old_of([record(at(21, 20), mark_id="z"), record(at(21, 22), mark_id="y", over="caught")])
+        self.assertEqual(["b", "a", "e", "d", "c", "g", "z", "y"], [one.id for one in together(old, tuple(finds.values()))])
+        self.assertEqual(["", "caught"], [one.caught for one in old], "昨天抓到了哪几只还看得出来，没写过的照样读")
+
+    def test_when_the_next_ones_come(self):
+        from src.ui.panels.p_found import renew_left, today_words
+        self.assertEqual(["13 小时 28 分", "24 小时", "1 分钟", "59 分钟", "1 小时"],
+                         [renew_left(now) for now in (NOW, at(22, 4), at(22, 3, 59), at(22, 3, 1), at(22, 3))])
+        self.assertEqual(["13 小时", "28 分钟"], [renew_left(now, short=True) for now in (NOW, at(23, 3, 32))])
+        some = (find("1"), find("2", caught="caught"), find("3", caught="away"), find("4", caught="left"), find("5", wrong="you"), find("6", at(21, 9)))
+        self.assertEqual("今天 4 只，还在 2 只，已经抓到了 1 只，去了没有 1 只。北京时间凌晨 4 点换新的一批，还有 13 小时 28 分。", today_words(some, NOW))
+        self.assertEqual("北京时间凌晨 4 点换新的一批，还有 23 小时 59 分。", today_words(some, at(23, 4, 1)), "过了 4 点，昨天的不再当成还在")
+
     def test_one_kibo_is_one_row(self):
         """今天的照地图上的标记（它越看越准），以前的照记录。同一只按标记的编号认，不重复算。"""
         from src.ui.panels.p_found import old_of, together
@@ -182,6 +211,11 @@ class History(Board):
     def shown(self):
         return [one[0] if isinstance(one, tuple) else one.id for one in self.panel.list.rows.rows]
 
+    def tick(self, box):
+        """勾一下，和点它一样。"""
+        box.toggle()
+        box.clicked.emit()
+
     def pick(self, box, value):
         box.setCurrentIndex(box.findData(value))
         box.activated.emit(box.currentIndex())
@@ -189,40 +223,76 @@ class History(Board):
 
     def test_by_day_newest_first(self):
         panel = self.feed(self.panel, facts(), finds=self.rows)
-        self.assertEqual(["今天", "5", "4", "昨天", "3", "2", "12 月 19 日", "1"], self.shown())
+        self.assertEqual(["今天", "5", "今天标过的", "4", "昨天", "3", "2", "12 月 19 日", "1"], self.shown())
         self.assertEqual("一共 4 只。新芽山谷最多，3 只。", panel.total.text())
-        self.assertEqual(("今天", "1 只"), panel.list.rows.rows[0], "看错了的还列着，不算只数")
+        self.assertEqual(("今天", "还在 1 只"), panel.list.rows.rows[0], "看错了的还列着，不算只数")
+        self.assertEqual("今天 1 只，还在 1 只。北京时间凌晨 4 点换新的一批，还有 13 小时 28 分。", panel.now.text())
         self.assertEqual([], clipped(panel))
         self.feed(panel, facts(), finds=self.rows[:1])
         self.assertEqual("一共 1 只，都在新芽山谷。", panel.total.text())
+
+    def test_the_chart_everyone_made(self):
+        """没参加、一只都没有的也能看。点了由外壳去打开网页；网址空着就没有这一处。"""
+        from src.kibo import stats_cloud
+        for rows in ((), self.rows):
+            panel, asked = self.feed(self.panel, facts(), finds=rows), []
+            panel.pressed.connect(asked.append)
+            self.assertTrue(panel.chart.isVisible())
+            panel.chart.clicked.emit()
+            self.assertEqual(["see_chart"], [one.do for one in asked])
+            self.assertEqual([], clipped(panel))
+            panel.pressed.disconnect(asked.append)
+        with patch.object(stats_cloud, "ADDRESS", ""):
+            self.assertFalse(self.feed(self.panel, facts(), finds=self.rows[:1]).chart.isVisible())
+
+    def test_told_ones_go_behind(self):
+        """标过的收到后面单独一段。勾一下只看还在的；过了 4 点，昨天的一只都不算还在。最窄最矮时不切字。"""
+        rows = (find("a", last=at(22, 14, 5)), find("b"), find("c", caught="caught"), find("d", caught="away"), find("e", wrong="you"), find("f", at(21, 9), caught="caught"))
+        self.panel.setGeometry(0, 0, 480, 300)
+        panel = self.feed(self.panel, facts(), finds=rows)
+        self.assertEqual(["今天", "a", "b", "今天标过的", "c", "d", "e", "昨天", "f"], self.shown())
+        self.assertEqual([("今天", "还在 2 只"), ("今天标过的", "3 只"), ("昨天", "1 只")], [one for one in panel.list.rows.rows if isinstance(one, tuple)])
+        self.assertEqual("今天（4 只）", panel.days.itemText(1), "标过的照样算一只")
+        self.assertEqual([], clipped(panel))
+        self.assertTrue(inside(panel, panel.still) and panel.list.height() >= 80, panel.list.height())
+        self.tick(panel.still)
+        settle()
+        self.assertEqual(["今天", "a", "b"], self.shown())
+        self.feed(panel, replace(facts(), now=at(23, 4, 1)), finds=rows)
+        self.assertEqual([], self.shown())
+        self.assertEqual("还在的一只都没有。", panel.empty.text())
+        self.tick(panel.still)
+        settle()
+        self.assertEqual("昨天", self.shown()[0])
 
     def test_three_ways_to_narrow_it_down(self):
         panel = self.feed(self.panel, facts(), finds=self.rows)
         names = lambda box: [box.itemText(i) for i in range(box.count())]
         self.assertEqual(["两张图都看", "新芽山谷（3 只）", "弗利斯城邦（1 只）"], names(panel.maps))
         self.assertEqual(["哪天的都看", "今天（1 只）", "昨天（2 只）", "12 月 19 日（1 只）"], names(panel.days))
-        self.assertEqual(["在不在都看", "还在的", "已经没了的"], names(panel.still))
         self.pick(panel.maps, "fls")
         self.assertEqual(["昨天", "3"], self.shown())
         self.pick(panel.maps, "")
         self.pick(panel.days, "2026-12-21")
         self.assertEqual(["昨天", "3", "2"], self.shown())
         self.pick(panel.days, "")
-        self.pick(panel.still, "still")
+        self.tick(panel.still)
+        settle()
         self.assertEqual(["今天", "5"], self.shown(), "每天凌晨 4 点换一批，今天的才还在")
-        self.pick(panel.still, "gone")
-        self.assertEqual(["今天", "4", "昨天", "3", "2", "12 月 19 日", "1"], self.shown())
+        self.tick(panel.still)
+        settle()
+        self.assertEqual(9, len(self.shown()))
         self.pick(panel.days, TODAY)
         self.pick(panel.maps, "fls")
         self.assertEqual("这样筛一只都没有，换一种看看。", panel.empty.text())
         self.feed(panel, facts(), finds=self.rows + (find("0", at(18, 9)),))            # 又多了一只，选过的还选着
-        self.assertEqual((TODAY, "fls", "gone"), (panel.days.currentData(), panel.maps.currentData(), panel.still.currentData()))
+        self.assertEqual((TODAY, "fls"), (panel.days.currentData(), panel.maps.currentData()))
 
     def test_before_there_is_anything(self):
         self.feed(self.panel, facts(), finds=None)
         self.assertEqual(["正在翻以前的记录…"], words(self.panel))
         self.feed(self.panel, facts(), finds=())
-        self.assertEqual(["还没有记录。跑一趟，或者打开「帮我盯着」，发现了就会记到这里。"], words(self.panel))
+        self.assertEqual(["还没有记录。去首页点「开始跑图」，或者打开首页的「帮我盯着」，发现了就会记到这里。"], words(self.panel))
 
     def test_picking_with_mouse_and_keys(self):
         panel = self.feed(self.panel, facts(), finds=self.rows)
@@ -235,7 +305,8 @@ class History(Board):
         self.assertEqual(1, panel.list.currentIndex().row())
         panel.window().activateWindow()
         panel.list.setFocus()
-        QApplication.sendEvent(panel.list, QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Down, Qt.KeyboardModifier.NoModifier))
+        for _ in range(2):                                       # 中间隔着「今天标过的」那一行标题
+            QApplication.sendEvent(panel.list, QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Down, Qt.KeyboardModifier.NoModifier))
         self.assertEqual(("pick_find", "4"), self.did()[-1])
 
     def test_two_thousand_rows(self):
@@ -266,7 +337,15 @@ class One(Board):
     def setUp(self):
         from src.ui.panels.p_found import OnePanel
         self.panel = self.put(OnePanel(), 480, 260)
-        self.buttons = lambda: [button.text() for button in (self.panel.see, self.panel.bad, self.panel.back) if button.isVisible()]
+        self.every = [getattr(self.panel, name) for name in ("see", "got", "none", "here", "bad", "back")]
+        self.buttons = lambda: [button.text() for button in self.every if button.isVisible()]
+
+    def test_nothing_to_pick_yet(self):
+        """一只都还没有的，不叫他去点一只。"""
+        self.feed(self.panel, facts(), finds=())
+        self.assertEqual(["以后这里放它的截图、在哪、几点看到的。"], words(self.panel))
+        self.feed(self.panel, facts(), finds=(find("1", at(22, 14)),))
+        self.assertEqual(["在「发现记录」里点一只，这里就写它的详细情况。"], words(self.panel))
 
     def test_what_it_says(self):
         panel = self.feed(self.panel, facts())
@@ -277,12 +356,41 @@ class One(Board):
         for text in (one.kinds, "今天 14:05 看到的", one.how):
             self.assertIn(text, said)
         self.assertNotIn(one.raw, said, "核对用的数字只在进阶里")
-        self.assertEqual(["在地图上看", "看错了"], self.buttons())
+        self.assertEqual(["在地图上看", "抓到了", "去了没有", "看错了"], self.buttons())
         self.assertIn(one.raw, words(self.feed(panel, facts(), find=one, advanced=True)))
         self.assertEqual([], clipped(panel))
         panel.see.clicked.emit()
         panel.bad.clicked.emit()
         self.assertEqual([("see_find", "1"), ("wrong_find", "1")], self.did())
+
+    def test_caught_and_not_there_can_be_taken_back(self):
+        panel = self.feed(self.panel, facts(), find=find("1", mark=True))
+        panel.got.clicked.emit()
+        panel.none.clicked.emit()
+        self.assertEqual([("caught_find", "1"), ("away_find", "1")], self.did())
+        for how in ("caught", "away", "gone"):
+            self.feed(panel, facts(), find=find("1", mark=True, caught=how, told="那一句。", last=at(22, 14, 5)))
+            self.assertEqual(["在地图上看", "改回还在"], self.buttons())
+            self.assertIn("那一句。", words(panel))
+            self.assertIn("今天 10:00 头一次看到，最后看到 14:05", words(panel))
+        panel.here.clicked.emit()
+        self.assertEqual(("here_find", "1"), self.did()[-1])
+        for one in (find("1", mark=True, caught="left"), find("1", mark=True, wrong="you"), find("1", at(21, 9), caught="caught")):
+            self.feed(panel, facts(), find=one)
+            self.assertEqual({"left": 4, "": 2, "caught": 1}[one.caught], len(self.buttons()), "留给他的还在；以前的标不了")
+
+    def test_buttons_stay_when_it_is_narrow_and_low(self):
+        """最窄 300、最矮 210：按钮自己折行，先收起不要紧的字，一个按钮都不能掉到外面。"""
+        self.panel.setGeometry(0, 0, 300, 210)
+        for more in ({}, dict(caught="away", told="你标的去了没有。以后路过又看到它，软件会自己改回还在。", last=at(22, 14, 5)), dict(wrong="auto")):
+            for advanced in (False, True):
+                with self.subTest(more, advanced=advanced):
+                    panel = self.feed(self.panel, facts(), find=find("1", mark=True, **more), advanced=advanced)
+                    self.assertEqual([], [button.text() for button in self.every if button.isVisible() and not inside(panel, button)])
+                    self.assertEqual([], clipped(panel))
+        self.panel.setGeometry(0, 0, 480, 420)
+        settle()
+        self.assertTrue(self.panel.kinds.isVisible() and self.panel.how.isVisible(), "地方够了，收起来的字要回来")
 
     def test_said_wrong_can_be_taken_back(self):
         for why, said in (("you", "你说过这只看错了，没算进只数。"), ("auto", "软件后来从旁边飞过，没再看到，多半看错了，没算进只数。亲眼见过就点「找回来」。")):
@@ -485,6 +593,33 @@ class Browsing(Page):
         self.shell.beat()
         self.wait(lambda: wrong() == ["k1", "k2"])
 
+    def test_what_he_ticked_shows_and_stays(self):
+        """点「抓到了」：列表收到后面，地图跟着变，长期记录写上一笔，过了 4 点还看得出来。点错改得回来，只数一只不少。"""
+        from src.kibo.records import BEIJING, RecordBook
+        self.seen_today("k1")
+        self.seen_today("k2", x=6000.)
+        self.write(*(record(datetime.now(BEIJING), mark_id=id) for id in ("k1", "k2")))
+        self.shell.go("found")
+        self.wait(lambda: self.body("history").finds is not None)
+        over = lambda: {one.mark_id: one.over for one in RecordBook().all() if one.over}
+        listed = lambda: [one[0] if isinstance(one, tuple) else one.id for one in self.body("history").list.rows.rows]
+        self.shell.do(SimpleNamespace(do="caught_find", arg="k1"))
+        self.shell.do(SimpleNamespace(do="away_find", arg="k2"))
+        self.wait(lambda: over() == {"k1": "caught", "k2": "away"})
+        self.shell.do(SimpleNamespace(do="here_find", arg="k2"))
+        self.wait(lambda: over() == {"k1": "caught"})
+        self.shell.beat()
+        self.assertEqual(["今天", "k2", "今天标过的", "k1"], listed())
+        self.assertEqual("今日特殊奇波 2 只，还在 1 只", self.page("MapTab").summary.text())
+        with patch.object(type(self.page("MapTab")), "_focus_mark") as focus:
+            for id in ("k1", "k2"):
+                self.shell.do(SimpleNamespace(do="see_find", arg=id))
+        self.assertEqual([2, 1], [len(call.args) for call in focus.call_args_list], "不在了的，地图上不能说那里有一只")
+        self.assertEqual(2, len(self.store.marks()))
+        before = self.store.version
+        self.shell.do(SimpleNamespace(do="caught_find", arg="没有这一只"))
+        self.assertEqual(before, self.store.version)
+
     def test_brought_back_is_kept_for_good(self):
         """软件认定看错、他说亲眼见过的：以前只在今天的标记里，长期记录从来没有。找回来就补上一条，过了凌晨 4 点还在。从哪里找回来的都一样。"""
         from src.kibo.records import RecordBook
@@ -566,7 +701,7 @@ class Browsing(Page):
         one.back.clicked.emit()
         env.pump()
         self.assertEqual(["k1"], [m["id"] for m in self.store.marks()])
-        self.assertEqual("1 只", self.body("history").list.rows.rows[0][1])
+        self.assertEqual("还在 1 只", self.body("history").list.rows.rows[0][1])
         self.assertIn("找回来了。", self.says())
 
     def test_the_doubtful_ones(self):
@@ -593,6 +728,40 @@ class Browsing(Page):
         env.pump()
         shell.go("home")
         self.assertEqual("1 只", today.count.text())
+
+    def test_seen_only_from_afar_is_listed_too(self):
+        """只看到方向、没近看过的那只：发现记录里照实写「可能还有」，不算进只数，简易里也有。点了去地图上看，不能说那里就有一只。"""
+        from src.kibo.kibo_marks import CROSSED, LIKELY
+        shell, page = self.shell, self.page("MapTab")
+        far = dict(precise_hits=0, edge=True, source=CROSSED, radius=9., hits=LIKELY)
+        self.seen_today("a", x=5000.)
+        self.seen_today("b", x=6000., **far)
+        self.seen_today("c", x=7000., **(far | dict(hits=2)))
+        self.seen_today("d", x=7500., mine={"how": "caught", "at": time.time()})
+        for mode in ("advanced", "simple"):
+            self.window._kibo_mode.choose(mode)
+            shell.go("found")
+            self.wait(lambda: self.body("history").list.isVisible())
+            history = self.body("history")
+            rows = history.list.rows.rows
+            self.assertEqual([("今天", "还在 1 只"), "a", ("可能还有", "1 只"), "b", ("今天标过的", "1 只"), "d"], [one if isinstance(one, tuple) else one.id for one in rows], mode)
+            self.assertEqual("一共 2 只，都在新芽山谷。", history.total.text())
+            self.assertIn("今天 2 只，还在 1 只", history.now.text())
+            self.assertIn("没看清", history.list.rows.said(rows[3]))
+        shell.do(SimpleNamespace(do="pick_find", arg="b"))
+        one = self.body("one")
+        self.assertEqual("没飞近看清过，位置大约差 25 米。跑图的最后，软件会自己飞过去看一眼。", one.how.text())
+        self.assertEqual((True, False, False, False), tuple(button.isVisible() for button in (one.see, one.got, one.none, one.bad)))
+        with patch.object(type(page), "_focus_mark") as focus:
+            one.see.clicked.emit()
+        self.assertEqual("那只没看清的奇波", focus.call_args.args[1])
+        shell.go("home")
+        self.assertEqual("2 只", shell.widgets["home/today"].count.text())
+        self.store.data["marks"][1].update(precise_hits=3, edge=False, hits=20)              # 飞过去看清了
+        self.store.version += 1
+        shell.go("found")
+        self.assertEqual({"a", "b", "d"}, {one.id for one in history.list.rows.rows if not isinstance(one, tuple)})
+        self.assertEqual("一共 3 只，都在新芽山谷。", history.total.text())
 
     def test_already_gone(self):
         self.seen_today("k1")

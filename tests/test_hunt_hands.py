@@ -13,7 +13,7 @@ import cv2
 import numpy as np
 from ok.task.exceptions import TaskDisabledException
 
-from src.kibo import capture_plan, consent, hunt_plan
+from src.kibo import capture_plan, catch_skips, consent, hunt_plan
 from src.kibo.battle import play
 from src.kibo.channel import tier, work
 from src.kibo.channel.work import Halted
@@ -99,7 +99,7 @@ class World:
         self.extra = []                                     # 打了单子外的哪几只
         self.fly_says = self.land_says = None               # 不是 None 就飞不到、落不下来
         self.fly_near = 4.                                  # 飞到离落点这么近就算到了
-        self.marks_, self.asked, self.told, self.answers, self.hands_up = {}, [], [], dict(SAID), []
+        self.told_marks, self.marks_, self.asked, self.told, self.answers, self.hands_up = [], {}, [], [], dict(SAID), []
         self.drive_says = {}                                # 档位那两件事改成返回什么
         self.ahead_first = False                            # 锁定挑镜头正对着的，不是最近的
         self.unreadable = self.no_tags = False              # 没有血条的时候，说不准有没有（红绳、红花像血条）；连有没有名牌都看不出来
@@ -107,6 +107,7 @@ class World:
         self.on_tick, self.seen_at = lambda: None, -math.inf        # 每走一步叫一次；图标第一次亮起来的时刻
         self.dashed, self.dashes = -math.inf, []            # 什么时候闪的；每回闪的时候人在哪
         self.alive = lambda: True                           # 任务还开着没有
+        self.who, self.after_ride, self.swaps, self.blew = 1, (), [], []       # 谁在场；每回骑完坐骑换成谁，用完就不变；按过的换人键；每一刀是几号位挥的
         self.nav = NS(observe=lambda *a, **k: None, direction=NS(yaw=None),
                       exact_source=lambda region: self.ground, _exact_book=lambda: NS(value=self.z, sigma=1.))
 
@@ -187,7 +188,7 @@ class World:
                 star = (x, 470.) if held else star
         return dict(foes=None if self.unreadable and not foes else tuple(foes), tags=None if self.no_tags else tuple(tags), star=star, rare=tuple(rare),
                     icon=None if self.icon_blur else bool(near), marker=False, scene=self.scene, mounted=self.mounted,
-                    hp=self.hp, in_battle=bool(foes), menu=self.scene != "world")          # 真的读数也是这样：看得见血条就算在打
+                    hp=self.hp, active=self.who, in_battle=bool(foes), menu=self.scene != "world")          # 真的读数也是这样：看得见血条就算在打
 
     def target(self):
         """按一下锁定：锁着的解开，没锁着的锁上镜头里最近的。"""
@@ -196,6 +197,7 @@ class World:
         self.lit = self.t + .5
 
     def hit(self):
+        self.blew.append((self.t, self.who))
         near = [m for m in self.living() if dist(m.at, self.at) <= self.HIT_M and abs(self.side(m)) < 60.]
         if not near:
             self.missed += 1
@@ -226,6 +228,12 @@ class World:
     def marks(self, region=None):
         return [dict(mark) for mark in self.marks_.values()]
 
+    def note_catch(self, id, how, text):
+        self.told_marks.append((id, how, text))
+
+    def say(self, id, how):
+        self.told_marks.append((id, how))
+
     def clock(self):
         return self.t
 
@@ -238,6 +246,8 @@ class World:
             self.advance(20.)
             return self.fly_says
         self.mounted, self.z = True, 25.
+        if self.after_ride:
+            self.who, self.after_ride = self.after_ride[0], self.after_ride[1:]
         try:
             while dist(self.at, goal) > self.fly_near:
                 far = dist(self.at, goal)
@@ -278,7 +288,7 @@ class Quick(Desk):
 
     def __init__(self, world):
         self.world, self.opened, self.start0 = world, None, world.t
-        super().__init__(lambda t: ((frame := world.frame()), not frame["mounted"] and frame["scene"] == "world"))
+        super().__init__(lambda t: ((frame := world.frame()), not frame["mounted"] and not frame["menu"]))
         self.start = world.t
         self.touched = self._touch
         world.hands_up.append(self)
@@ -307,6 +317,9 @@ class Quick(Desk):
     def _touch(self, name, t, down):
         if name == "attack" and down:
             self.world.hit()
+        if name.startswith("swap") and down:
+            self.world.swaps.append((self.world.t, int(name[-1])))
+            self.world.who = int(name[-1]) if self.world.hp[int(name[-1]) - 1] > 0 else self.world.who
         if name == "target" and down:
             self.world.target()
         if name in WAYS:
@@ -372,6 +385,9 @@ class Wings:
 
     def idle(self):
         return self.held
+
+    def gave_up(self):
+        return False
 
     def sank(self):
         return self.pressed
@@ -464,7 +480,7 @@ class Bench(unittest.TestCase):
         self.world = world = world or World()
         self.enterContext(patch.object(hunt_hands.work, "drive", world.drive))
         self.task = Task(world, self.folder)
-        order = order or Order("xysg", LINES, **{"hours": 1., "low": 1, "anyway": True, "raise_first": True, **rules})
+        order = order or Order("xysg", LINES, **{"hours": 1., "low": 1, "anyway": True, "raise_first": True, "after": "stop", **rules})
         self.wings = Wings(world)
         self.hands = NS(quick=lambda: Quick(world), look=Mock(return_value=None), open=Mock(), frame=None, sleep=world.advance, read=lambda part: "")
         self.record = hunt_hands.Record(self.folder, clock=world.clock)
@@ -752,6 +768,44 @@ class UnprovokedTests(Bench):
         self.go(lambda: loop.meter.visits >= 2)
         self.assertEqual([port.arms], seen)
 
+    def test_whoever_is_named_fights_at_every_spot(self):
+        """骑一趟坐骑，在场的就换了人（12-23 实机三趟都是）：每一处都看，不是她才换。不指定的一个换人键都不按。"""
+        for who, swaps, fought in ((2, [2, 2], {2}), (0, [], {1, 2, 3})):
+            world = World(n=3, gap=45.)
+            world.after_ride = (1, 2, 3)
+            port, loop = self.begin(world, who=who)
+            self.go(lambda: loop.meter.visits >= 3)
+            with self.subTest(who=who):
+                self.assertEqual((swaps, fought), ([slot for _, slot in world.swaps], {slot for _, slot in world.blew}))
+                self.assertEqual(([], 6), (world.violations, loop.meter.kills))
+                self.assertNotIn("谁上场打", self.said())
+            loop.stop()
+            self.go()
+            self.record.close()
+
+    def test_the_named_one_is_down(self):
+        """倒下了：整趟不停，用在场的打。每一处都记一笔，提示只弹一次。"""
+        world = World(n=2, gap=45.)
+        world.hp = (100, 0, 100)
+        port, loop = self.begin(world, who=2)
+        self.go(lambda: loop.meter.visits >= 2)
+        self.assertEqual(([], 4), (world.swaps, loop.meter.kills))
+        told = [loud for text, loud in self.task.said if text == "打群落：谁上场打：2 号位倒下了，这一处用现在在场的打。"]
+        self.assertEqual([True, False], told)
+
+    def test_slow_is_said_once_a_trip(self):
+        world = World(n=2, gap=45., blow=1.2, each=1)
+        port, loop = self.begin(world)
+        self.go(lambda: loop.meter.visits >= 2)
+        self.assertEqual([True], [loud for text, loud in self.task.said if "打得很慢" in text])
+
+    def test_a_special_one_nearby_nobody_is_swapped_in(self):
+        world = World(n=1)
+        world.put(world.plan.spots[0].key)
+        port, loop = self.begin(world, who=2)
+        self.go(lambda: loop.run["special"], seconds=900.)
+        self.assertEqual(([], []), (world.swaps, world.blew))
+
     def test_never_says_more_fell_than_live_there(self):
         """刷新点就这么几个，数出来再多也是数错了：12-23 18:16 那趟第 1 场两只数成三只，每小时打几只、多久重生都跟着错。"""
         port, loop = self.begin(World(n=1, each=2))
@@ -985,7 +1039,7 @@ class CaptureTests(Bench):
         from src.tasks import capture_hands
         self.given, ends = [], iter(ends)
         self.go(lambda: self.world.fought)
-        self.port.purse, special = NS(offer=NS(cards=()), over=Mock()), self.world.put("xysg:0", at=(-50., 6.))
+        self.port.purse, special = NS(offer=NS(listed=()), over=Mock()), self.world.put("xysg:0", at=(-50., 6.))
 
         def start(quick, bank, purse, target, **more):
             self.given.append((quick, purse, target, more, self.port.quick, self.world.mounted, dist(self.world.at, special.at)))
@@ -1014,6 +1068,7 @@ class CaptureTests(Bench):
         self.assertEqual([], self.world.asked)
         self.assertEqual([], self.world.violations)
         self.assertEqual(["ReadTier", "SetTier", "SetTier"], [name for name, _ in self.world.drives], "只在开头调低、收尾调回")
+        self.assertEqual([(target.id, "caught", "星结成功。")], self.world.told_marks, "「发现」里自动标上抓到了")
         self.assertIn("抓到了一只", self.said())
 
     def test_it_shook_it_off_and_is_the_same_one_next_time(self):
@@ -1022,8 +1077,9 @@ class CaptureTests(Bench):
         self.assertEqual(2, len(self.given))
         self.assertEqual(1, len({target.id for _, _, target, *_ in self.given}), "同一只前后要一样，它身上用过几张照这个数")
         self.port.purse.over.assert_called_once_with(self.given[0][2].id)       # 用户说抓到了：同一处以后再出来的从头数
+        self.assertEqual([(self.given[0][2].id, "caught")], self.world.told_marks, "没抓住的不标，他说抓到了才标")
         self.assertEqual(["yours"], self.world.asked)
-        self.assertIn("它身上已经用了 3 张。这只", self.said())
+        self.assertRegex(self.said(), "找到一只特殊奇波，软件停下来等你抓，不是出错。它在「.+」旁边。它身上已经用了 3 张。处理完告诉我")
 
     def test_a_new_kind_is_left_on_its_page(self):
         from src.tasks.capture_hands import Outcome
@@ -1055,6 +1111,15 @@ class CaptureTests(Bench):
                                    fade={rank: [.9, .5, .1] for rank in capture_plan.RANKS})
         with patch.object(knowledge, "world_tier", return_value={"data": {"tiers": tiers}}) as asked, patch.object(capture_plan, "load", return_value=facts):
             fair, both = self.weigh(port, 5)
+            # 给它指定了卡的，只照那一种算；该用哪种说不准的，不调高
+            weak, *_, strong = sorted(capture_plan.KINDS, key=lambda key: capture_plan.KINDS[key].power)
+            loop.run["special"]["kind"], port.purse, said = "异色", Mock(), []
+            for named in ((weak, ""), (strong, ""), ("", "没看清它是哪一种特殊奇波。")):
+                port.purse.named.return_value = named
+                said.append(self.weigh(port, 5))
+            self.assertEqual((KIND, catch_skips.could_be("异色")), port.purse.named.call_args.args)
+        self.assertEqual((False, True, (False, "")), (said[0][0], said[1][0], said[2]))
+        self.assertNotIn(both, (said[0][1], said[1][1]), "没指定的照「最高用到」那一档算")
         self.assertEqual(("xysg", 0, "群落0"), asked.call_args.args)
         self.assertRegex(both, "就在第 1 档.*把握大约 .*潜能最高到 C；调到第 5 档.*潜能最高到 S。")
         self.assertIs(type(fair), bool)
@@ -1658,6 +1723,62 @@ class TroubleTests(Bench):
         self.world.mounted = True
         self.assertTrue(port._retreat().ok, "真骑着的，没有人在追")
 
+    def test_says_why_it_did_not_get_away(self):
+        """没跑开的缘故分得清：真有谁在追、说不准、手被收走了。"""
+        port, loop = self.begin(World(n=1))
+        self.world.mounted = False
+        for pinned in ("chased", "unsure"):
+            with patch.object(play.Play, "retreat", lambda fight, seconds=25.: setattr(fight, "pinned", pinned)):
+                got = port._retreat()
+            self.assertEqual((False, pinned), (got.ok, got.value))
+        with patch.object(play.Play, "retreat", lambda fight, seconds=25.: setattr(port.quick, "why", "游戏不在后台桌面的最前面了，已经停手。")):
+            got = port._retreat()
+        self.assertEqual((False, "hands"), (got.ok, got.value))
+        self.assertIn("最前面", got.note)
+
+    def test_tells_of_a_special_one_seen_while_running(self):
+        """跑开的路上看准过一只：跑没跑开、手有没有被收走，都要告诉流程。跑完快手一收，这一眼就没了。"""
+        for ok, why in ((True, ""), (False, ""), (False, "助手断了")):
+            for sure in (True, False):
+                port, loop = self.begin(World(n=1))
+                self.world.mounted = False
+
+                def ran(fight, seconds=25.):
+                    fight.lookout.sure, port.quick.why = sure, why
+                    return ok
+                with patch.object(play.Play, "retreat", ran), self.subTest(ok=ok, why=why, sure=sure):
+                    got = port._retreat()
+                    self.assertEqual((ok, sure), (got.ok, got.seen))
+
+    def test_gets_away_by_teleport(self):
+        """跑不开：说死先传送，再飞到下一处上空，骑着停住。传走了没飞到的也算；哪儿也没去成的不算。"""
+        port, loop = self.begin(World(n=2, gap=150.))
+        world, seen, real = self.world, [], port.fly
+        world.mounted, world.at, there = False, (-60., 0.), world.plan.spots[1].where
+        port.fly = lambda *args: (seen.append((self.task._backfill_relocate, args[-1])), real(*args))[1]
+        self.assertTrue(port._escape(place=there).ok)
+        self.assertEqual(([(True, False)], True), (seen, world.mounted))
+        for moved in (True, False):
+            world.mounted, world.at, port.off_at = False, (-60., 0.), -math.inf
+            port.fly = lambda *args: (setattr(world, "at", (90., 40.)) if moved else None, (False, "未确认地图标题，停止传送"))[1]
+            with self.subTest(moved=moved):
+                got = port._escape(place=there)
+                self.assertEqual(moved, got.ok)
+                self.assertIn("地图标题", got.note)
+        port.state = lambda: NS(**{**vars(world.state()), "mounted": True})
+        self.assertFalse(port._escape(place=there).ok, "定位那边还说骑着，右边的提示写着没骑：没走成")
+
+    def test_a_screen_it_cannot_read_is_not_a_fight(self):
+        """队伍栏、技能栏一直认不出来（玩家说的「一个也没打，然后就脱离不了战斗」）：一下没打过，不能说脱离不了战斗；换几处还是这样就收工，照实说。"""
+        port, loop = self.begin(World(n=4))
+        frame = self.world.frame
+        self.world.frame = lambda: {**frame(), "in_battle": None, "foes": None, "tags": None, "menu": True}
+        self.go()
+        self.assertEqual([], self.world.fought)
+        self.assertNotIn("脱离不了战斗", self.said())
+        self.assertRegex(loop.message, "连续 3 处都没打成（看不清楚眼前的情况")
+        self.assertGreater(len({at for at, _ in self.world.landed}), 2)
+
     def test_a_leg_that_failed_is_noted_as_failed(self):
         port, loop = self.begin(World(n=1))
         port.blow_at, self.world.fly_says = self.world.t - 3., (False, "撞上了")
@@ -1719,6 +1840,15 @@ class TroubleTests(Bench):
         got = port._go(place=self.world.plan.spots[0].where, spot="xysg:0")
         self.assertEqual((False, True, []), (got.ok, self.world.mounted, self.world.landed))
         self.assertIn("没降到地面", got.note)
+
+    def test_keys_that_do_nothing_leave_the_place_at_once(self):
+        """2026-12-22、12-23 实飞：按了升降键人没动，日志写着「换地方」却不换，每两秒再试一次，站了四十来秒。"""
+        port, loop = self.begin(World(n=1))
+        presses = []
+        self.wings.lift, self.wings.gave_up = lambda way, seconds: (presses.append(way), self.world.advance(seconds))[0], lambda: len(presses) >= 2
+        got = port._go(place=self.world.plan.spots[0].where, spot="xysg:0")
+        self.assertEqual((False, True, 2), (got.ok, self.world.mounted, len(presses)))
+        self.assertIn("人没动", got.note)
 
     def test_sliding_down_a_slope_is_on_the_ground(self):
         """12-23 实机：人挂在坐骑下面，脚踩在坡上，头一下就说碰到了。提示照旧写着「降低高度」，再按就顺着坡往下滑，看着一直在动：按了十四回、半分钟，最后说「一直没降到地面」，又传送重来。"""
@@ -2130,7 +2260,7 @@ class DriverTests(Bench):
         self.enterContext(patch.object(hunt_hands, "loop_for", lambda *a: self.loop))
         self.enterContext(patch.object(hunt_hands, "Record", lambda folder, **more: self.record))
         self.enterContext(patch.object(hunt_hands, "team_level", lambda: None))
-        return hunt_hands.run(self.task, order or Order("xysg", LINES), self.world.nav, self.world.state, self.world.fly)
+        return hunt_hands.run(self.task, order or Order("xysg", LINES, after="stop"), self.world.nav, self.world.state, self.world.fly)
 
     def test_stop_button_of_the_task_lets_go_and_says_the_tier(self):
         world = World(n=1, each=3)
@@ -2279,6 +2409,37 @@ class DriverTests(Bench):
         self.assertFalse([t for t in blows if paused[0] + .5 < t < paused[0] + 119.], "暂停的时候一下都不打")
         self.assertTrue([t for t in blows if t > paused[0] + 120.])
 
+    def test_stop_is_heard_when_paused_while_it_asks(self):
+        """正等他来抓，他按了旧界面运行栏的暂停（停的是整个软件），再按停止：一眼画面都不取，收得了尾，等级调得回去。"""
+        world, asked, paused, looks = World(n=1, each=3), [], [], []
+
+        def tick():
+            question = self.loop.question
+            if world.fought and not world.specials():
+                world.put("xysg:0", at=(-50., 6.))
+            if question and question.key == "yours" and not asked:
+                asked.append(world.t)
+            if asked and not paused and world.t - asked[0] > 2.5:       # 正好在该看第一眼之前：流程自己还不知道暂停了
+                self.task.executor.paused = True
+                paused.append(world.t)
+            elif paused and world.t - paused[0] > 30. and not self.loop._quit:
+                self.loop.stop()
+            elif question and question.key == "keep":
+                self.loop.reply("调回去")
+        world.on_tick = tick
+        real = Task._new_frame
+
+        def frame(task, seconds):
+            if task.executor.paused:
+                looks.append(world.t)
+            return real(task, seconds)
+        with patch.object(Task, "_new_frame", frame):
+            self.run_it(world, Order("xysg", LINES, anyway=True))
+        self.assertTrue(paused)
+        self.assertEqual([], looks)
+        self.assertEqual((5, "done", False), (world.tier, self.loop.phase, self.task.executor.paused))
+        self.assertRegex(self.loop.message, "^你按了停止")
+
     def test_pause_in_the_air_stops_there(self):
         """飞着的时候按暂停：停在原地，不接着飞过去、落下去。点了继续才接着来，先传送：停着的时候用户可能自己飞走了。"""
         world, marks = World(n=1), []
@@ -2326,6 +2487,14 @@ class DriverTests(Bench):
         world.on_tick = tick
         self.run_it(world)
         self.assertGreater(beats[99], beats[0] + 5, "站在地上打的时候也要报平安，不只是飞的时候")
+
+    def test_another_server_found_out_late_stops_it(self):
+        """开头没认出是哪个服、半路才认出是日服的：读等级、开打都过不去，不再接着飞。"""
+        world = World(n=1, each=3)
+        world.on_tick = lambda: world.flown and setattr(self.task, "_game_lang", "ja")
+        self.assertIn("日服现在只能跑图", self.run_it(world))
+        self.assertFalse(world.fought)
+        self.assertFalse(world.keys_held())
 
     def test_finds_do_not_turn_the_ending_into_a_route_report(self):
         world = World(n=1)
@@ -2533,7 +2702,7 @@ class OrderTests(unittest.TestCase):
         hunt_hands.ORDER.write_text(json.dumps(old), encoding="utf-8")
         order = hunt_hands.begin(self.task)
         self.assertEqual((["苗鸡一系", "嘟噜"], tuple(old["kinds"]), ("群落12",)), ([line.text for line in order.lines], order.kinds, order.sites))
-        self.assertEqual({**{name: value for name, value in old.items() if name not in ("kinds", "sites")}, "ticket": "", "raise_first": False},
+        self.assertEqual({**{name: value for name, value in old.items() if name not in ("kinds", "sites")}, "ticket": "", "raise_first": False, "who": 0},
                          {name: value for name, value in vars(order).items() if name not in ("lines", "sites")})
 
     def demo(self):
@@ -2610,7 +2779,7 @@ class OrderTests(unittest.TestCase):
         for more, said in ((dict(kinds=["没有这种"]), "没有这种"), (dict(kinds=[]), "哪种"), (dict(region="夏露露村"), "夏露露村"), (dict(low=9), "第 9 档"),
                            (dict(low=5, high=2), "低"), (dict(hours=0), "多久"), (dict(most=0), "几处"), (dict(after="别的"), "以后"),
                            (dict(sites=["12"]), "群落12"), (dict(special="capture"), "看过用卡的清单"), (dict(special="打死"), "要么提醒你"), (dict(raise_first="是"), "先不先调高"), (dict(ticket=3), "凭证"), (dict(low="1", high=5), "第几档"),
-                           (dict(hours="2"), "几小时"), (dict(sites=[12]), "群落12"), (dict(most="3"), "个数"), (dict(多写的=1), "多写的")):
+                           (dict(hours="2"), "几小时"), (dict(sites=[12]), "群落12"), (dict(most="3"), "个数"), (dict(who=4), "谁上场打"), (dict(who=True), "谁上场打"), (dict(多写的=1), "多写的")):
             with self.subTest(said), self.assertRaisesRegex(ValueError, said):
                 hunt_hands.write_order(**{"kinds": ["苗鸡"], "region": "xysg", **more})
         self.assertFalse(hunt_hands.ORDER.exists())
@@ -2697,6 +2866,20 @@ class PlanTests(unittest.TestCase):
         self.assertTrue(shut(-50., 5.))
         self.assertTrue(shut(61., 0.))
         self.assertFalse(shut(12., 0.))
+
+    def test_why_it_may_not_land_there(self):
+        """跑图去抓特殊奇波也问同一个：说得出为什么；首领领地外面还能再多留几米。"""
+        from src.kibo.boss_territory import DEFAULT_M
+        data = self.world.data
+        self.bosses, self.zones = [data.pixel(-50., 0.)], [NS(contains=lambda p: data.world(*p)[0] > 60.)]
+        where, wide = hunt_hands.no_landing(self.task, "xysg", data), hunt_hands.no_landing(self.task, "xysg", data, 10.)
+        edge = -50. + DEFAULT_M
+        self.assertEqual(("", ""), (where(edge + 5., 0.), wide(edge + 11., 0.)))
+        for said, word in ((where(edge - 1., 0.), "首领"), (wide(edge + 5., 0.), "首领"), (where(61., 0.), "城里")):
+            self.assertRegex(said, f"{word}.*。$")
+        for name, word in (("src.kibo.boundary.inside", "边界"), ("src.kibo.no_go.walled_off", "空气墙")):
+            with patch(name, lambda *a: name.endswith("walled_off")):
+                self.assertIn(word, hunt_hands.no_landing(self.task, "xysg", data)(12., 0.))
 
     def test_todays_sweep_is_not_counted_twice(self):
         """今天扫过图了，第一轮见到的都已经看过，不算新机会，预计时间要长一些。"""
@@ -2920,6 +3103,218 @@ class RouteHandsTests(unittest.TestCase):
         with self.assertRaisesRegex(Halted, "暂停"):
             self.hands.key("m")
         self.task._execute.assert_not_called()
+
+
+class SideTroubleTests(Bench):
+    """玩家反馈（2026-12-24）「群落循环遇到特殊奇波后直接报错不动了」：记东西、存图、弹通知这类旁枝做不成，不能让整趟停下，更不能不叫他来抓。"""
+
+    def special(self, world=None, **rules):
+        """打起来以后，旁边冒出一只特殊奇波；先不替他答。"""
+        self.begin(world or World(n=1, each=3), **{"raise_first": False, **rules})
+        self.world.answers.update(yours=None, keep=None)
+        self.go(lambda: self.world.fought)
+        return self.world.put("xysg:0", at=(-50., 6.))
+
+    def test_things_on_the_side_do_not_stop_it(self):
+        for what in ("_check_kibo", "log_info", "info_set", "_put", "marks"):
+            for error in (TypeError, OSError, KeyError):
+                with self.subTest(what=what, error=error.__name__):
+                    (self.folder / "state.json").unlink(missing_ok=True)
+                    self.special()
+                    owner = {"marks": self.world, "_put": self.record}.get(what, self.task)
+                    with patch.object(owner, what, Mock(side_effect=error("没料到的"))), self.assertLogs(hunt_hands.logger, "WARNING"):
+                        self.go(lambda: self.loop.question)
+                    self.assertEqual(("yours", []), (self.loop.question.key, self.world.violations))
+                    self.assertFalse(self.world.keys_held())
+                    self.assertTrue(all(hand.opened is False for hand in self.world.hands_up))
+
+    def test_the_same_trouble_is_written_once(self):
+        """一秒几十眼，眼眼都记不进去：完整的错误写一次就够，不能把日志冲掉。"""
+        self.special()
+        self.task._check_kibo.side_effect = TypeError("没料到的")
+        with self.assertLogs(hunt_hands.logger, "WARNING") as seen:
+            self.go(lambda: self.loop.question)
+        self.assertGreater(self.task._check_kibo.call_count, 1)
+        self.assertEqual(1, sum("没料到的" in line for line in seen.output))
+        self.assertIn("Traceback", seen.output[0])
+
+    def test_the_task_being_stopped_is_not_a_side_matter(self):
+        """任务停了、号被退出来，从哪里抛出来都算数，照旧当场放手。"""
+        self.special()
+        self.task._check_kibo.side_effect = LaunchPaused("要你自己登录")
+        self.go()
+        self.assertEqual("done", self.loop.phase)
+        self.assertRegex(self.loop.message, "^要你自己登录。")
+
+    def test_the_card_account_is_not_lost(self):
+        """抓完了，记录那一行写不进去：抓到没有、用了几张照样交回流程，不能当成没有回音。"""
+        self.special()
+        with patch.object(self.port, "_throw", lambda **args: Result(True, "账")), patch.object(self.record, "_put", Mock(side_effect=TypeError("没料到的"))):
+            self.assertEqual("账", self.port._run("throw", kind="闪光", place=(0., 0.)).value)
+
+    def test_the_same_one_is_not_reported_twice(self):
+        """第一眼说不出它在哪、又一直脱离不了战斗，直接去问了他。他答抓到了：不能马上又说发现一只，再问一遍、多数一只。"""
+        self.special(after="continue")
+        self.world.answers["yours"] = "抓到了"
+        with patch.object(play.Play, "retreat", lambda fight, seconds=25.: (self.world.advance(25.), False)[1]):
+            self.go(lambda: self.loop.run["special"])
+            self.go(lambda: "yours" in self.world.asked)
+            end = self.world.t + 90.
+            self.go(lambda: self.world.t > end or self.loop.phase == "done")
+        self.assertEqual((1, 1), (self.world.asked.count("yours"), len(self.loop.run["found"])))
+
+    def test_the_real_place_reaches_the_loop(self):
+        """问他的时候才认出它在哪：猜的是这一处，它其实离下一处更近。他答没抓到（多半已经变成敌人、头上没有标记），下一处也不能打。"""
+        self.begin(World(n=2, gap=65.), after="continue", raise_first=False)
+        self.world.answers.update(yours=None, keep=None)
+        self.go(lambda: self.world.fought)
+        self.port.cease()
+        mob = self.world.put("xysg:0", at=(-5., 0.))
+        self.world.advance(6.)
+        self.loop._found_one(SOME, (-50., 0.), guess=True)
+        self.loop._hand_over("脱离不了战斗")
+        special = self.loop.run["special"]
+        self.assertFalse(special["guess"])
+        self.assertLess(dist(special["place"], mob.at), 2.)
+        self.assertEqual([True, True], [self.loop._shut(spot) for spot in self.world.plan.spots])
+        self.assertTrue(self.port._heard(dict(x=-5., z=0.)))
+        blows = len(self.world.fought)
+        mob.kind = ""                                       # 头上没有标记了
+        self.world.answers["yours"] = "没抓到"
+        self.go()
+        self.assertEqual((blows, "done"), (len(self.world.fought), self.loop.phase))
+
+    def test_two_at_once_are_both_told(self):
+        """旁边同时有两只、说不出问的是哪一只：不能把两只都当成说过了。"""
+        self.special()
+        self.world.put("xysg:0", at=(-50., 60.))
+        self.world.advance(.1)
+        self.loop.run["special"] = {"place": None, "guess": False}
+        self.port.said.clear()
+        self.port._told_him()
+        self.assertEqual([], self.port.said)
+
+    def test_marks_from_an_older_version(self):
+        """旧版留下的标记没写最后看到的时刻：当很久以前看到的，不能一开跑就抛错。"""
+        from src.kibo.kibo_marks import KiboMarks, is_confirmed
+        now = 1_800_000_000.
+        path = self.folder / "marks.json"
+        mark = dict(id="a", region="xysg", x=10., y=20., precise_hits=3, restored=True)
+        path.write_text(json.dumps(dict(day=KiboMarks._day(now), marks=[mark], deleted=[])), encoding="utf-8")
+        self.begin(World(n=1))
+        self.port.marks = KiboMarks(path, clock=lambda: now)
+        got = self.port._today()
+        self.assertEqual(["a"], [one["id"] for one in got])
+        self.assertIsNone(self.port._near(got))
+        self.assertTrue(all(now - one["last"] > 60. for one in self.port.marks.marks() if is_confirmed(one)))
+
+    def test_no_flat_ground_close_to_it(self):
+        """它旁边二十五米内没有平地：放远到四十米再找一处落脚，别把人丢在几百米外。只管叫人来抓的时候；自己抓要站得近，照旧。"""
+        for special, landed in (("remind", True), ("capture", False)):
+            with self.subTest(special):
+                (self.folder / "state.json").unlink(missing_ok=True)
+                self.begin(World(n=1), Order("xysg", LINES, hours=1., low=1, anyway=True, special=special, ticket="凭证"))
+                self.port.land = replace(self.port.land, shut=lambda x, z: dist((x, z), (-50., 6.)) < 29.)
+                why = self.port._beside((-50., 6.), "")
+                if landed:
+                    self.assertEqual("", why)
+                    self.assertLess(dist(self.world.at, (-50., 6.)), 45.)
+                else:
+                    self.assertIn("平地", why)
+                    self.assertEqual([], self.world.flown)
+
+    def test_seen_from_afar_is_not_seen_as_gone(self):
+        """停在四十米外，一直看不到它的标记：照样叫他来，不当成不在了。"""
+        self.begin(World(n=1), after="stop", raise_first=False)
+        self.world.answers.update(yours=None, keep=None)
+        self.go(lambda: self.loop.phase == "rest")
+        self.world.advance(6.)
+        mob = self.world.put("xysg:0", at=(-50., 70.))
+        self.port.land = replace(self.port.land, shut=lambda x, z: dist((x, z), (-50., 70.)) < 29.)
+        self.go(lambda: self.loop.run["special"])
+        self.assertFalse(self.loop.run["special"]["drawn"])
+        mob.shown = math.inf
+        self.go(lambda: self.loop.question or not self.loop.run["special"])
+        self.assertEqual("yours", self.loop.question and self.loop.question.key)
+        self.assertIn("没有平地", self.loop.question.text)
+        self.assertTrue(27. < dist(self.world.at, (-50., 70.)) < 45., self.world.at)
+        self.assertTrue(self.loop._barred((-50., 70.)))
+        self.assertNotIn("不在了", self.said())
+
+    def test_paused_means_no_picture(self):
+        self.special()
+        self.go(lambda: self.loop.question)
+        self.task.executor.paused = True
+        with patch.object(self.task, "_new_frame", Mock(side_effect=AssertionError("暂停着，取画面会一直卡住"))) as frame:
+            self.assertIsNone(self.port.peek())
+            frame.assert_not_called()
+
+    def test_watching_him_while_it_waits(self):
+        """等他来抓的时候，角色倒下了要看得见；一个键都不按，也不把那一问收掉。"""
+        self.special()
+        self.go(lambda: self.loop.question)
+        self.world.scene, told = "down", len(self.task.said)
+        hands, end = len(self.world.hands_up), self.world.t + 30.
+        self.go(lambda: self.world.t > end)
+        self.assertIn("倒下", self.loop.alarm)
+        self.assertEqual(1, len(self.task.said) - told)
+        self.assertEqual((hands, "yours"), (len(self.world.hands_up), self.loop.question.key))
+        self.assertTrue(self.port.waiting)
+        self.assertIn("奇波", self.task.info["等你回答"])
+
+
+class CrashTests(DriverTests):
+    """流程外面那一圈自己断了。"""
+
+    def crash(self, sleep):
+        world = World(n=1, each=3)
+        tick = world.on_tick
+        world.on_tick = lambda: (tick(), world.fought and not world.specials() and world.put("xysg:0", at=(-50., 6.)))
+        real = Task.sleep
+        with patch.object(Task, "sleep", lambda task, seconds: sleep(task, seconds, real)), self.assertLogs("src", "WARNING") as seen:
+            got = self.run_it(world, Order("xysg", LINES, anyway=True, after="stop"))
+        return world, got, "\n".join(seen.output)
+
+    def run_it(self, *args, **more):
+        try:
+            return super().run_it(*args, **more)
+        finally:
+            self.said_trouble, self.loop.trouble = self.loop.trouble, ""          # 就是要它出错的
+
+    def test_an_error_nobody_expected_while_it_waits(self):
+        """正等他来抓，外面那一圈抛了没料到的错：松键，说清楚还有一只在哪、等级停在哪一档，完整的错误进日志。不把英文错误扔给框架去弹。"""
+        def sleep(task, seconds, real):
+            real(task, seconds)
+            if self.loop.question and self.loop.question.key == "yours":
+                raise TypeError("没料到的")
+        world, got, log = self.crash(sleep)
+        self.assertIn("软件出了错", got)
+        self.assertEqual(("done", None), (self.loop.phase, self.task.hunt))
+        self.assertRegex(self.loop.message, "^软件出了错，停下了，按键都松开了。还有一只特殊奇波没处理，它在")
+        self.assertIn("没调回", self.loop.message)
+        self.assertFalse(world.keys_held())
+        self.assertIn("Traceback", log)
+        self.assertIn("没料到的", log)
+        self.assertEqual("", self.task.info["等你回答"])
+        self.assertIsNotNone(json.loads((self.folder / "state.json").read_text(encoding="utf-8"))["run"], "进度留着")
+
+    def test_a_progress_line_that_cannot_be_written(self):
+        """报进度那一句算不出来：不是正事，接着走。"""
+        def sleep(task, seconds, real):
+            real(task, seconds)
+            self.loop.status = Mock(side_effect=TypeError("没料到的"))
+            if self.loop.question and self.loop.question.key == "yours":
+                self.loop.reply("抓到了")
+                for mob in self.world.specials():
+                    mob.hp = 0.
+                self.world.on_tick = lambda: None
+        _, got, _ = self.crash(sleep)
+        self.assertEqual(("", ""), (got, self.said_trouble))
+        self.assertRegex(self.loop.message, "^特殊奇波处理完了")
+
+
+for name in [name for name in dir(DriverTests) if name.startswith("test_")]:
+    setattr(CrashTests, name, None)                         # 只借它的 run_it
 
 
 class EntryTests(unittest.TestCase):

@@ -8,6 +8,7 @@ from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from src.kibo import tested
 from src.kibo.run_index import Run, RunIndex
 from src.ui import actions, ok_patches
 
@@ -155,11 +156,13 @@ class Running(unittest.TestCase):
         self.enterContext(patch.object(actions, "_run", actions._Run()))
         self.index = RunIndex(folder)
         self.enterContext(patch.object(actions, "run_index", lambda: self.index))
+        self.enterContext(patch.object(tested, "_notes", tested.Notes(folder / "tested.json")))
+        tested.notes().check("")                               # 游戏里的三样自己对过了。没对过的见 test_tested_panel.py
         self.bar = bar
         self.addCleanup(actions._stop_timer)
 
     def launch(self, task, _parent):
-        self.used = dict(task.config)
+        self.used, self.order = dict(task.config), getattr(task, "map_order", None)
         task.enabled = True
 
     def step(self, seconds):
@@ -254,6 +257,168 @@ class StartTests(Running):
             actions.start_run()
         lock.assert_called_once_with()
         self.start_task.assert_called_once()
+
+
+class CardTests(Running):
+    """路上会去抓特殊奇波的：没看过用卡的清单就不开始；点过头的凭证交给任务，没开始成就收回。"""
+
+    def setUp(self):
+        super().setUp()
+        from src.kibo import capture_plan
+        self.plan = capture_plan
+        self.task.config.update({"发现后": "记录并去抓", actions.FOLLOW: True, actions.CLIMB: True})
+        self.enterContext(patch.dict(capture_plan._tickets, clear=True))
+        self.enterContext(patch.object(actions.catch_skips, "READY", True))
+
+    def test_nothing_asked_while_it_is_not_ready(self):
+        """没在游戏里试过以前：就算设置里存着「去抓」，也当成只记下来，不问用卡，也不说为什么抓不了。"""
+        with patch.object(actions.catch_skips, "READY", False):
+            self.assertEqual((False, ""), (actions.wants_cards(self.task), actions.why_no_catch(self.task)))
+            self.assertEqual("", actions.start_run())
+        self.assertEqual("", self.task.cards)
+
+    def ticket(self):
+        return self.plan.agree(self.plan.Offer("路上碰到的", (), ("1000001",), 3, 10, (None,)))
+
+    def kept(self, ticket):
+        return ticket in self.plan._tickets
+
+    def last(self, **more):
+        ResumeTests.last(self, **more)
+
+    def test_asks_before_anything_starts(self):
+        self.last()
+        for act in (actions.start_run, lambda: actions.resume_run(2), lambda: actions.press(SimpleNamespace(do="start_run", arg=None)),
+                    lambda: actions.press(SimpleNamespace(do="resume_run", arg=2))):
+            self.assertEqual("cards", act())
+        self.start_task.assert_not_called()
+        self.assertFalse(actions.just_started(), "没开始，紧接着点「同意」不能被当成连点")
+
+    def test_not_asked_when_it_will_not_catch(self):
+        """没选去抓的一句都不问。选了、可这一趟抓不了的照样开始，只是没有凭证。"""
+        for change, why in (({"发现后": "记录并继续"}, ""), ({"发现后": "记录并停止"}, ""), ({actions.SOURCE: "路线文件"}, "start.note_route"), ({actions.FOLLOW: False}, "start.note_low"),
+                            ({actions.CLIMB: False}, "start.note_low")):
+            with self.subTest(change), patch.dict(self.task.config, change):
+                self.assertEqual((False, why), (actions.wants_cards(self.task), actions.why_no_catch(self.task)))
+                self.assertEqual("", actions.start_run())
+                self.assertEqual("", self.task.cards)
+            self.task.enabled = False
+            self.now += 60
+        self.back = False
+        self.assertEqual((False, "start.note_desk"), (actions.wants_cards(self.task), actions.why_no_catch(self.task)))
+        self.back = True
+        self.assertEqual((True, ""), (actions.wants_cards(self.task), actions.why_no_catch(self.task)))
+        self.assertEqual((False, ""), (actions.wants_cards(None), actions.why_no_catch(None)))
+
+    def test_other_troubles_come_first(self):
+        self.task.config[actions.RISK] = False
+        self.assertEqual("risk", actions.start_run())
+        self.assertEqual("day", (self.task.config.update({actions.RISK: True}), actions.resume_run(2))[1])
+
+    def test_the_yes_goes_with_the_run(self):
+        ticket = self.ticket()
+        self.start_task.side_effect = lambda task, parent: (self.assertEqual(ticket, task.cards), self.launch(task, parent))
+        self.assertEqual("", actions.start_run(ticket=ticket))
+        self.start_task.assert_called_once()
+        self.assertTrue(self.kept(ticket))
+
+    def test_just_record_starts_without_one(self):
+        self.last()
+        self.task.cards = "上一回剩下的"
+        self.assertEqual("", actions.press(SimpleNamespace(do="resume_run", arg=2), ticket=""))
+        self.assertEqual("", self.task.cards)
+
+    def test_everything_else_starts_without_one(self):
+        from src.kibo import consent, goto
+        with patch.object(consent, "given", return_value=True), patch.object(goto, "write_order"), \
+                patch("src.tasks.hunt_hands.read_order", create=True):
+            for go in (lambda: actions.fly_map("新芽山谷"), lambda: actions.fly_line("线.json"), lambda: actions.fetch_eggs("新芽山谷"), actions.hunt, lambda: actions.go_to(None)):
+                self.task.cards = "上一回剩下的"
+                self.assertEqual("", go())
+                self.assertEqual("", self.task.cards, "没有人看过清单的，一张都不许投")
+                self.task.enabled = False
+                self.now += 60
+
+    def test_did_not_start_so_the_yes_is_taken_back(self):
+        for spoil, why, act in ((lambda: self.task.config.update({actions.RISK: False}), "risk", actions.start_run), (lambda: setattr(self.task, "enabled", True), "busy", actions.start_run),
+                                (lambda: setattr(actions._run, "started_at", self.now), "soon", actions.start_run),
+                                (lambda: setattr(actions._run, "started_at", self.now), "soon", lambda ticket: actions.press(SimpleNamespace(do="start_run", arg=None), ticket=ticket)),
+                                (lambda: None, "day", lambda ticket: actions.resume_run(3, ticket=ticket))):
+            ticket = self.ticket()
+            spoil()
+            self.assertEqual(why, act(ticket=ticket))
+            self.assertFalse(self.kept(ticket), why)
+            self.task.enabled, self.task.config[actions.RISK], actions._run.started_at = False, True, float("-inf")
+
+    def test_called_off_while_counting(self):
+        """用自己的桌面跑本来就不问。数着的时候换过来的、带着凭证的，反悔了、开始不了了都收回。"""
+        self.back = False
+        for undo in (actions.cancel_count, actions.stop_all, lambda: (self.task.config.update({actions.RISK: False}), self.step(6))):
+            self.task.config[actions.RISK] = True
+            ticket = self.ticket()
+            self.assertEqual("", actions.start_run(ticket=ticket))
+            undo()
+            self.assertFalse(self.kept(ticket))
+            self.now += 60
+        self.task.config[actions.RISK] = True
+        ticket = self.ticket()
+        actions.start_run(ticket=ticket)
+        self.step(6)
+        self.assertEqual((ticket, True), (self.task.cards, self.kept(ticket)), "数完了就带着走")
+
+    def test_stopped_while_the_game_was_opening(self):
+        ticket = self.ticket()
+        actions.start_run(ticket=ticket)
+        actions.stop_all()
+        self.assertEqual(("", False), (self.task.cards, self.kept(ticket)))
+
+    def test_turned_away_at_the_first_run_note(self):
+        """第一次运行的说明框里点了取消：没跑起来，点过的头不能留给半小时里从别处开始的那一趟。框还开着的时候不许收。"""
+        ticket = self.ticket()
+
+        def cancel(task, _parent):
+            actions.take_back_unused()                      # 框开着，外面的定时器照样在走
+            self.assertEqual((ticket, True), (task.cards, self.kept(ticket)))
+        self.start_task.side_effect = cancel
+        actions.start_run(ticket=ticket)
+        self.assertEqual(("", False), (self.task.cards, self.kept(ticket)))
+
+    def test_the_game_did_not_open(self):
+        """排着队等游戏打开的先留着；没打开成，下一眼就收回。"""
+        ticket, pending = self.ticket(), []
+        controller = SimpleNamespace(is_task_pending=lambda task: task in pending, starting=False)
+        self.enterContext(patch("ok.og.app", SimpleNamespace(start_controller=controller), create=True))
+        self.start_task.side_effect = lambda task, _parent: pending.append(task)
+        actions.start_run(ticket=ticket)
+        actions.take_back_unused()
+        self.assertTrue(self.kept(ticket))
+        pending.clear()
+        controller.starting = True
+        actions.take_back_unused()
+        self.assertTrue(self.kept(ticket), "正从排队换成开跑的那一下，两边都不算")
+        controller.starting = False
+        actions.take_back_unused()
+        self.assertEqual(("", False), (self.task.cards, self.kept(ticket)))
+        actions.take_back_unused()
+
+    def test_running_keeps_it(self):
+        ticket = self.ticket()
+        actions.start_run(ticket=ticket)
+        actions.take_back_unused()
+        self.assertEqual((ticket, True), (self.task.cards, self.kept(ticket)))
+
+    def test_paused_run_is_not_asked_again(self):
+        self.task.enabled = self.task.running = self.task.paused = True
+        self.assertEqual("", actions.resume_run())
+        self.task.unpause.assert_called_once_with()
+
+    def test_borrowed_settings_go_back_before_asking(self):
+        """刚飞完一条画的线，设置还没还：问的是用户自己选的路线，不是借来的。"""
+        actions.fly_line("线.json")
+        self.task.enabled = False
+        self.now += 60
+        self.assertEqual("cards", actions.start_run())
+        self.assertEqual("整图全覆盖", self.task.config[actions.SOURCE])
 
 
 class CountTests(Running):
@@ -357,10 +522,31 @@ class ResumeTests(Running):
         self.assertFalse(actions.RESTORE.exists())
 
     def test_only_the_second_map_was_flown(self):
-        """上一趟只跑了第二张（自己选的，或者接着跑时借成的），现在选的是两张都跑：接着跑的还是第二张。不借的话，会拿它的段号去飞第一张。"""
+        """上一趟只跑了第二张（接着跑时借成的），第一张今天飞齐过了：接着跑的还是第二张。不借的话，会拿它的段号去飞第一张。"""
+        self.last(id="0", ended="done", choice="新芽山谷", seg=3)
         self.last(choice="弗利斯城邦", regions=("fls",), seg=3, total=5)
         actions.resume_run(3)
         self.assertEqual((3, "弗利斯城邦"), (self.used[actions.FIRST], self.used[actions.MAP]))
+        self.assertEqual((), self.order)
+
+    def test_the_map_not_flown_yet_comes_after(self):
+        """玩家（1.1.2）：两张都跑，人在弗利斯，所以先跑弗利斯；中途停过再接着跑，以前借成只跑弗利斯，新芽山谷一段没跑就说跑完了。"""
+        for more in ({}, dict(choice=""), dict(choice="弗利斯城邦")):          # 日志里补出来的那种不知道选的是哪张；自己只选了弗利斯、后来换成两张都跑的
+            with self.subTest(more):
+                self.last(**{**dict(regions=("fls",), seg=3, total=5), **more})
+                actions.resume_run(3)
+                self.assertEqual((3, "两图都跑", ("fls", "xysg")), (self.used[actions.FIRST], self.used[actions.MAP], self.order))
+                self.assertFalse(actions.RESTORE.exists())
+                self.task.enabled, self.now = False, self.now + 60
+
+    def test_the_order_does_not_depend_on_where_he_stands(self):
+        """停在新芽山谷第 2 段以后自己走去了弗利斯：段号还是新芽山谷的。"""
+        self.last()
+        actions.resume_run(2)
+        self.assertEqual(("xysg", "fls"), self.order)
+        self.task.enabled, self.now = False, self.now + 60
+        actions.start_run()
+        self.assertEqual((), self.order, "从头跑的由任务自己排")
 
     def test_the_map_already_chosen_is_not_borrowed(self):
         self.task.config[actions.MAP] = "弗利斯城邦"
@@ -527,10 +713,25 @@ class LineTests(Running):
         loop.stop.assert_called_once_with()
         self.assertFalse(self.task.enabled)
 
+    def test_a_stop_nobody_pressed_says_so(self):
+        """没人理，软件自己叫的停：缘故照实写，不写成「你按了停止」。"""
+        loop = self.hunter()
+        self.assertEqual([self.task], actions.stop_all(why="等了 30 分钟没人来"))
+        loop.stop.assert_called_once_with("等了 30 分钟没人来")
+
     def test_stop_while_paused_goes_on_to_close_up(self):
         """先按了暂停、流程还没走到停下来等人那一步，这时候点停止：不解开暂停的话，它随后停下来等人点「继续」，等级永远调不回去。"""
         loop = self.hunter()
         self.task.paused, self.task.unpause = True, Mock()
+        self.assertEqual([self.task], actions.stop_all())
+        loop.stop.assert_called_once_with()
+        self.task.unpause.assert_called_once_with()
+        self.assertTrue(self.task.enabled)
+
+    def test_stop_while_the_whole_software_is_paused(self):
+        """旧界面运行栏上的暂停停的是整个软件，任务自己不知道：正在等画面的会一直卡着，停止也得解开它。"""
+        loop = self.hunter()
+        self.executor.paused, self.task.unpause = True, Mock()
         self.assertEqual([self.task], actions.stop_all())
         loop.stop.assert_called_once_with()
         self.task.unpause.assert_called_once_with()

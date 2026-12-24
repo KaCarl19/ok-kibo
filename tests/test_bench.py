@@ -221,7 +221,7 @@ class Registry(unittest.TestCase):
         self.assertEqual(len(names), len(set(names)))
 
     def test_simple_mode_pages(self):
-        self.assertEqual(["home", "map", "found", "raise", "child", "help", "setting"], [key for key, page in registry.PAGES.items() if "simple" in page.modes])
+        self.assertEqual(["home", "map", "found", "daily", "raise", "tools", "child", "help", "setting"], [key for key, page in registry.PAGES.items() if "simple" in page.modes])
 
     def test_a_page_nobody_registered(self):
         spec, page = registry.loose("abc_1", "我的脚本", "file")

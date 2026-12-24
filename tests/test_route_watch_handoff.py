@@ -53,15 +53,22 @@ class RouteRecoveryTests(unittest.TestCase):
                 KiboRouteTask._recover_game(task, "本段")
         self.assertTrue(task._transfer_pending)
 
-    def test_lost_fix_cannot_bypass_recovery_limit(self):
-        task = self.task
-        task._child = Mock()
-        task._game_recoveries = MAX_GAME_RECOVERY
-        task._prepare_game = Mock()
-        with self.assertRaises(LaunchPaused):
+    def test_reopenings_used_up_does_not_mean_the_game_is_broken(self):
+        """重开的次数用完了，可是人还在大世界，只是十几秒没定上位：看一眼，好好的就接着跑。真要重开时才停。"""
+        task, steps = self.task, []
+        task.config, task._entered = {"我已了解键鼠模拟的封号风险": True}, False
+        task._prepare_game = lambda *args, **more: KiboRouteTask._prepare_game(task, *args, **more)
+
+        def enter(*args, opening, **_):
+            for step in steps:
+                opening()                                       # 真要点「启动游戏」「开始旅程」之前问的那一句
+        with patch("ok.og"), patch("ok.child_session.win_api.child_session_id"), patch("src.kibo.camera.enter_world", enter):
+            task._child, task._game_recoveries = Mock(), MAX_GAME_RECOVERY
             KiboRouteTask._restore_game(task)
-        task._prepare_game.assert_not_called()
-        task._child.call.assert_called_once_with("release_all")
+            self.assertEqual(MAX_GAME_RECOVERY, task._game_recoveries)
+            steps.append("开始旅程")
+            with self.assertRaisesRegex(LaunchPaused, "已达到游戏重开上限"):
+                KiboRouteTask._restore_game(task)
 
     def test_restore_stops_flying_the_proper_way(self):
         """前进按满三秒，光松开游戏会自己接着往前飞：恢复游戏之前先照规矩停下。"""

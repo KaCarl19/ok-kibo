@@ -61,6 +61,25 @@ class RecordIntegrityTests(TestCase):
         self.assertEqual([False] * 3, [one.wrong for one in self.book.all()])
         self.assertNotIn(b"wrong", self.path.read_bytes())
 
+    def test_what_became_of_it_is_written_down_and_taken_back(self):
+        """抓到了、去了没有的写在自己那一行，别的都不动；改回还在的去掉。只数和看没看错不受影响，没有这一项的旧记录照样读。"""
+        self.add()
+        self.add("B")
+        before, day = self.path.read_bytes(), self.book.all()[0].time_bj[:10]
+        self.assertEqual([None, None], [one.over for one in self.book.all()])
+        self.assertEqual(1, self.book.mark_over(day, {"A": "away", "没有这一只": "caught"}))
+        first, *others = self.path.read_bytes().split(b"\n")
+        self.assertEqual({**json.loads(before.split(b"\n")[0]), "over": "away"}, json.loads(first))
+        self.assertEqual(before.split(b"\n")[1:], others)
+        self.assertEqual(1, self.book.mark_over(day, {"A": "caught"}))
+        self.assertEqual([("caught", False), (None, False)], [(one.over, one.wrong) for one in self.book.all()])
+        with patch.object(self.book, "_replace") as written:
+            self.assertEqual(0, self.book.mark_over(day, {"A": "caught"}))
+            self.assertEqual(0, self.book.mark_over("2001-01-01", {}), "别的天的不动")
+            written.assert_not_called()
+        self.assertEqual(1, self.book.mark_over(day, {}))
+        self.assertEqual(before, self.path.read_bytes())
+
     def test_upgrade_and_append_preserve_unknown_fields_and_unterminated_final_row(self):
         self.add()
         row = json.loads(self.path.read_bytes())

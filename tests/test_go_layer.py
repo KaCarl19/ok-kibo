@@ -167,9 +167,9 @@ class PickTests(GoCase):
         rows = {}
         with patch("src.ui.MapTab.QMenu") as menu, patch("src.ui.MapTab.mark_lines", return_value=["闪光，03:00"]):
             menu.return_value.addAction.side_effect = lambda text: rows.setdefault(text, Mock())
-            menu.return_value.exec.side_effect = lambda _at: rows["让软件飞过去"]
+            menu.return_value.exec.side_effect = lambda _at: rows["去这里"]
             self.mouse("press", self.canvas._screen(4120., 4080.))
-        self.assertEqual(["闪光，03:00", "让软件飞过去", "删除这个特殊奇波标点"], list(rows))
+        self.assertEqual(["闪光，03:00", "去这里", "抓到了", "去了没有", "删除这个特殊奇波标点"], list(rows))
         self.assertEqual("唤雷遗迹传送点东边 120 米的特殊奇波", self.words()[0])
         self.press(self.bar.go)
         self.assertEqual((4120, 4080), (round(self.sent.call_args.args[0].x), round(self.sent.call_args.args[0].y)))
@@ -178,7 +178,7 @@ class PickTests(GoCase):
         with patch("src.ui.MapTab.QMenu") as menu, patch("src.ui.MapTab.mark_lines", return_value=[]):
             menu.return_value.addAction.side_effect = lambda text: rows.setdefault(text, Mock())
             self.mouse("press", self.canvas._screen(4120., 4080.))
-        self.assertEqual(["删除这个特殊奇波标点"], list(rows), "那张图飞不过去，就不给这一条")
+        self.assertEqual(["抓到了", "去了没有", "删除这个特殊奇波标点"], list(rows), "那张图飞不过去，就不给这一条")
 
     def test_not_sure_there_is_one_is_not_called_one(self):
         """没看清的、早就没了的，不能说那里有一只。"""

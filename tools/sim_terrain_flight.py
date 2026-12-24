@@ -205,7 +205,9 @@ class World:
                 seconds, watch.lost = seconds + more, watch.lost + more
             seen = t
             still = None if scene is None else scene.feed(self.shot(), t)
-            if watch.sample(self.readout(), t, still, scene is not None and scene.moved):
+            reading = self.readout()
+            watch.log.append((t, reading) if scene is None else (t, reading, still, scene.shift))
+            if watch.sample(reading, t, still, scene is not None and scene.moved, scene is None or scene.stopped):
                 break
             asks = self.during if self.holding else self.slipping if key < 0 else None
             if asks and t >= beat:

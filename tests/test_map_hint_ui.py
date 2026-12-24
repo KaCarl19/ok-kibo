@@ -64,23 +64,15 @@ class MapHintTests(unittest.TestCase):
         self.assertTrue(tab.canvas.show_hints)
         self.assertEqual("今日特殊奇波 0 只", tab.summary.text())
 
-    def test_the_simple_look_does_not_mention_them(self):
-        """简易界面不提没看清的：软件收尾时自己会飞过去看。换到进阶马上就有。"""
+    def test_the_simple_look_shows_them_too(self):
+        """有玩家两只同时在边上，只看到标了一只。简易的地图上也画问号，不能一声不响。"""
         tab = self.tab
         self.often("xysg", 400, 400)
         tab._kibo_mode = SimpleNamespace(advanced=False)
         tab._refresh_marks()
-        self.assertTrue(tab.hint_row.isHidden())
-        self.assertFalse(tab.canvas.show_hints)
-        tab.canvas.follow = True
-        tab.focus_today("xysg")                                            # 「在地图上看」也不带他去看没看清的
-        self.assertTrue(tab.canvas.follow)
-        tab.service.marks_version, tab._map_disposed = 1, False
-        tab._tick()
-        tab._kibo_mode.advanced = True
-        tab._tick()
-        self.assertFalse(tab.hint_row.isHidden())
+        self.assertEqual((False, "可能还有 1 只"), (tab.hint_row.isHidden(), tab.hint_toggle.text()))
         self.assertTrue(tab.canvas.show_hints)
+        self.assertEqual("今日特殊奇波 0 只", tab.summary.text())
 
     def test_hiding_the_question_marks_is_kept_when_new_ones_arrive(self):
         tab = self.tab

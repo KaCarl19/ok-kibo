@@ -7,7 +7,7 @@ import cmath
 import math
 import unittest
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import numpy as np
 
@@ -1087,6 +1087,81 @@ class RoofLiftTest(LiftTest):
                 self.assertGreater(world.z, 126.)
 
 
+class OldGroundTest(ResetTest):
+    """手上的地形是上一版的（ground_doubt）。"""
+
+    def start(self, age="old"):
+        self.low, self.high = make(20.), make(30.)
+        self.navigator, self.world = self.nav(self.low)
+        self.raised = []
+        self.navigator.exact_source = lambda region: self.high if self.raised else self.low
+        self.navigator.exact_rough = lambda region: age
+        self.navigator.exact_raise = lambda: self.raised.append(True)
+        self.navigator.owner_actions, self.navigator.owner_index = (), 0
+
+    def measured(self, x, off):
+        """在 x 处垂直降到地面，推算差 off 米；再飞一分钟。"""
+        nav, spot = self.navigator, px(x, 0)
+        self.world.x, self.world.y = spot
+        self.world.z, book = 100., nav._exact_book()
+        book.anchor(100. - off, sigma=2.)
+        self.world.sleep(1.)
+        nav.state = lambda: MapState("test", *spot, 0., 1., True, self.low.scale, None, self.world.t, True)
+        nav._exact_hold = Hold(-10., True, 1024, False)
+        with patch.object(nav.flight_keys, "let_go", return_value=self.world.t), patch.object(nav.flight_keys, "pressed", return_value=self.world.t - .5):
+            nav._exact_landed(nav._exact(), *spot)
+
+    def test_two_places_off_flies_higher_and_stays_low_flying(self):
+        for off, age, high in ((12., "old", 30.), (12., "abroad", 30.), (12., "", 20.), (3., "old", 20.)):
+            with self.subTest(off=off, age=age):
+                self.start(age)
+                self.measured(-100., off)
+                self.measured(60., off)
+                self.world.sleep(61.)
+                self.navigator._exact_step(*px(60, 0), self.low.scale, self.low)
+                self.assertEqual(high, self.navigator._exact().clearance)
+                self.assertEqual(int(high == 30.), len(self.raised))
+
+    def egg(self, x, off):
+        """在 x 处照蛋图标量出高度，推算差 off 米。"""
+        nav, spot = self.navigator, px(x, 0)
+        nav._exact_book().anchor(120. - off, sigma=2.)
+        nav.nest_height = lambda *_: (120., .5)
+        nav._exact_nest(*spot, self.low.scale)
+
+    def after_a_minute(self):
+        self.navigator.nest_height = None
+        self.world.sleep(61.)
+        self.navigator._exact_step(*px(80, 0), self.low.scale, self.low)
+        return self.navigator._exact().clearance
+
+    def test_heights_from_eggs_count_too(self):
+        self.start()
+        self.egg(-80., 12.)
+        self.egg(80., 12.)
+        self.assertEqual(30., self.after_a_minute())
+
+    def test_a_frozen_game_is_not_a_changed_map(self):
+        """游戏卡过一下，推算的高度本来就会偏。"""
+        self.start()
+        self.egg(-80., 12.)
+        self.egg(80., 12.)
+        self.navigator.exact_froze(self.world.t - 2., self.world.t)
+        self.assertEqual(20., self.after_a_minute())
+
+    def test_no_higher_copy_goes_on_with_the_one_at_hand(self):
+        """高一点的那份读不出来：照手上这份接着飞，这一趟不断。"""
+        for broken in (Mock(side_effect=MemoryError), Mock(return_value=None)):
+            with self.subTest(broken):
+                self.start()
+                self.egg(-80., 12.)
+                self.egg(80., 12.)
+                self.navigator._exact()
+                self.navigator.exact_source = broken
+                self.assertEqual(20., self.after_a_minute())
+                broken.assert_called()
+
+
 class BlindTest(ResetTest):
     """定位丢了，还要往前滑几秒：先看前面的地够不够低。"""
 
@@ -1179,6 +1254,8 @@ class CruiseTest(unittest.TestCase):
         self.assertEqual([], flight.result["hits"])
         self.assertEqual(0, flight.count("认出位置了"))
         self.assertGreater(flight.count("按被困处理"), 0)
+        self.assertGreater(flight.count("才够高，先原地升"), 0)
+        self.assertEqual(0, flight.count("停了一阵"))          # 自己升了四五秒，画面一直在动，不是停住
 
     def test_a_patch_too_wide_ends_in_the_old_way(self):
         flight = Flight(make(), *[(x, 0) for x in range(-190, 191, 38)], dark=[(*px(30, 0), 130.)])

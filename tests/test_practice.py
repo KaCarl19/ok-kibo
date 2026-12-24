@@ -568,7 +568,7 @@ class SameAsTheSoftwareTests(Case):
         self.assertEqual({kind for kind, (_, short, _) in p.TROUBLE.items() if short} - {"other"}, set(self.SAID))
 
     # 真任务停下来时说的，和练习场各写各的：抄错了，照镜子的那几条会红
-    SAID = {"stuck": "长时间没有进展，已自动停止", "dropped": "本趟已用完游戏重开次数，停止自动恢复，请手动检查游戏", "hungry": "坐骑食物或饱腹不足，已暂停跑图",
+    SAID = {"stuck": "长时间没有进展，已自动停止", "dropped": "本趟已达到游戏重开上限，请手动检查游戏", "hungry": "坐骑食物或饱腹不足，已暂停跑图",
             "lost": "自动定位失败：请确认游戏在大世界画面（不在菜单、对话或过场里），左上角小地图没被遮挡，然后重试", "manual": "等待游戏进入大世界超时，请在小地图可见后再点开始",
             "popup": "需要人工确认弹窗"}
 

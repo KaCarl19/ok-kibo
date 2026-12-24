@@ -13,9 +13,10 @@ from unittest.mock import Mock, patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from src.kibo import kicked  # noqa: E402
+from src.kibo.catch_skips import Catch  # noqa: E402
 from src.kibo.plain_words import HELP, classify  # noqa: E402
 from src.kibo.records import BEIJING  # noqa: E402
-from src.kibo.run_index import BOTH, Run, RunIndex  # noqa: E402
+from src.kibo.run_index import BOTH, Flown, Run, RunIndex  # noqa: E402
 from src.kibo.watch import Watching  # noqa: E402
 from src.ui import look, ui_state  # noqa: E402
 from src.ui.hunting import Hunting  # noqa: E402
@@ -93,17 +94,18 @@ class ViewTests(unittest.TestCase):
         new = facts(ran_before=False, risk=False, where=None, setup=frozenset())
         first = self.check(new, "first", "ring", "还差 3 步就能用", "想让软件在哪里跑？", main=None, step=1,
                            small="先不选也行，左边的地图和发现现在就能看。")
-        self.assertEqual([("在后台跑，不打扰我", "推荐", "set_where", "back"), ("用我现在的桌面", "", "set_where", "desk"),
+        self.assertEqual([("用我现在的桌面", "第一次先用这个", "set_where", "desk"), ("在后台跑", "用熟了再开", "set_where", "back"),
                           ("我自己玩，只帮我盯着", "", "watch_on", None)], [(one.name, one.tag, one.do, one.arg) for one in first.options])
         self.assertTrue(all(one.note for one in first.options))
+        self.assertIn("手柄要先断开", first.options[1].note)
         self.assertEqual(["desk", None], [one.arg for one in view(replace(new, can_back=False)).options], "这台电脑开不了后台桌面，就不给这一样")
         second = self.check(replace(new, setup=frozenset({"where"}), where="back", located=False), "first", "ring", "还差 2 步就能用", "去游戏里弄好两样",
                             step=2, main=("都弄好了，下一步", "game_done"), second=("上一步", "first_back"))
-        self.assertEqual([False] * 4, [ok for ok, _words in second.ticks])
-        self.assertEqual(("去后台桌面，我来操作", "go_game"), (second.go.text, second.go.do))
+        self.assertEqual([None, False, None], [ok for ok, _words in second.ticks])
+        self.assertEqual(("去后台桌面，我来操作", "desk_hands"), (second.go.text, second.go.do))
         self.assertIn(VIEW_ONLY, second.small, "按钮只带到那一页，鼠标点不进去，得说怎么才点得动")
         second = view(replace(new, setup=frozenset({"where"}), where="desk"))
-        self.assertEqual([(True, "小地图：锁定方向")], [one for one in second.ticks if one[0]], "认得出位置，小地图就是对的；别的几样软件看不出来")
+        self.assertEqual([(True, "「其他」里：小地图锁定模式，选「锁定方向」")], [one for one in second.ticks if one[0]], "认得出位置，小地图就是对的；别的几样软件看不出来")
         self.assertEqual("切到游戏", second.go.text)
         self.assertNotIn(VIEW_ONLY, second.small)
         third = replace(new, setup=frozenset({"where", "game"}))
@@ -168,6 +170,8 @@ class ViewTests(unittest.TestCase):
                        (last(whole=False), {})):               # 上一趟飞的是自己画的线，设置已经还回来了
             with self.subTest(run=run, f=f):
                 self.assertEqual("ready", view(facts(last=run, **f)).id)
+        for f in (dict(), dict(choice=BOTH), dict(choice="弗利斯城邦", done_today=frozenset(("xysg",)))):        # 从头来也是一样的飞法：不用问
+            self.assertEqual("ready", view(facts(last=last(regions=("fls",), seg=1, choice=f.get("choice", "新芽山谷")), **f)).id, f)
         both = last(regions=("xysg", "fls"), seg=1, choice=BOTH)
         self.assertEqual("resume", view(facts(last=both, choice=BOTH)).id)               # 第二张的第 1 段，前面整整飞完了一张
 
@@ -300,11 +304,38 @@ class ViewTests(unittest.TestCase):
         def numbers(**more):
             return [(one.value, one.note) for one in view(running(**more)).numbers]
         self.assertEqual(("约 28 米", "估的，可能差很多"), numbers(height_from="guess")[1])
-        self.assertEqual(("还不知道", "正在找地面"), numbers(height=None, height_from="")[1])
+        self.assertEqual(("还不知道", "没在飞的时候量不了"), numbers(height=None, height_from="")[1])
+        self.assertEqual(("没在量", "这趟不骑坐骑"), numbers(height=None, height_from="foot")[1])
         self.assertEqual(("24 分钟", "先估的"), numbers(left_sure=False)[0])
         self.assertEqual(("不到 1 分钟", ""), numbers(left=0)[0])
         self.assertEqual(("第一次跑，还估不准", ""), numbers(left=None)[0])
         self.assertEqual(("0 次", ""), numbers(blocked=0)[3])
+
+    def test_ride_put_back_stays_on_the_home_page(self):
+        """「骑乘方式」替他改过来的，这一趟一直写着；真出过什么事的，先说那件事。"""
+        words = "「骑乘方式」已经改成「长按空格」。别的飞不起来，或者高度算不准。"
+        self.assertEqual(words, view(running(ride=True)).recent)
+        self.assertEqual("刚才：14:28 被挡了一下，自己绕开了", view(running(ride=True, recent=("14:28", "dodge"))).recent)
+        self.assertEqual("", view(running()).recent)
+        self.assertNotIn(words, view(facts(ride=True)).recent, "没在跑就不说了")
+
+    def test_flying_high_stays_on_the_home_page(self):
+        """没贴着地面飞的，一直写着会怎样、怎么改；刚才出过什么事、正在绕开东西，都不挤掉它。"""
+        for high in ("off", "none", "route"):
+            words = view(running(high=high, high_map="xysg")).high
+            with self.subTest(high):
+                self.assertTrue(words.startswith("这趟没贴着地面飞，山多的地方会飞很高"), words)
+                self.assertRegex(words, "自动跑图|更新和关于|更新游戏", "要点哪里")
+                self.assertEqual(words, view(running(high=high, high_map="xysg", recent=("14:28", "dodge"), doing="dodge")).high)
+        self.assertIn("用不上新芽山谷的地形数据", view(running(high="none", high_map="xysg", maps=("xysg", "fls"))).high, "回头去前一张图补漏，说的是那一张")
+        self.assertIn("不骑坐骑", view(running(high="foot")).high)
+        self.assertEqual("", view(running()).high)
+        self.assertEqual("", view(over("done", high="off")).high, "跑完了就不说了")
+
+    def test_every_reason_the_task_gives_has_words(self):
+        from src.tasks.KiboRouteTask import NOT_LOW
+        for why in NOT_LOW:
+            self.assertTrue(view(running(high=why)).high)
 
     def test_running_sentence_when_time_is_short_or_unknown(self):
         self.assertEqual("新芽山谷 99%，还要不到 1 分钟", view(running(pct=99, left=0)).say)
@@ -333,6 +364,8 @@ class ViewTests(unittest.TestCase):
         self.assertEqual(("found", "又发现一只特殊奇波", "新芽山谷，唤雷遗迹传送点东边 120 米，14:32，大约差 4 米。已经记下来了，跑图没有停。"),
                          (got.alerts[0].kind, got.alerts[0].title, got.alerts[0].line))
         self.assertEqual([("在地图上看", "see_place", STAR), ("知道了", "ok_found", ("m1",))], [(b.text, b.do, b.arg) for b in got.alerts[0].buttons])
+        two = view(running(fresh=(STAR, replace(STAR, id="m2")), flash=True)).alerts[0]
+        self.assertEqual(("又发现 2 只特殊奇波", ("m1", "m2")), (two.title, two.buttons[1].arg))
         later = view(running(fresh=(STAR,)))                     # 10 秒以后：那句话变回来，星还挂着
         self.assertEqual(("star", "新芽山谷 43%，大约还要 24 分钟"), (later.dot, later.say))
 
@@ -371,18 +404,54 @@ class ViewTests(unittest.TestCase):
         self.assertNotIn("段", view(over("help:hungry", flown="mine", carry=None)).small)
 
     def test_finished(self):
-        f = over("done", reached=(3, 3), missed=4, seg=3, carry=None)
+        f = over("done", reached=(3, 3), missed=4, seg=3, carry=None, done_today=frozenset(("fls",)))
         self.check(f, "done", "check", "跑完了，发现 2 只", line="新芽山谷，用了 43 分钟，3 段都到了终点。漏了 4 个点。", main=("看这 2 只", "see_found"),
                    second=("再跑一趟", "start_run"), notify="跑完了，新芽山谷，发现 2 只")
-        self.check(replace(f, found=0, missed=0), "done", "check", "跑完了，没有新的", main=("再跑一趟", "start_run"), second=None,
-                   line="新芽山谷，用了 43 分钟，3 段都到了终点。没有漏掉的点。", notify="跑完了，新芽山谷，没有新的")
+        self.check(replace(f, found=0, missed=0), "done", "check", "跑完了，这趟没遇到特殊奇波", main=("再跑一趟", "start_run"), second=None,
+                   line="新芽山谷，用了 43 分钟，3 段都到了终点。没有漏掉的点。", notify="跑完了，新芽山谷，没遇到特殊奇波")
         self.assertEqual("新芽山谷，用了 43 分钟，2 段到了终点，有 1 段中间跳过了。", view(replace(f, reached=(2, 3), missed=None)).line)
         self.assertEqual("用了 43 分钟。", view(replace(f, reached=(), missed=None)).line)
+
+    def test_only_one_of_the_two_maps_was_flown(self):
+        """第一次用，软件先替他选成了只跑新芽山谷。跑完了要说另一张没跑，给个按钮换过去；两张今天都跑过的不提。"""
+        f, go = over("done", reached=(3, 3), missed=0, seg=3, carry=None), ("换弗利斯城邦跑", "pick_map", "弗利斯城邦")
+        said = lambda got: (got.second.text, got.second.do, got.second.arg)
+        self.assertTrue(view(f).line.endswith("弗利斯城邦今天还没跑。"), view(f).line)
+        self.assertEqual(go, said(view(f)))
+        self.assertEqual(go, said(view(replace(f, found=0, marked=0, today=2))))
+        for more in (dict(done_today=frozenset(("fls",))), dict(maps=("xysg", "fls")), dict(flown="mine"), dict(daily=(BOTH, "run"))):
+            got = view(replace(f, **more))
+            self.assertNotIn("还没跑", got.line, more)
+            self.assertNotEqual("pick_map", got.second and got.second.do, more)
+        # 今天跑到一半停过的：不能说「还没跑」
+        for seg, said in ((1, "弗利斯城邦今天还没跑。"), (4, "弗利斯城邦今天只跑到第 4 段。")):
+            got = view(replace(f, flights=(("xysg", Flown(True), 3), ("fls", Flown(False, seg), 5))))
+            self.assertTrue(got.line.endswith(said), got.line)
+            self.assertEqual(go, (got.second.text, got.second.do, got.second.arg))
+
+    def test_off_catching_one(self):
+        """飞过去抓的时候，说在做什么、做到哪一步；百分比和几个数照旧。"""
+        for more in ({}, dict(doing="portal"), dict(flash=True, fresh=(STAR,)), dict(pct=None, left=None)):
+            f = running(catching="正在落到它旁边", **more)
+            got, plain = view(f), view(replace(f, catching=""))
+            self.assertEqual(("正在去抓一只特殊奇波", "正在去抓一只特殊奇波", "正在落到它旁边。"), (got.say, got.title, got.line), more)
+            self.assertEqual((plain.pct, plain.numbers, plain.main), (got.pct, got.numbers, got.main))
+        self.assertEqual("新芽山谷，唤雷遗迹传送点东边 120 米，14:32。已经记下来了，软件正去抓它。",
+                         view(running(catching="正在飞过去", fresh=(STAR,))).alerts[0].line)
+        asked = view(running(catching="正在用星结卡抓", asks="人还在星结界面里，请按一下 Esc"))
+        self.assertEqual("waits", asked.id, "停着等他动手的，先说要他做什么")
+
+    def test_finished_says_what_was_caught(self):
+        catches = tuple(Catch(f"m{i}", "xysg", 0., 0., how) for i, how in enumerate(("caught", "spared", "left", "unsure", "gone")))
+        f = over("done", reached=(3, 3), missed=0, seg=3, carry=None, catches=catches, done_today=frozenset(("fls",)))
+        self.assertEqual("新芽山谷，用了 43 分钟，3 段都到了终点。没有漏掉的点。抓到 1 只特殊奇波。留给你 3 只。", view(f).line)
+        self.assertNotIn("抓到", view(replace(f, catches=catches[1:2])).line)
+        self.assertNotIn("留给你", view(replace(f, catches=catches[:1])).line)
 
     def test_nothing_new_is_not_nothing_there(self):
         """今天的特殊奇波都是之前记过的，这趟又看到了一遍。写「没发现」就错了，写「没有新的」。"""
         for f in (over("stopped", found=0), over("help:hungry", found=0), over("done", found=0, reached=(3, 3)), over("stopped", found=0, flown="recorded", carry=None)):
-            got = view(f)
+            got = view(replace(f, today=3))
             said = "".join((got.say, got.line, got.small, got.notify))
             self.assertIn("没有新的", said)
             self.assertNotIn("没发现", said)
@@ -505,7 +574,7 @@ class HelpTests(unittest.TestCase):
         self.assertIn("管理员", admin.line)
 
     def test_which_setting_is_wrong(self):
-        for text, word in {"显示设置自动HDR已打开, 可能导致任务运行异常!": "自动 HDR", "不支持当前分辨率800x600": "16:9",
+        for text, word in {"显示设置自动HDR已打开, 可能导致任务运行异常!": "自动 HDR", "不支持当前分辨率800x600": "1920×1080",
                            "NVIDIA RTX HDR 已启用，可能导致功能异常！": "Alt 加 F3"}.items():
             self.assertIn(word, view(over("help:pc", ending_text=text)).steps[0].text)
 
@@ -544,10 +613,14 @@ class HelpTests(unittest.TestCase):
         self.assertIn("自己接着跑", got.steps[-1].text)
 
     def test_waiting_for_the_game_to_come_back_to_front(self):
-        """用自己的桌面跑、人切到别的窗口去了：任务松开按键干等，切回来自己接着飞。"""
-        got = view(running(live="covered", where="desk"))
-        self.assertEqual(("covered", "stop_all", "切到游戏"), (got.case, got.main.do, got.steps[0].go.text))
+        """在后台跑、被别的窗口盖住：要他帮忙。用自己的桌面、人切到别的窗口去了，不算出事：任务松开按键干等，切回来自己接着飞。"""
+        got = view(running(live="covered"))
+        self.assertEqual(("help", "covered", "stop_all", "去后台桌面"), (got.id, got.case, got.main.do, got.steps[0].go.text))
         self.assertIn("自己接着跑", got.steps[-1].text)
+        got = view(running(live="covered", where="desk"))
+        self.assertEqual(("away", "", "go_game", "stop_all", "text"), (got.id, got.case, got.main.do, got.second.do, got.tone))
+        self.assertIn("自己接着跑", got.line)
+        self.assertEqual([], kinds(got), "提醒条上不说「要你帮忙」")
 
     def test_still_stopped_is_not_said_while_counting(self):
         """正数着秒，就是他点过开始了。别的时候，首页上不管摆着什么都挂着。"""
@@ -574,7 +647,12 @@ class ToastTests(unittest.TestCase):
         """流程问的、停的、总结的，那一块上都写着，不再弹一条点不了的小提示。只有开头说「这次不打谁」的那一句，别处没有。"""
         for said in ("有个窗口我不敢替你点，请你看一眼，处理好以后再点继续", "角色倒下了，没能自己复活。这次刷了 35 分钟", "有一只异色奇波，处理完告诉我：（抓到了 / 没抓到）"):
             self.assertEqual("", ui_state.toast(f"打群落：{said}"))
-        self.assertEqual("这次不打嘟噜：新芽山谷没有，弗利斯城邦有 1 处能去。", ui_state.toast("打群落：这次不打嘟噜：新芽山谷没有，弗利斯城邦有 1 处能去。"))
+        for said in ("这次不打嘟噜：新芽山谷没有，弗利斯城邦有 1 处能去。", "谁上场打：2 号位上不来，这一处用现在在场的打。", "打得很慢。想换一位伤害高的，先停下来，再在单子的「谁上场打」里选。"):
+            self.assertEqual(said, ui_state.toast(f"打群落：{said}"))
+
+    def test_what_happened_to_a_caught_one_is_told_once(self):
+        """去抓的那几句电脑右下角会弹，不再来一条小提示。"""
+        self.assertEqual("", ui_state.toast("抓奇波：抓到了异色加多利，用掉 1 张卡。接着跑图。"))
 
     def test_waiting_for_him_is_said_by_the_front_page(self):
         for note in ASKS:
@@ -583,9 +661,9 @@ class ToastTests(unittest.TestCase):
 
 class OrderTests(unittest.TestCase):
     """同时符合几种时，取最前面的。两两都摆一遍。"""
-    SHOWS = ("remote", "help", "asked", "closing", "stopping", "count", "waits", "boot", "pause", "chore", "ai", "measure", "self", "run", "chored", "found_stop", "watch", "stopped",
+    SHOWS = ("remote", "away", "help", "asked", "closing", "stopping", "count", "waits", "boot", "pause", "chore", "ai", "measure", "self", "run", "chored", "found_stop", "watch", "stopped", "unopened",
              "done", "first", "need", "resume", "ready")
-    MAKES = dict(remote=dict(owner="x"), help=dict(ending="help:hungry"), asked=dict(phase="run", hunt=replace(HUNT, ask=SWEEP)),
+    MAKES = dict(remote=dict(owner="x"), away=dict(phase="run", live="covered", where="desk"), unopened=dict(ending="unopened"), help=dict(ending="help:hungry"), asked=dict(phase="run", hunt=replace(HUNT, ask=SWEEP)),
                  closing=dict(phase="run", hunt=replace(HUNT, closing=True)), stopping=dict(phase="stopping"), count=dict(phase="count", count=3),
                  waits=dict(phase="boot", asks=SIGN_IN), boot=dict(phase="boot"), pause=dict(phase="pause"), ai=dict(ai="x"), measure=dict(phase="run", testing=True),
                  self=dict(phase="run", doing="portal"), run=dict(phase="run"),
@@ -613,6 +691,148 @@ class OrderTests(unittest.TestCase):
             with self.subTest(one=one, two=two):
                 self.assertEqual(one, view(facts(**{**b, **a})).id)
         self.assertGreater(met, 150)
+
+
+ALL_DAY = BOTH, "run", "chest", "egg"
+
+
+def tally(left, looked=0, opened=0, odd=0, reach=20, daily=8.7):
+    from src.kibo.chest_book import Tally
+    return Tally(opened, 0, odd, looked, left, reach, daily)
+
+
+def today(xysg=1, fls=1, chests=(20, 29), eggs=((0, 0), (0, 0)), **more):
+    """今天做到哪了：两张图各从第几段接着飞（0 是飞齐了）、还有几处宝箱没看、(还有几处蛋, 捡到几个)。"""
+    from src.kibo.run_index import Flown
+    flights = tuple((region, Flown(not seg, seg or 1), total) for region, seg, total in (("xysg", xysg, 9), ("fls", fls, 11)))
+    return dict(flights=flights, stock=tuple((region, one if not isinstance(one, int) else tally(one, reach=most)) for region, one, most in zip(("xysg", "fls"), chests, (20, 29))),
+                nests=tuple((region, *row) for region, row in zip(("xysg", "fls"), eggs) if any(row))) | more
+
+
+class DailyViewTests(unittest.TestCase):
+    """从「每天刷新」开始的那种趟：停在哪一样，大按钮都是接着做剩下的。别处开始的一个字都不变。"""
+
+    def setUp(self):
+        from src.kibo import chest_book
+        self.enterContext(patch.object(chest_book, "READY", True))
+
+    def press(self, button):
+        return button.text, button.do, button.arg
+
+    def test_what_is_left_is_counted_now(self):
+        rest = lambda want=("run", "chest", "egg"), name=BOTH, **more: ui_state.rest_words(facts(**today(**more)), name, want)
+        self.assertEqual("跑新芽山谷、跑弗利斯城邦、捡宝箱（49 处没看）、捡蛋", rest())
+        self.assertEqual("跑弗利斯城邦（从第 8 段起）、跑新芽山谷", rest(("run",), fls=8), "停着的那张在前")
+        self.assertEqual("跑弗利斯城邦、捡宝箱（29 处没看）、捡蛋（14 处）", rest(xysg=0, chests=(0, 29), eggs=((8, 0), (6, 0))))
+        self.assertEqual("捡蛋（6 处）", rest(xysg=0, fls=0, chests=(0, 0), eggs=((0, 3), (6, 0))))
+        self.assertEqual("", rest(xysg=0, fls=0, chests=(0, 0)))
+        self.assertEqual("捡宝箱（20 处没看）", rest(("chest",), "新芽山谷"))
+
+    def test_what_cannot_be_done_is_not_left(self):
+        """用自己的桌面、没有地形、外服：做不了的那样不算还剩，不然按下去什么都不会开始。"""
+        whole = dict(xysg=0, fls=0, eggs=((8, 0), (6, 0)))
+        rest = lambda **more: ui_state.rest_words(facts(**today(**whole), **more), BOTH, ("run", "chest", "egg"))
+        self.assertEqual("捡蛋（14 处）", rest(where="desk"))
+        self.assertEqual("捡宝箱（20 处没看）、捡蛋（8 处）", rest(bare=("fls",)))
+        self.assertEqual("", rest(bare=("xysg", "fls")))
+        self.assertEqual("", rest(server="日服"))
+        from src.kibo import chest_book
+        with patch.object(chest_book, "READY", False):
+            self.assertEqual("捡蛋（14 处）", rest())
+
+    def test_every_way_it_stops_goes_on_with_the_rest(self):
+        on, more = ("接着做剩下的", "do_daily", ALL_DAY), dict(daily=ALL_DAY, rest="捡宝箱（29 处没看）、捡蛋（6 处）")
+        for f in (over("stopped"), over("taken"), over("stopped", leftover=BOTH, at="chest", carry=None), over("stopped", flown="chest", carry=None, told="没捡完（你按了停止）：新芽山谷，用时 9 分钟，开了 5 个。"),
+                  over("stopped", flown="eggs", picking="弗利斯城邦", carry=None, told=EGGS), facts(last=last()), facts()):
+            got = view(replace(f, **more))
+            with self.subTest(id=got.id, at=f.at):
+                self.assertEqual(on, self.press(got.main))
+                self.assertIn("还剩：捡宝箱（29 处没看）、捡蛋（6 处）。", got.small)
+        got = view(replace(over("found", caught=STAR), **more))
+        self.assertEqual(on, self.press(got.second))
+        self.assertIn("还剩：", got.small)
+        for case in HELP:
+            for f in (over(f"help:{case}"), over(f"help:{case}", leftover=BOTH, eggs=2, carry=None), over(f"help:{case}", flown="chest", told="", carry=None)):
+                got = view(replace(f, **more))
+                with self.subTest(case=case):
+                    self.assertIn("还剩：", got.small)
+                    if case == "desk":
+                        self.assertEqual(("reconnect", ("daily", *ALL_DAY)), (got.main.do, got.main.arg))
+                    elif got.main.do != "restart_admin":
+                        self.assertEqual(("弄好了，接着做剩下的", "do_daily", ALL_DAY), self.press(got.main))
+
+    def test_nothing_left_is_not_offered(self):
+        for f in (over("stopped"), over("stopped", leftover=BOTH, at="egg", carry=None), over("help:hungry", carry=None), facts()):
+            got = view(replace(f, daily=ALL_DAY, rest=""))
+            self.assertNotIn("do_daily", [one.do for one in (got.main, got.second) if one])
+            self.assertNotIn("fetch_eggs", [one.do for one in (got.main, got.second) if one], "剩下的蛋也没有了，不劝他再去")
+
+    def test_going_on_never_means_the_whole_map_from_the_start(self):
+        """这一趟里没有剩的了：说都做完了，给「知道了」。写着「接着」「再试一次」、按下去却照首页选着的图从头跑一整遍的，一个都不许有。"""
+        done = dict(daily=(BOTH, "egg"), rest="", nests=(("xysg", 0, 8),))
+        picks, after = dict(flown="eggs", picking=BOTH, told="", carry=None, seg=None), dict(leftover=BOTH, at="egg", eggs=3, carry=None)
+        for case in (*HELP, "found", "stopped", "taken"):
+            for more in (picks, after):
+                got = view(over(case if case not in HELP else f"help:{case}", **more, **done))
+                with self.subTest(case=case, more=more):
+                    self.assertIn("勾着的都做完了。蛋要等到周三凌晨 4 点。", got.small)
+                    self.assertNotIn("还没捡完", got.line + got.small)
+                    for one in filter(None, (got.main, got.second)):
+                        self.assertTrue(one.do != "start_run" or one.text == "开始跑图", one)
+                        self.assertNotEqual("reconnect", one.do, "重连以后会接着跑，没有可接着的")
+                    self.assertFalse([step.text for step in got.steps if "大按钮" in step.text or "接着跑" in step.text])
+        got = view(over("help:hungry", **picks, **done))
+        self.assertEqual((("知道了", "quit", None), None), (self.press(got.main), got.second))
+        self.assertEqual("知道了", view(over("found", caught=STAR, **picks, **done)).second.text)
+
+    def test_again_goes_on_from_where_it_stopped(self):
+        """「再跑一遍」「再去看看」停下来：账上今天早就做完了，照这一趟自己的接。"""
+        rows = ("fls", 2),
+        for ending, on in (("help:hungry", "弄好了，接着做剩下的"), ("stopped", "接着做剩下的")):
+            got = view(over(ending, daily=("弗利斯城邦", "run"), again=rows, rest="跑弗利斯城邦（从第 2 段起）", maps=("fls",), carry=None, **today(xysg=0, fls=0)))
+            self.assertEqual((on, "look_again", ("弗利斯城邦", "run", *rows)), self.press(got.main))
+            self.assertIn("还剩：跑弗利斯城邦（从第 2 段起）。", got.small)
+        got = view(over("help:desk", daily=("弗利斯城邦", "run"), again=rows, rest="跑弗利斯城邦", maps=("fls",), carry=None))
+        self.assertEqual(("reconnect", ("again", "弗利斯城邦", "run", *rows)), (got.main.do, got.main.arg))
+
+    def test_why_there_is_nothing_to_do(self):
+        """「都做完了」只在真做过、又一处都没剩的时候说。去不了的、还不知道在哪的，写为什么。"""
+        said = lambda want, name=BOTH, **more: ui_state.nothing_words(facts(**more), name, want)
+        done = dict(xysg=0, fls=0, chests=(tally(0, 20, 8), tally(0, 29, 18, reach=29)))
+        self.assertEqual("勾着的都做完了。跑图和捡宝箱凌晨 4 点以后再来。蛋要等到周三凌晨 4 点。", said(ALL_DAY[1:], **today(**done, eggs=((0, 8), (0, 6)))))
+        self.assertEqual("还不知道哪里有蛋。先跑一趟图，路过时会认出来。", said(("egg",), **today()))
+        self.assertEqual("跑图时没看到蛋。蛋巢周三凌晨 4 点换一批。", said(("egg",), **today(xysg=0, fls=0)))
+        self.assertEqual("跑图凌晨 4 点以后再来。跑图时没看到蛋。蛋巢周三凌晨 4 点换一批。", said(("run", "egg"), **today(xysg=0, fls=0)))
+        self.assertEqual("这台电脑没有弗利斯城邦的地形资料，捡蛋先用不了。", said(("egg",), bare=("fls",), **today(eggs=((0, 8), (6, 0)))))
+        self.assertEqual("日服现在只能跑图，别的还没做好。", said(("chest", "egg"), server="日服", **today()))
+        self.assertEqual("捡宝箱要在后台跑：碰到宝箱怪得马上跑开，用你自己的桌面做不到。", said(("chest",), where="desk", **today()))
+        self.assertEqual("勾着的都做完了。", said(("egg",), **today(eggs=((8, 0), (0, 0)))), "按下去的那一刻账刚变，说不出更多的")
+        from src.kibo import chest_book
+        with patch.object(chest_book, "READY", False):
+            self.assertEqual("勾着的都做完了。", said(("chest",), where="desk", **today()))
+
+    def test_picking_chests(self):
+        at = running(flown="chest", chest=(13, 20), at="chest", did="run", daily=ALL_DAY, pct=None, seg=None, total=None, left=None, next=None)
+        got = view(at)
+        self.assertEqual(("run", "正在捡宝箱：第 13/20 处", "正在捡宝箱", "新芽山谷，一处一处飞过去看，有宝箱就打开。", 60, "13/20", "第几处", "跑图做完了，接着捡宝箱。"),
+                         (got.id, got.say, got.title, got.line, got.pct, got.numbers[0].value, got.numbers[0].name, got.recent))
+        self.assertEqual("先看看哪几处去得了。", view(replace(at, chest=(), maps=())).line)
+        self.assertEqual("宝箱怪跳出来了，正在跑开", view(replace(at, doing="mimic")).say)
+        self.assertEqual("捡蛋做完了，接着捡宝箱。", view(replace(at, did="egg")).recent)
+        told = "捡宝箱结束：新芽山谷，用时 17 分钟，开了 7 个，10 处今天没有，2 处没看清，碰到 1 只宝箱怪（没理它）。"
+        got = view(over("done", flown="chest", told=told, carry=None, found=0))
+        self.assertEqual(("捡宝箱结束", told.partition("：")[2]), (got.title, got.line))
+        self.assertEqual("这次没捡宝箱", view(over("done", flown="chest", told="这台电脑没有地形资料", carry=None, found=0)).title)
+        self.assertIn("顺便开了 7 个宝箱。", view(over("done", chests=7, reached=(3, 3), missed=0)).line)
+        got = view(over("stopped", leftover=BOTH, at="chest", chests=3, carry=None))
+        self.assertEqual("你点了停止。图已经跑完了，宝箱开了 3 个，还没看完。", got.line, "停在顺便捡宝箱，不能说没跑完")
+
+    def test_not_from_that_page_nothing_changes(self):
+        """首页「开始跑图」、大地图「去捡蛋」、任务列表开始的：没有 daily，今天剩着什么都不提。"""
+        books = today(eggs=((8, 0), (6, 0)))
+        for f in (facts(), facts(last=last()), over("stopped"), over("found", caught=STAR), over("done"), over("stopped", leftover="新芽山谷", eggs=7, carry=None),
+                  over("stopped", flown="eggs", picking="弗利斯城邦", told=EGGS), *(over(f"help:{case}") for case in HELP), running(), running(egg=(3, 21), flown="eggs")):
+            self.assertEqual(view(f), view(replace(f, **books)))
 
 
 class HuntViewTests(unittest.TestCase):
@@ -671,13 +891,46 @@ class HuntViewTests(unittest.TestCase):
                 self.assertNotIn("等你", line, "它正打着，跑去接手的话就把它打断了")
         early = said(replace(hunting(phase="act", caught=True), fresh=(STAR,), found=1, marked=0))
         self.assertNotIn("等你", early, "刚冒出来的那只地图上还没标，标着的是早上那只：别叫他去早上那里")
-        for key in ("yours", "switch", "there", "keep"):
+        for key in ("switch", "there", "keep"):
             with self.subTest(key):
                 got = view(hunting(phase="ask", ask=(key, "有一只异色奇波，它在「甲」旁边。处理完告诉我：", ("抓到了", "没抓到"))))
                 self.assertEqual(("去后台桌面，我来抓", "go_game"), (got.second.text, got.second.do))
                 self.assertIn(VIEW_ONLY, got.small)
         self.assertIsNone(view(hunting(phase="ask", ask=SWEEP)).second)
         self.assertNotIn(VIEW_ONLY, view(hunting(phase="ask", ask=SWEEP)).small)
+
+    YOURS = "yours", "找到一只特殊奇波，软件停下来等你抓，不是出错。它在「甲」旁边。处理完告诉我，我就收尾：", ("抓到了", "没抓到", "先不管它")
+
+    def test_waiting_for_him_to_catch_it_does_not_look_broken(self):
+        """玩家反馈（2026-12-24）「遇到特殊奇波后直接报错不动了」：以前只写「等你选一个」，最大的是红底的停止。一眼要看得出是找到了、在等他抓。"""
+        got = view(hunting(phase="ask", caught=True, ask=self.YOURS))
+        self.assertEqual(("asked", "star", "找到特殊奇波了，等你来抓", "找到特殊奇波了，等你来抓", "found"), (got.id, got.dot, got.say, got.title, got.tone))
+        self.assertEqual(("去后台桌面，我来抓", "go_game", "primary"), (got.main.text, got.main.do, got.main.tone), "最大的那个是去抓，不是停止")
+        self.assertEqual(("stop_all", "stop"), (got.second.do, got.second.tone), "停止也还在")
+        self.assertIn("不是出错", got.line)
+        self.assertIn(VIEW_ONLY, got.small)
+        self.assertIn("抓完", got.small)
+        self.assertEqual(["抓到了", "没抓到", "先不管它"], [one.name for one in got.options])
+        self.assertTrue(got.notify.startswith("找到特殊奇波了，等你来抓"))
+        self.assertEqual("找到特殊奇波了，等你来抓", next(one for one in got.alerts if one.kind == "ask").title)
+        late = view(replace(hunting(ask=self.YOURS, closing=True), phase="stopping"))
+        self.assertEqual("马上放手", late.main.text, "已经叫停了的，照收尾说")
+
+    def test_he_is_told_when_his_character_is_in_trouble(self):
+        """等他来的时候角色倒下了、在挨打：盖过「等你来抓」那句，说清楚要快。"""
+        got = view(hunting(phase="ask", ask=self.YOURS, alarm="角色倒下了，快去看一眼"))
+        self.assertEqual(("asked", "bad", "角色倒下了，快去看一眼"), (got.id, got.tone, got.title))
+        self.assertIn(self.YOURS[1], got.line)
+        self.assertTrue(got.notify.startswith("角色倒下了"))
+        self.assertEqual(3, len(got.options))
+
+    def test_our_own_mistake_is_not_an_ordinary_ending(self):
+        """软件真出了错停下的：照「要你帮忙」说，带上它自己说的那句和打包那一步，不能和打完了长得一样。"""
+        told = "软件出了错，停下了，按键都松开了。还有一只特殊奇波没处理，它在「甲」旁边，请你自己去看一眼。"
+        got = view(over("help:other", flown="hunt", hunt=replace(HUNT, tier="", said=told), told=told, ending_text=told, carry=None))
+        self.assertEqual(("help", "other", told, "hunt_again"), (got.id, got.case, got.line, got.main.do))
+        self.assertIn("打包", got.steps[-1].text)
+        self.assertNotIn(told, got.small)
 
     def test_reopening_has_no_part_to_go_on_from(self):
         line = view(replace(hunting(), doing="reopen", nth=1)).alerts[0].line
@@ -789,12 +1042,23 @@ class WordsTests(unittest.TestCase):
         yield from (replace(f, flown="eggs", picking="弗利斯城邦", egg=(3, 21), pct=None, seg=None, total=None, left=None, told=EGGS)
                     for f in (running(), running(doing="portal"), running(egg=()), over("done"), over("done", found=0), over("stopped"), over("taken"),
                               over("found", caught=STAR), *(over(f"help:{case}") for case in HELP)))
+        yield from (running(live="covered", where="desk", doing=doing) for doing in ("", "rates"))
+        yield from (facts(phase="boot", doing="rates", where=where) for where in ("back", "desk"))
+        yield from (over(ending, where="desk", link="none", located=False, looked=looked) for ending in ("left", "unopened") for looked in (True, False))
+        yield from (facts(where="desk", link=link, located=False, looking=True, lost_for=9, looked=looked, last=run, ran_before=ran, setup=frozenset({"where", "game", "risk"}), hotkey_ok=ok or ran)
+                    for link in ("none", "on") for looked in (True, False) for run in (None, last()) for ran in (True, False) for ok in (True, False))
+        yield from (over("done", found=found, today=today, teach=teach, reached=(2, 3), missed=missed, done_today=done, none_told=teach, carry=None)
+                    for found, today in ((2, 2), (0, 3), (0, 0)) for teach in (True, False) for missed in (0, 3) for done in (frozenset(), frozenset({"xysg"}), frozenset({"xysg", "fls"})))
         yield from (over("help:other", reason=reason, route=route) for route in ("default", "eggs")
                     for reason in ("发现付费相关画面", "无法确认当前界面", TEXTS["state.why_found"], TEXTS["state.why_risk"]))
         yield from (over(ending, leftover="新芽山谷", eggs=7, caught=STAR, carry=None) for ending in ("stopped", "taken", "found", *(f"help:{case}" for case in HELP)))
         yield from (facts(ran_before=False, setup=frozenset(done)) for done in ((), ("where",), ("where", "game")))
         yield from (hunting(phase=phase, tier=tier) for phase in ("read", "lower", "travel", "rest", "watch", "fight", "leave", "raise") for tier in ("灵之星流", ""))
         yield facts(route="hunt")
+        yield from (replace(f, flown="chest", chest=(13, 20), at="chest", did="egg", daily=ALL_DAY, rest=rest, pct=None, seg=None, total=None, left=None, carry=None,
+                            told="捡宝箱结束：新芽山谷，用时 17 分钟，开了 7 个，10 处今天没有。") for rest in ("捡宝箱（29 处没看）、捡蛋（6 处）", "")
+                    for f in (running(), running(doing="mimic"), running(chest=()), over("done"), over("stopped"), over("taken"), over("found", caught=STAR), *(over(f"help:{case}") for case in HELP)))
+        yield from (facts(pad=pad) for pad in ("on", "move"))
         yield from (replace(hunting(phase="travel", closing=True), phase="stopping", **more) for more in (dict(doing="rejoin"), dict(doing="reopen"), *(dict(asks=note) for note in ASKS)))
         yield from (hunting(**more) for more in (dict(ask=SWEEP), dict(held="有个窗口我不敢替你点。"), dict(closing=True), dict(closing=True, tier=""), dict(mean="", most="")))
         yield from (over(ending, flown="hunt", hunt=HUNT, told=told, carry=None, caught=STAR) for told in ("打完了。", "")
@@ -904,7 +1168,7 @@ class TripTests(Film):
         self.say("整图全部跑完")
         self.assertEqual("run", self.view.id)
         got = self.finish(DONE)
-        self.assertEqual(("done", "新芽山谷，用了 30 分钟，3 段都到了终点。漏了 2 个点。"), (got.id, got.line))
+        self.assertEqual(("done", "新芽山谷，用了 30 分钟，3 段都到了终点。漏了 2 个点。弗利斯城邦今天还没跑。"), (got.id, got.line))
         run = self.index.last()
         self.assertEqual(("2026-12-22", "新芽山谷", ("xysg",), 1, 3, 3, "done", "", 0, 2), (
             run.day, run.choice, run.regions, run.first, run.seg, run.total, run.ended, run.why, run.found, run.missed))
@@ -935,7 +1199,7 @@ class TripTests(Film):
         self.say("坐骑食物或饱腹不足，已暂停跑图")
         got = self.finish(HUNGRY)
         self.assertEqual(("help", "hungry", 2), (got.id, got.case, got.main.arg))
-        self.assertEqual("停在新芽山谷第 2 段，这趟没有新的。接着跑就从这一段开始。", got.small)
+        self.assertEqual("停在新芽山谷第 2 段，这趟没遇到特殊奇波。接着跑就从这一段开始。", got.small)
         self.assertEqual(("help", "hungry", 2, 12), (lambda run: (run.ended, run.why, run.seg, run.missed))(self.index.last()))
         self.tracker.dismiss()                                           # 今天不跑了
         self.assertEqual("上次停在第 2 段，可以接着跑", self.next().say)
@@ -1354,6 +1618,121 @@ class TripTests(Film):
                 self.assertIsNone(self.index.last())
                 self.assertEqual("ready", self.next(31).id)
 
+    def first_of_two(self, **more):
+        """两张都跑，新芽山谷飞到头了。"""
+        plan = (50, 60, 40, 30, 30, 30, 30, 30)
+        self.start(choice=BOTH, **more)
+        self.fly(1, 0, plan=plan)
+        self.fly(3, 39, 1800, plan=plan)
+
+    def test_the_second_map_never_took_off(self):
+        """玩家（1.1.2）：「跑完一张就停了，显示跑完了」。第二张一段一段全跳过，任务也说走到了末段：不算跑完，接着跑的是第二张的第 1 段。"""
+        self.first_of_two()
+        self.next(100, log="本轮跳过：弗利斯城邦 第 1/5 段（取不到游戏画面）；弗利斯城邦 第 2/5 段（取不到游戏画面）")
+        self.say("整图已跑到末段，部分点段已跳过")
+        got = self.finish("没跑完（弗利斯城邦没跑成，取不到游戏画面）：新芽山谷、弗利斯城邦，用时 32 分钟，3/8 段到了终点，这趟没发现特殊奇波，有 150 个点没飞到。")
+        self.assertEqual(("help", "resume_run", 1), (got.id, got.main.do, got.main.arg))
+        self.assertIn("弗利斯城邦没跑成，取不到游戏画面", got.line)
+        run = self.index.last()
+        self.assertEqual((("xysg", "fls"), 1, 5, "help", {"xysg": 30.0}), (run.regions, run.seg, run.total, run.ended, run.minutes), "等着传送的那一会儿不算新芽山谷的")
+        self.assertTrue(self.index.flown("xysg", run.day).done)
+        self.assertFalse(self.index.flown("fls", run.day).done)
+
+    def test_could_not_be_sent_to_the_second_map(self):
+        self.first_of_two()
+        self.say("连续五次传送失败，暂停跑图")
+        got = self.finish("没跑完（连续五次传送失败）：新芽山谷、弗利斯城邦，用时 32 分钟，3/8 段到了终点，这趟没发现特殊奇波，弗利斯城邦没跑。", 120)
+        self.assertEqual(("help", "portal", "resume_run", 1), (got.id, got.case, got.main.do, got.main.arg))
+        self.assertIn("弗利斯城邦", got.small)
+
+    LAID = 50, 60, 40, 30, 30, 30, 30, 30
+
+    def test_only_the_first_part_of_the_second_map_was_flown(self):
+        """第二张只飞了第 1 段，后面全跳过：不许写「跑完了」，不许记成今天飞齐，接着跑从第 2 段起。"""
+        self.first_of_two()
+        self.fly(1, 0, 60, region="fls", offset=3, plan=self.LAID)
+        self.fly(1, 29, 300, region="fls", offset=3, plan=self.LAID)
+        self.next(100, log="本轮跳过：弗利斯城邦 第 2/5 段（取不到游戏画面）")
+        self.say("整图已跑到末段，部分点段已跳过")
+        got = self.finish("没跑完（弗利斯城邦第 2 段起没跑成，取不到游戏画面）：新芽山谷、弗利斯城邦，用时 40 分钟，4/8 段到了终点，这趟没发现特殊奇波，有 120 个点没飞到。")
+        self.assertEqual(("help", "resume_run", 2), (got.id, got.main.do, got.main.arg))
+        self.assertIn("弗利斯城邦第 2 段起没跑成", got.line)
+        self.assertIn("停在弗利斯城邦第 2 段", got.small)
+        self.assertEqual((True, (False, 2)), (self.index.flown("xysg", "2026-12-22").done, (lambda one: (one.done, one.seg))(self.index.flown("fls", "2026-12-22"))))
+        self.assertEqual("resume", self.press_away().id)
+
+    def press_away(self):
+        self.not_today()
+        return self.next()
+
+    def test_the_last_parts_of_the_only_map_were_never_flown(self):
+        """只跑一张的也一样。哪怕只差最后一段，后来捡蛋时自己点了停止，也不算今天飞齐了。"""
+        said = "没跑完（新芽山谷第 {} 段起没跑成，取不到游戏画面）：新芽山谷，用时 9 分钟，{}/3 段到了终点，这趟没发现特殊奇波，有 40 个点没飞到。"
+        for k, points in ((2, 49), (3, 59)):
+            for eggs in (False, True):
+                with self.subTest(k=k, eggs=eggs):
+                    self.setUp()
+                    self.start(route="default")
+                    self.fly(1, 0)
+                    self.fly(k - 1, points, 600)
+                    if eggs:
+                        self.next(5, progress="新芽山谷 第 1/19 个蛋")
+                        self.next(60, stopped_at=self.raw.clock + .1)
+                    else:
+                        self.say("整图已跑到末段，部分点段已跳过")
+                    self.finish(said.format(k, k - 1))
+                    run, one = self.index.last(), self.index.flown("xysg", "2026-12-22")
+                    self.assertNotEqual("done", run.ended)
+                    self.assertEqual((k, False, k), (run.seg, one.done, one.seg))
+                    self.assertEqual("resume", self.press_away().id)
+                    self.assertEqual(k, self.view.main.arg)
+
+    def test_the_first_map_never_took_off_but_the_second_did(self):
+        """头一张一段没起飞、第二张飞齐了：停在的是头一张。不能叫他接着飞第二张，也不能把第二张记成没飞齐。"""
+        self.start(choice=BOTH)
+        self.fly(1, 0, plan=self.LAID, region="fls", offset=3, first=4)
+        self.fly(5, 29, 1800, plan=self.LAID, region="fls", offset=3, first=4)
+        self.say("整图已跑到末段，部分点段已跳过")
+        got = self.finish("没跑完（新芽山谷没跑成，取不到游戏画面）：新芽山谷、弗利斯城邦，用时 32 分钟，5/8 段到了终点，这趟没发现特殊奇波，有 150 个点没飞到。")
+        self.assertEqual(("help", "resume_run", 1), (got.id, got.main.do, got.main.arg))
+        self.assertIn("停在新芽山谷第 1 段", got.small)
+        run = self.index.last()
+        self.assertEqual((("fls", "xysg"), 1, 3), (run.regions, run.seg, run.total))
+        self.assertEqual((True, False), tuple(self.index.flown(region, run.day).done for region in ("fls", "xysg")))
+
+    def test_stopped_twice_at_the_start_of_the_second_map(self):
+        """停在第二张第 1 段，接着跑（借成只跑这一张）又在第 1 段停下：还是接着跑，不能变成两张都从头，新芽山谷飞齐了的。"""
+        for ending, status, seen in (("stopped", HALTED, "stopped"), ("help", "跑完了，但有路段没到终点：弗利斯城邦，用时 1 分钟，0/1 段到了终点，这趟没发现特殊奇波。", "help")):
+            with self.subTest(ending):
+                self.setUp()
+                self.first_of_two()
+                self.fly(1, 3, 60, region="fls", offset=3, plan=self.LAID)
+                self.next(stopped_at=self.raw.clock + .1)
+                self.finish(HALTED)
+                self.start(choice="弗利斯城邦", stopped_at=None)
+                self.next(1, choice=BOTH)                                       # 读到设置就还回去了
+                self.fly(1, 5, 60, region="fls", offset=0, plan=self.LAID[3:])
+                if ending == "stopped":
+                    self.next(stopped_at=self.raw.clock + .1)
+                else:
+                    self.say("坐骑食物或饱腹不足，已暂停跑图")
+                got = self.finish(status)
+                self.assertEqual((seen, "resume_run", 1), (got.id, got.main.do, got.main.arg))
+                got = self.press_away()
+                self.assertEqual(("resume", "resume_run", 1), (got.id, got.main.do, got.main.arg))
+                self.assertNotIn("前面 0 段", got.line)
+                self.assertIn("新芽山谷今天飞完了，接下来是弗利斯城邦", got.line)
+
+    def test_stopped_before_the_first_map_is_over(self):
+        """第一张还没飞到头就停了：接着跑的还是第一张，后面那张本来就没轮到。"""
+        plan = (50, 60, 40, 30, 30, 30, 30, 30)
+        self.start(choice=BOTH)
+        self.fly(1, 0, plan=plan)
+        self.fly(3, 10, 900, plan=plan)
+        self.next(stopped_at=self.raw.clock + .1)
+        self.assertEqual(("stopped", 3), (self.finish(HALTED).id, self.view.main.arg))
+        self.assertEqual(("xysg",), self.index.last().regions)
+
     def test_stopped_while_the_game_is_being_opened(self):
         """任务页上的「停止」不经过 actions，准备游戏时说过的话里又有「启动器」三个字，也不能算成游戏没能自己打开。"""
         self.start()
@@ -1602,6 +1981,14 @@ class TripTests(Film):
         got = self.finish()
         self.assertEqual(("done", told), (got.id, got.line))
 
+    def test_the_hunt_breaking_down_asks_for_help(self):
+        told = "软件出了错，先停下。这次用了 35 分钟，打了 41 只。"
+        self.start(route="hunt")
+        self.next(60, hunt=HUNT, hunt_on=True)
+        self.next(1, hunt=replace(HUNT, phase="done", tier="", said=told), hunt_on=False)
+        got = self.finish()
+        self.assertEqual(("help", "other", told), (got.id, got.case, got.line))
+
     def test_hunting_counts_only_this_time(self):
         """断了以后照原单子接着打，流程从上次的 41 只往上数。这一趟的记录只算这一趟的，不然加起来多出 41 只。"""
         self.start(route="hunt")
@@ -1767,6 +2154,275 @@ class TripTests(Film):
         self.assertEqual(("", None), (self.index.last().choice, self.index.last().seg))
 
 
+class DailyTripTests(Film):
+    """一趟里三样接着做：在跑图、宝箱、蛋三处各断一次，软件重开以后也认得出，照当时的账接着做剩下的。"""
+    ON = "接着做剩下的", "do_daily", ALL_DAY
+    TOLD = "跑完了：新芽山谷、弗利斯城邦，用时 71 分钟，8/8 段到了终点，这趟没发现特殊奇波{}。"
+    BOTH_PLAN = (50, 60, 40, 30, 30, 30, 30, 30)
+
+    def setUp(self):
+        from src.kibo import chest_book
+        self.enterContext(patch.object(chest_book, "READY", True))
+        super().setUp()
+        self.next(choice=BOTH, stock=(("xysg", tally(20)), ("fls", tally(29, reach=29))))
+
+    def press(self, button):
+        return button.text, button.do, button.arg
+
+    def reopened(self):
+        """软件关了又开：只剩每趟的索引和这几本账。"""
+        self.tracker = Tracker(self.index)
+        self.raw = replace(self.raw, status="", progress="", stopped_at=None)
+        self.next()
+        return self.next()
+
+    def go(self, **more):
+        self.start(daily=ALL_DAY, stopped_at=None, **more)
+
+    def halt(self, told):
+        self.next(stopped_at=self.raw.clock + .1)
+        return self.finish(told)
+
+    def both(self):
+        self.fly(1, 0, plan=self.BOTH_PLAN)
+        self.fly(3, 39, 600, plan=self.BOTH_PLAN)
+        self.fly(1, 0, 60, region="fls", offset=3, plan=self.BOTH_PLAN)
+        self.fly(5, 29, 600, region="fls", offset=3, plan=self.BOTH_PLAN)
+
+    def test_cut_while_flying(self):
+        self.go()
+        self.fly(1, 0, plan=self.BOTH_PLAN)
+        self.fly(2, 5, 600, region="fls", offset=3, plan=self.BOTH_PLAN)
+        got = self.halt(HALTED)
+        self.assertEqual(("stopped", self.ON), (got.id, self.press(got.main)))
+        self.assertIn("还剩：跑弗利斯城邦（从第 2 段起）、捡宝箱（49 处没看）、捡蛋。", got.small)
+        self.assertEqual(ALL_DAY, self.index.last().daily)
+        self.assertEqual(self.ON, self.press(self.next(40).main), "那一屏过去了，也还接得上")
+        got = self.next(1, choice="新芽山谷")
+        self.assertEqual(self.ON, self.press(got.main), "首页选的是别的图，不碍事")
+        got = self.reopened()
+        self.assertEqual(self.ON, self.press(got.main))
+        self.assertIn("从第 2 段起", got.small)
+
+    def test_cut_while_opening_chests(self):
+        self.go()
+        self.both()
+        self.next(5, region="fls", progress="弗利斯城邦 第 1/29 处宝箱")
+        self.assertEqual(("正在捡宝箱：第 1/29 处", "跑图做完了，接着捡宝箱。"), (self.view.say, self.view.recent))
+        self.assertIsNone(self.facts.left)
+        self.assertEqual("正在捡宝箱：第 7/29 处", self.next(300, progress="弗利斯城邦 第 7/29 处宝箱", stock=(("xysg", tally(20)), ("fls", tally(22, 7, 5, reach=29)))).say)
+        got = self.halt(self.TOLD.format("，顺便开了 5 个宝箱，捡宝箱半路停下了（中途停止了）"))
+        self.assertEqual(("stopped", self.ON), (got.id, self.press(got.main)))
+        self.assertIn("图已经跑完了，宝箱开了 5 个，还没看完。", got.line)
+        self.assertIn("还剩：捡宝箱（42 处没看）。", got.small)
+        self.assertEqual("done", self.index.last().ended, "图是跑完了的")
+        self.assertEqual(frozenset({"xysg", "fls"}), self.facts.done_today)
+        got = self.reopened()
+        self.assertEqual(self.ON, self.press(got.main))
+        self.assertIn("还剩：捡宝箱（42 处没看）。", got.small)
+
+    def test_cut_while_picking_eggs(self):
+        self.go()
+        self.both()
+        self.next(5, region="fls", progress="弗利斯城邦 第 29/29 处宝箱", stock=(("xysg", tally(20)), ("fls", tally(0, 29, 18, reach=29))))
+        self.next(60, progress="弗利斯城邦 第 1/6 个蛋", nests=(("xysg", 8, 0), ("fls", 6, 0)))
+        self.assertEqual(("正在捡蛋：第 1/6 个", "捡宝箱做完了，接着捡蛋。", (), (1, 6)), (self.view.say, self.view.recent, self.facts.chest, self.facts.egg))
+        got = self.next(300, region="xysg", progress="新芽山谷 第 2/20 处宝箱", nests=(("xysg", 8, 0), ("fls", 0, 6)))
+        self.assertEqual(("正在捡宝箱：第 2/20 处", "捡蛋做完了，接着捡宝箱。", ()), (got.say, got.recent, self.facts.egg))
+        self.next(300, progress="新芽山谷 第 1/8 个蛋", stock=(("xysg", tally(0, 20, 8)), ("fls", tally(0, 29, 18, reach=29))))
+        self.say("坐骑食物或饱腹不足，已暂停跑图")
+        got = self.finish(self.TOLD.format("，顺便开了 26 个宝箱，顺便捡到 6 个蛋，捡蛋半路停下了（坐骑饱腹不足）"))
+        self.assertEqual(("help", "hungry", ("弄好了，接着做剩下的", "do_daily", ALL_DAY)), (got.id, got.case, self.press(got.main)))
+        self.assertIn("还剩：捡蛋（8 处）。", got.small)
+        self.assertEqual(self.ON, self.press(self.reopened().main))
+
+    def test_all_done_offers_nothing(self):
+        self.go()
+        self.both()
+        self.next(5, progress="弗利斯城邦 第 29/29 处宝箱", stock=(("xysg", tally(0, 20, 8)), ("fls", tally(0, 29, 18, reach=29))))
+        got = self.finish(self.TOLD.format("，顺便开了 26 个宝箱"))
+        self.assertEqual("done", got.id)
+        self.assertTrue(got.line.endswith("顺便开了 26 个宝箱。"), got.line)
+        self.next(1, nests=(("xysg", 2, 6),))
+        self.assertNotIn("do_daily", [one.do for one in (self.view.main, self.view.second) if one], "有两个没捡成，这一趟也算做完了，不催他")
+        self.assertEqual("开始跑图", self.reopened().main.text)
+
+    EGGS_CUT = "没捡完（你按了停止）：新芽山谷，用时 9 分钟，捡到 1 个。"
+    LAST_RUN = "接着上次跑（从第 3 段）", "resume_run", 3
+
+    def halted_at_home(self):
+        """首页开始的，跑新芽停在第 3 段。"""
+        self.start(daily=(), choice="新芽山谷", stopped_at=None)
+        self.fly(1, 0)
+        self.fly(3, 5, 600)
+        self.halt(HALTED)
+        self.next(40)
+        self.assertEqual(self.LAST_RUN, self.press(self.view.main))
+
+    def picks(self, told, stop=True):
+        """从「每天刷新」只去捡蛋。做完设置还回去。"""
+        self.start(daily=(BOTH, "egg"), route="eggs", choice=BOTH, stopped_at=None, nests=(("xysg", 8, 0), ("fls", 6, 0)))
+        self.next(60, progress="新芽山谷 第 2/8 个蛋", nests=(("xysg", 7, 1), ("fls", 6, 0)))
+        self.halt(told) if stop else self.finish(told)
+        return self.next(route="default", choice="新芽山谷")
+
+    def test_picking_eggs_does_not_lose_the_halted_map(self):
+        """首页跑图停在第 3 段，再从这一页只去捡蛋：停下、过一会、捡完、软件重开，都还接得上第 3 段。"""
+        self.halted_at_home()
+        got = self.picks(self.EGGS_CUT)
+        self.assertEqual((("接着做剩下的", "do_daily", (BOTH, "egg")), self.LAST_RUN), (self.press(got.main), self.press(got.second)))
+        for got in (self.next(40), self.reopened()):
+            self.assertEqual(("resume", self.LAST_RUN, "从头跑"), (got.id, self.press(got.main), got.second.text), "标题说第几段，按下去就接那一段")
+            self.assertIn("第 3 段", got.title)
+        got = self.picks("捡蛋结束：新芽山谷，用时 9 分钟，捡到 13 个，1 个没捡成。", stop=False)
+        self.assertEqual(("done", self.LAST_RUN), (got.id, self.press(got.main)))
+
+    def test_the_halted_map_of_this_page_keeps_its_chests_and_eggs(self):
+        """三样一起做、停在第 2 段，后来又单去捡蛋：接着的还是三样，不只剩跑图。"""
+        self.go(choice="新芽山谷")
+        self.fly(1, 0)
+        self.fly(2, 5, 600)
+        self.halt(HALTED)
+        self.picks(self.EGGS_CUT)
+        self.assertEqual(self.ON, self.press(self.next(40).main))
+        self.assertEqual(self.ON, self.press(self.reopened().main))
+
+    def test_the_last_egg_then_hungry(self):
+        """只勾捡蛋，最后一个刚捡到坐骑就饿了：没有可接着的，不给「接着跑」。他根本没要跑图。"""
+        self.start(daily=(BOTH, "egg"), route="eggs", choice=BOTH, stopped_at=None, nests=(("xysg", 1, 7),))
+        self.next(60, progress="新芽山谷 第 1/1 个蛋", nests=(("xysg", 0, 8),))
+        self.say("坐骑食物或饱腹不足，已暂停跑图")
+        got = self.finish("没捡完（坐骑饱腹不足）：新芽山谷，用时 2 分钟，捡到 1 个。")
+        self.assertEqual(("help", ("知道了", "quit", None)), (got.id, self.press(got.main)))
+        self.assertIn("勾着的都做完了。", got.small)
+
+    def test_flown_again_and_halted(self):
+        """今天都飞齐了，点「两张再跑一遍」，停在第二张要人帮忙，首页选的是新芽：从弗利斯停下的那一段接，不从头跑新芽。"""
+        self.go()
+        self.both()
+        self.finish(self.TOLD.format(""))
+        self.next(1, choice="新芽山谷")
+        self.start(daily=(BOTH, "run"), again=(("fls", 1), ("xysg", 1)), choice=BOTH, stopped_at=None)
+        plan = 30, 30, 30, 30, 30, 50, 60, 40
+        at = lambda k, point: self.next(60, region="fls", progress=f"弗利斯城邦 第 {k}/5 段 · 点 {point}/30", overall=f"弗利斯城邦 第 {k}/8 段 · 点 {point}/30", plan=plan, counts={i: 30 for i in range(1, k)} | {k: point})
+        at(1, 1)
+        at(4, 5)
+        self.assertEqual(("run", True), (self.view.id, all(one.done for _region, one, _total in self.facts.flights)), "今天早就跑完了，还是跑完了")
+        self.say("坐骑食物或饱腹不足，已暂停跑图")
+        self.finish("没跑完（坐骑饱腹不足）：弗利斯城邦，用时 9 分钟，3/4 段到了终点，这趟没发现特殊奇波。")
+        got = self.next(choice="新芽山谷")
+        self.assertEqual(("help", ("弄好了，接着做剩下的", "look_again", (BOTH, "run", ("fls", 4), ("xysg", 1)))), (got.id, self.press(got.main)))
+        self.assertIn("还剩：跑弗利斯城邦（从第 4 段起）、跑新芽山谷。", got.small)
+
+    def test_looking_again_and_halted(self):
+        """「再去看看」停下来：还有没看清的就再去看，都看清了说都做完了。"""
+        unclear = lambda n: (("xysg", tally(0, 20, 8, n)), ("fls", tally(0, 29, 18, reach=29)))
+        self.next(stock=unclear(2))
+        self.start(daily=(BOTH, "chest"), again=(("xysg", 1),), route="chest", stopped_at=None)
+        self.assertEqual("chest", self.facts.at, "还没到第一处，也是在捡宝箱")
+        self.next(60, progress="新芽山谷 第 2/2 处宝箱", stock=unclear(1))
+        got = self.halt("没捡完（你按了停止）：新芽山谷，用时 3 分钟，开了 0 个。")
+        self.assertEqual(("接着做剩下的", "look_again", (BOTH, "chest")), self.press(got.main))
+        self.assertIn("还剩：捡宝箱（1 处没看清）。", got.small)
+        self.assertNotIn("look_again", [one.do for one in (self.next(1, stock=unclear(0)).main, self.view.second) if one])
+
+    def test_todays_flights_count_the_trip_in_the_air(self):
+        """每趟的索引要等整趟结束才记：飞完的那张、正在飞到第几段，做的时候就得看得出来。「接着跑」照旧只看索引。"""
+        said = lambda: tuple((region, one.done, one.seg) for region, one, _total in self.facts.flights)
+        self.go()
+        self.fly(1, 0, plan=self.BOTH_PLAN)
+        self.assertEqual((("xysg", False, 1), ("fls", False, 1)), said())
+        self.fly(3, 39, 600, plan=self.BOTH_PLAN)
+        self.assertEqual((("xysg", False, 3), ("fls", False, 1)), said())
+        self.fly(2, 3, 60, region="fls", offset=3, plan=self.BOTH_PLAN)
+        self.assertEqual((("xysg", True, 1), ("fls", False, 2)), said())
+        self.fly(5, 29, 600, region="fls", offset=3, plan=self.BOTH_PLAN)
+        self.next(5, region="fls", progress="弗利斯城邦 第 1/29 处宝箱")
+        self.assertEqual((("xysg", True, 1), ("fls", True, 1)), said())
+        self.assertEqual("捡宝箱（49 处没看）", self.facts.rest)
+        self.assertEqual(frozenset(), self.facts.done_today, "首页那几句照旧等它记下来")
+
+    def test_a_skipped_last_leg_is_not_flown(self):
+        """最后一段没飞到头就去捡蛋了（后台桌面断开、后面全跳过的那种）：那张图不算飞齐。"""
+        self.go()
+        self.fly(1, 0, plan=self.BOTH_PLAN)
+        self.fly(5, 3, 600, region="fls", offset=3, plan=self.BOTH_PLAN)
+        self.next(5, region="fls", progress="弗利斯城邦 第 1/29 处宝箱")
+        self.assertEqual((("xysg", True, 1), ("fls", False, 5)), tuple((region, one.done, one.seg) for region, one, _total in self.facts.flights))
+
+    def test_a_trip_from_before_four_is_not_todays(self):
+        """3 点 50 开始的，过了 4 点还在飞：那几段已经换了一批，不算今天飞过。"""
+        self.next(3600 * 13 + 60 * 18)
+        self.go()
+        self.fly(1, 0, plan=self.BOTH_PLAN)
+        self.fly(3, 5, 1200, plan=self.BOTH_PLAN)
+        self.assertEqual(4, self.raw.now.hour)
+        self.assertEqual([(False, 1), (False, 1)], [(one.done, one.seg) for _region, one, _total in self.facts.flights])
+
+    def test_kicked_out_while_fighting(self):
+        """三样做到一半，后来去反复打奇波，号被退出来：接着的是打奇波，不是早上那一趟。"""
+        self.go()
+        self.fly(2, 5, 600, plan=self.BOTH_PLAN)
+        self.halt(HALTED)
+        run = replace(self.index.last(), id="z", route="hunt", whole=False, daily=(), ended="help", why="kicked", start=f"{self.raw.now:%Y-%m-%d %H:%M:%S}", end=f"{self.raw.now:%Y-%m-%d %H:%M:%S}")
+        self.index.append(run)
+        self.next(40)
+        got = self.next(out=kicked.Out("kicked"))
+        self.assertEqual("hunt_again", got.main.do)
+
+    def test_only_chests(self):
+        """只勾宝箱的那种趟：单独一种路线，不算跑过图，也不打断没跑完的那一趟。"""
+        mine = BOTH, "chest"
+        self.start(daily=mine, route="chest", stopped_at=None)
+        self.next(60, progress="新芽山谷 第 3/20 处宝箱")
+        self.next(60, stock=(("xysg", tally(17, 3, 1)), ("fls", tally(29, reach=29))))
+        got = self.halt("没捡完（你按了停止）：新芽山谷，用时 9 分钟，开了 1 个，还有 17 处没看。")
+        self.assertEqual("你点了停止。新芽山谷，用时 9 分钟，开了 1 个，还有 17 处没看。", got.line)
+        self.assertEqual(("接着做剩下的", "do_daily", mine), self.press(got.main))
+        run = self.index.last()
+        self.assertEqual(("chest", mine, "stopped", False), (run.route, run.daily, run.ended, run.whole))
+        self.assertEqual(("接着做剩下的", "do_daily", mine), self.press(self.reopened().main))
+        self.start(daily=mine, route="chest", stopped_at=None)
+        self.next(60, progress="新芽山谷 第 17/17 处宝箱")
+        got = self.finish("捡宝箱结束：新芽山谷，用时 17 分钟，开了 7 个，10 处今天没有。")
+        self.assertEqual(("done", "捡宝箱结束"), (got.id, got.title))
+
+    def test_yesterdays_is_over(self):
+        """过了凌晨 4 点，昨天没做完的不再接：跑过的那几段、宝箱都换了一批。"""
+        self.go()
+        self.fly(2, 5, 600, plan=self.BOTH_PLAN)
+        self.halt(HALTED)
+        self.assertEqual(self.ON, self.press(self.next(3600).main))
+        self.next(3600 * 13)
+        self.assertNotIn("do_daily", [one.do for one in (self.view.main, self.view.second) if one])
+
+    def test_a_later_plain_run_takes_over(self):
+        """后来在首页点了「开始跑图」、又停下：接的是那一趟，按钮和以前一字不差。"""
+        self.go()
+        self.fly(2, 5, 600, plan=self.BOTH_PLAN)
+        self.halt(HALTED)
+        self.next(40)
+        self.start(daily=(), choice="新芽山谷", stopped_at=None)
+        self.fly(3, 5, 600)
+        got = self.halt(HALTED)
+        self.assertEqual(("接着跑（从第 3 段）", "resume_run", 3), self.press(got.main))
+        self.assertEqual("resume_run", self.reopened().main.do)
+
+    def test_flown_in_two_goes_counts_as_done_today(self):
+        """停在第 2 段、再从第 2 段接着跑完：今天这张图跑过了。以前只认从头一口气跑完的。"""
+        self.start(choice="新芽山谷", stopped_at=None)
+        self.fly(1, 0)
+        self.fly(2, 5, 600)
+        self.halt(HALTED)
+        self.assertEqual((("xysg", (False, 2), 3), ("fls", (False, 1), 0)), tuple((region, (one.done, one.seg), total) for region, one, total in self.facts.flights))
+        self.start(first=2, stopped_at=None)
+        self.fly(2, 0, first=2)
+        self.fly(3, 39, 900, first=2)
+        self.say("整图全部跑完")
+        self.finish(DONE)
+        self.assertEqual(frozenset({"xysg"}), self.facts.done_today)
+
+
 class FlyingTests(Film):
     def test_both_maps(self):
         plan = (50, 60, 40, 10, 20, 30, 20, 20)
@@ -1884,7 +2540,7 @@ class FlyingTests(Film):
         self.say("坐骑食物或饱腹不足，已暂停跑图")
         got = self.finish(told.format("坐骑饱腹不足"))
         self.assertEqual(("help", "hungry", ("弄好了，接着捡", "fetch_eggs", "新芽山谷")), (got.id, got.case, press(got.main)))
-        self.assertEqual("图已经跑完了，蛋捡到 7 个，还没捡完。这趟没有新的。", got.small)
+        self.assertEqual("图已经跑完了，蛋捡到 7 个，还没捡完。这趟没遇到特殊奇波。", got.small)
         self.assertEqual(("done", frozenset({"xysg"})), (self.index.last().ended, self.facts.done_today))
         self.tracker.dismiss()
         self.assertEqual("ready", self.next(5).id, "明明跑完了，不能说「上次停在第 3 段」")
@@ -1905,7 +2561,7 @@ class FlyingTests(Film):
         self.assertEqual("你点了停止。图已经跑完了，蛋捡到 7 个，还没捡完。这趟没有新的。", got.line)
         picking(on_found="go")
         got = self.finish("跑完了：新芽山谷，用时 45 分钟，3/3 段到了终点，这趟没发现特殊奇波，顺便捡到 19 个蛋。")
-        self.assertEqual(("done", True), (got.id, got.line.endswith("没有漏掉的点。顺便捡到 19 个蛋。")), got.line)
+        self.assertEqual(("done", True), (got.id, got.line.endswith("没有漏掉的点。顺便捡到 19 个蛋。弗利斯城邦今天还没跑。")), got.line)
 
     def test_skipped_to_the_end_then_eggs_is_not_done(self):
         """后台桌面断开过，后面的段一起跳过，照样走到捡蛋：图没跑完，不能记成跑完了，弄好以后还是接着跑图。"""
@@ -2109,6 +2765,11 @@ class FlyingTests(Film):
         self.assertEqual((41, "guess"), (self.facts.height, self.facts.height_from))
         self.next(flight="")
         self.assertEqual((None, ""), (self.facts.height, self.facts.height_from))
+        self.next(flight="没骑坐骑，不量离地多高")
+        self.assertEqual((None, "foot"), (self.facts.height, self.facts.height_from))
+        self.next(flight="离地约 28 米（按三维地形）", ride=True, high="off", high_map="fls")
+        self.assertTrue(self.facts.ride)
+        self.assertEqual(("off", "fls"), (self.facts.high, self.facts.high_map))
 
     def test_heights_go_into_the_index(self):
         self.start()
@@ -2135,6 +2796,120 @@ class FlyingTests(Film):
         self.assertEqual(("run", "正在跑图"), (self.next(100).id, self.view.say))
 
 
+class PadTests(Film):
+    """后台在跑的时候，手柄也会推着那边的角色走。只提醒，不停、不弹通知。"""
+
+    def titles(self):
+        return {"接着手柄，它可能会同时控制后台的游戏": "on", "看到你动了手柄，后台的角色可能也跟着动了": "move"}
+
+    def pad(self):
+        got = [one for one in self.view.alerts if one.kind == "pad"]
+        for one in got:
+            self.assertEqual([("知道了", "ok_pad")], [(button.text, button.do) for button in one.buttons])
+            self.assertIn("断开手柄", one.line)
+        self.assertLessEqual(len(got), 1)
+        return self.titles()[got[0].title] if got else ""
+
+    def look(self, pad, seconds=2, **more):
+        self.next(seconds, pad=pad, **more)
+        return self.pad()
+
+    def test_said_before_the_start(self):
+        self.assertEqual("", self.look(""))
+        for pad in ("on", "blind", "move"):
+            self.assertEqual("on", self.look(pad), "还没跑，说的是接着手柄")
+        self.assertEqual("on", self.look("on", count=3), "正数着秒，也还没开始")
+        self.assertEqual("", self.look("", count=0), "断开就没了")
+        self.assertEqual("on", self.look("on"))
+        self.tracker.ok_pad()
+        self.assertEqual("", self.look("on"))
+        self.assertEqual("", self.look("on", 3600), "点过了，一直插着的不再念叨")
+        self.look("")
+        self.assertEqual("on", self.look("on"), "断开又接上，是新的一回")
+
+    def test_nobody_is_told_when_it_does_not_run_in_the_back(self):
+        self.assertEqual("", self.look("move", back=False))
+        self.assertEqual("", self.look("on", back=True, watch=Watching(True, NOW)), "他自己在玩，手柄就是拿来玩的")
+        fresh = Tracker(RunIndex(self.enterContext(TemporaryDirectory())))
+        self.assertEqual([], [one for one in view(fresh.update(replace(self.raw, pad="on", watch=Watching()))).alerts if one.kind == "pad"], "还没选在哪里跑")
+        self.look("move", watch=Watching(), back=False)
+        self.start()
+        self.assertEqual("", self.look("move"), "用自己的桌面跑")
+
+    def test_only_a_moving_one_during_a_run(self):
+        self.look("on")
+        self.start()
+        self.assertEqual("", self.pad(), "插着没碰，不碍事")
+        self.fly(1, 5)
+        self.assertEqual("move", self.look("move"))
+        self.assertEqual("move", self.look("on", 60), "他在玩别的，回来才看得到：这一趟里一直留着")
+        self.tracker.ok_pad()
+        self.assertEqual("", self.look("on"))
+        self.assertEqual("", self.look("move"), "这一趟不再说")
+        self.look("")
+        self.assertEqual("", self.look("move"), "断开又接上，也还是这一趟")
+        self.finish(DONE)
+        self.assertEqual("on", self.look("on"), "跑完了，说的又是接着手柄：刚才断开过")
+        self.start()
+        self.assertEqual("move", self.look("move"), "下一趟又动了，再说一次")
+        self.assertEqual("", self.look(""), "断开就没了")
+
+    def test_knowing_it_is_plugged_in_does_not_hide_that_it_moves(self):
+        self.look("on")
+        self.tracker.ok_pad()
+        self.start()
+        self.assertEqual("move", self.look("move"))
+
+    def test_one_that_cannot_be_read_stays_until_he_says_so(self):
+        """PS 手柄这类看不出动没动，只能说接着。"""
+        self.look("blind")
+        self.start()
+        self.assertEqual("on", self.look("blind"))
+        self.tracker.ok_pad()
+        self.assertEqual("", self.look("blind"))
+        self.finish(DONE)
+        self.assertEqual("", self.look("blind"))
+
+    def test_everything_that_moves_the_game_counts(self):
+        """跑图、捡蛋、打奇波、停着等人、外面的 AI、交代的作业，一样都不漏。"""
+        chore = ui_state.Chore(1, "看一遍家园")
+        for name, begin in (("捡蛋", dict(route="eggs", enabled=True)), ("打奇波", dict(route="hunt", enabled=True, hunt=HUNT, hunt_on=True)),
+                            ("暂停", dict(enabled=True, paused=True)), ("还在开游戏", dict(pending=True)), ("AI 在操作", dict(busy="x")),
+                            ("别的程序在操作", dict(owner="x")), ("作业", dict(chore=chore)), ("软件自己交代的作业", dict(chore=replace(chore, key=2, quiet=True)))):
+            with self.subTest(name):
+                self.look("on", enabled=False, pending=False, paused=False, hunt=None, hunt_on=False, busy="", owner=None, chore=None)
+                self.next(5)
+                self.tracker.ok_pad()
+                self.assertEqual("", self.look("on"))
+                self.assertEqual("move", self.look("move", **begin))
+        self.assertEqual("", self.look("on", chore=replace(chore, key=2, ok=True)), "作业做完了")
+
+    def test_where_it_is_seen(self):
+        """首页只先露两条。「要你帮忙」「等你选」那两种首页自己写着，不占地方，剩下最多一条排在它前面。"""
+        star = dict(fresh=(STAR,), maybe=STAR, likely=1, left_low=(("fls", "启之星泉"),), owner="x")
+        for f in (facts(pad="on", out=kicked.Out("kicked", "重复登录"), chore=ui_state.Chore(1, "x"), **star), running(pad="move", doing="reopen", **star),
+                  running(pad="move", live="keys", **star), replace(hunting(ask=SWEEP), pad="move", **star), over("help:hungry", pad="on", **star)):
+            order = [kind for kind in kinds(view(f)) if kind not in ("help", "ask")]
+            self.assertIn("pad", order[:2])
+            self.assertLess(order.index("pad"), order.index("found"))
+
+    def test_nothing_pops_up_and_nothing_stops(self):
+        with patch.object(ui_state.actions, "stop_all") as stop:
+            state = ui_state.UiState(prefs=SimpleNamespace(data={}, put=lambda **_k: None), index=self.index, read=lambda: self.raw)
+            told = []
+            state.notice.connect(told.append)
+            with self.assertLogs("ok.kibo.pads", "INFO") as said:
+                for more in (dict(pad="on"), dict(pad="on"), dict(pad="move", enabled=True, running=True), dict(pad="move"), dict(pad="on")):
+                    self.raw = replace(self.raw, clock=self.raw.clock + 2, **more)
+                    state.tick()
+            self.assertEqual(2, len(said.output), "日志里每换一种说法写一行")
+            self.assertIn("动了手柄", said.output[1])
+            state.ok_pad()
+            self.assertNotIn("pad", kinds(state.view))
+        self.assertEqual([], told)
+        stop.assert_not_called()
+
+
 class FindTests(Film):
     def test_new_one_is_announced_once(self):
         self.next(finds=(STAR,))
@@ -2151,6 +2926,16 @@ class FindTests(Film):
         self.next(seen_day="2026-12-22", seen=frozenset({"m1", "m2"}))
         self.assertEqual(("spin", ()), (self.view.dot, self.view.alerts))
         self.assertEqual([two], self.tracker.news)
+
+    def test_one_that_was_caught_is_not_waiting_for_him(self):
+        """软件已经抓到了、它跑了的，首页不再挂着「又发现一只，去看看」。只数照算。"""
+        self.start()
+        self.fly(1, 5, finds=(STAR,))
+        self.assertEqual("found", self.view.alerts[0].kind)
+        self.next(finds=(replace(STAR, over=True),))
+        self.assertEqual(((), 1, "spin"), (self.view.alerts, self.facts.found, self.view.dot))
+        self.next(finds=(STAR,))
+        self.assertEqual("found", self.view.alerts[0].kind, "同一处又冒出来一只")
 
     def test_ones_from_before_are_not_news(self):
         """软件刚打开，今天早些时候的发现不能又弹一遍。"""
@@ -2221,6 +3006,47 @@ class FindTests(Film):
         self.assertEqual(("chored", "游戏要更新。更新好了再点一次。"), (self.next(chore=failed).id, self.view.line), "没做成的要说为什么")
 
 
+class CatchTests(Film):
+    """路上去抓的那几只：这一趟的归这一趟。"""
+    ONE, TWO = Catch("m1", "xysg", 0., 0., "caught", text="抓到了。"), Catch("m2", "xysg", 0., 0., "left", text="留给你。")
+
+    def test_left_over_from_the_last_run_is_not_this_ones(self):
+        self.next(catches=(self.ONE,))
+        self.start()
+        self.assertEqual((), self.facts.catches, "上一趟的还没清掉")
+        self.fly(1, 0, catches=())
+        self.fly(1, 5, catches=(self.TWO,), catching="正在飞过去")
+        self.assertEqual(((self.TWO,), "正在飞过去"), (self.facts.catches, self.facts.catching))
+        self.say("整图全部跑完")
+        self.raw = replace(self.raw, catching="")
+        self.finish(DONE)
+        self.assertEqual(("done", (self.TWO,)), (self.view.id, self.facts.catches))
+        self.assertIn("留给你 1 只。", self.view.line)
+        self.tracker.dismiss()
+        self.assertEqual((), (self.next(), self.facts.catches)[1])
+
+    def test_each_one_is_told_once(self):
+        tracker = Tracker(self.index)
+        tracker.update(replace(self.raw, catches=(self.ONE,)))
+        self.assertEqual([], tracker.settled, "软件打开时早就有的不弹")
+        for _ in range(2):
+            tracker.update(replace(self.raw, catches=(self.ONE, self.TWO)))
+        self.assertEqual([self.TWO], tracker.settled)
+        tracker.update(self.raw)
+        tracker.update(replace(self.raw, catches=(self.TWO,)))
+        self.assertEqual([self.TWO, self.TWO], tracker.settled, "下一趟又去抓了一回，照样说")
+        tracker.update(replace(self.raw, catches=(self.ONE,)))
+        self.assertEqual([self.TWO, self.TWO, self.ONE], tracker.settled, "两眼之间换了一趟，只数一样多也是新的")
+
+    def test_two_of_them_under_one_mark_are_both_told(self):
+        """甲抓到了，旁边那只乙是点过名的，两只共用一条标记：两句都要弹，乙正是他要自己来抓的。"""
+        spared, tracker = Catch("m1", "xysg", 0., 0., "spared", text="碰到闪光乙，你点过名不抓，留给你。"), Tracker(self.index)
+        tracker.update(self.raw)
+        tracker.update(replace(self.raw, catches=(self.ONE,)))
+        tracker.update(replace(self.raw, catches=(self.ONE, spared)))
+        self.assertEqual([self.ONE, spared], tracker.settled)
+
+
 class GlueTests(unittest.TestCase):
     """定时器和信号那一层。"""
 
@@ -2246,6 +3072,33 @@ class GlueTests(unittest.TestCase):
         self.next(game=True)
         self.assertEqual(2, len(self.views))
         self.assertEqual(self.state.view, self.views[-1])
+
+    def test_stopped_in_the_card_screen_says_how_to_get_out(self):
+        """瞄准时按了停止，人还留在星结界面里：按什么出来，跟着这一只的话一起弹。那时候任务已经停了，别处都看不到。"""
+        from types import SimpleNamespace
+        from src.tasks.route_catch import Catcher
+        said, one = [], SimpleNamespace(enabled=False, catches=(), log_info=lambda text, notify=False: said.append(text))
+        catcher = Catcher.__new__(Catcher)
+        catcher.task, catcher.marks, catcher.summary, catcher.record = one, Mock(), SimpleNamespace(catches=[]), Mock()
+        catcher.its, catcher.before, catcher.stuck = True, {}, "游戏可能还停在星结界面里，是的话请按一下 G 退出来，在那里别点左键。"
+        catcher.one = Catch("m1", "xysg", 1000., 1000., "unsure", thrown=1)
+        self.next()
+        catcher._stop_here()
+        self.next(catches=one.catches)
+        self.assertIn("请按一下 G 退出来", self.told[-1])
+        self.assertEqual([""], [ui_state.toast(text) for text in said], "小提示不弹第二遍")
+
+    def test_a_yes_that_was_not_used_is_taken_back(self):
+        with patch.object(ui_state.actions, "take_back_unused") as back:
+            self.next()
+        back.assert_called_once_with()
+
+    def test_what_became_of_each_one_is_told_in_a_corner(self):
+        self.next()
+        one = Catch("m1", "xysg", 0., 0., "spared", text="碰到异色加多利，你点过名不抓，留给你。")
+        self.next(catches=(one,))
+        self.next(catches=(one,))
+        self.assertEqual([one.text], self.told)
 
     def test_looks_more_often_while_running(self):
         self.next()
@@ -2430,7 +3283,7 @@ class GlueTests(unittest.TestCase):
         self.state.tracker.note(self.raw.clock, DONE)
         self.next(enabled=False, running=False)
         self.next(1)
-        self.assertEqual(["跑完了，没有新的"], self.told)
+        self.assertEqual(["跑完了，这趟没遇到特殊奇波"], self.told)
 
     def test_one_bad_read_does_not_stop_it(self):
         self.next()
@@ -2452,6 +3305,47 @@ class GlueTests(unittest.TestCase):
             stop.assert_not_called()
             self.next(1)
             stop.assert_called_once_with()
+
+    def test_half_an_hour_of_pause_in_a_hunt_does_not_blame_him(self):
+        self.next(enabled=True, running=True, route="hunt")
+        self.next(hunt=HUNT, hunt_on=True)
+        self.next(paused=True, hunt=replace(HUNT, phase="paused", held="有个窗口我不敢替你点。"))
+        with patch.object(ui_state.actions, "stop_all") as stop:
+            self.next(1800)
+        self.assertIn("没人来", stop.call_args.kwargs["why"])
+
+    ASKED = "yours", "找到一只特殊奇波，软件停下来等你抓，不是出错。它在「甲」旁边。处理完告诉我，我就收尾：", ("抓到了", "没抓到", "先不管它")
+
+    def test_it_reminds_him_again(self):
+        """右下角只弹一次的话，走开的人就错过了：5、15、30 分钟各再说一遍，每回写着已经等了多久。答完就不说了。"""
+        self.next(enabled=True, running=True, route="hunt")
+        self.next(hunt=HUNT, hunt_on=True)
+        self.next(hunt=replace(HUNT, phase="ask", ask=self.ASKED))
+        self.assertEqual(1, len(self.told))
+        for wait, words in ((299, ""), (2, "5 分钟"), (599, "15 分钟"), (901, "30 分钟"), (7200, "")):
+            before = len(self.told)
+            self.next(wait)
+            with self.subTest(wait=wait):
+                self.assertEqual(int(bool(words)), len(self.told) - before, self.told)
+                if words:
+                    self.assertIn(words, self.told[-1])
+                    self.assertIn("找到特殊奇波了", self.told[-1])
+        self.next(hunt=HUNT)
+        before = len(self.told)
+        self.next(400)
+        self.assertEqual(before, len(self.told))
+
+    def test_his_character_in_trouble_is_announced(self):
+        self.next(enabled=True, running=True, route="hunt")
+        self.next(hunt=HUNT, hunt_on=True)
+        asked = replace(HUNT, phase="ask", ask=self.ASKED)
+        self.next(hunt=asked)
+        self.next(20, hunt=replace(asked, alarm="角色倒下了，快去看一眼"))
+        self.assertEqual(2, len(self.told))
+        self.assertIn("倒下", self.told[-1])
+        self.next(20)
+        self.next(20, hunt=asked)
+        self.assertEqual(2, len(self.told), "好了就不再说")
 
     def test_buttons_that_end_a_story(self):
         self.next(enabled=True, running=True)
@@ -2535,8 +3429,19 @@ class ReaderTests(unittest.TestCase):
         self.prefs.data = {"setup": "坏了", "found_seen": ["坏了"]}
         self.assertEqual(({}, "", frozenset()), (lambda one: (one.setup, one.seen_day, one.seen))(self.read()))
         self.assertTrue(raw.enter, "没存过的就是开着")
+        self.assertEqual(("", ""), (raw.high, raw.high_map))
+        self.task.flies_high, self.task.flies_over = "none", "fls"
+        self.assertEqual(("none", "fls"), (lambda one: (one.high, one.high_map))(self.read()))
         self.task.config[ui_state.ENTER] = False
         self.assertFalse(self.read().enter)
+
+    def test_pads_are_only_looked_at_in_the_back(self):
+        with patch.object(self.read, "pads", Mock(return_value="move")) as look:
+            self.assertEqual("move", self.read().pad)
+            look.assert_called_once()
+            with patch("ok.og.device_manager", SimpleNamespace(hwnd_window=self.window, uses_child_session=lambda: False)):
+                self.assertEqual("", self.read().pad)
+            look.assert_called_once()
 
     def test_held_out_until_he_presses_start(self):
         from tests.test_child_prepare import UNHELD
@@ -2548,6 +3453,16 @@ class ReaderTests(unittest.TestCase):
             self.assertIsNone(self.read().out, "他点了，那一次还在做：不算拦着")
             kicked.go_on(lambda: "没进去")
             self.assertEqual("kicked", self.read().out.case, "没进去就完了的，接着拦")
+
+    def test_what_the_run_is_catching(self):
+        raw = self.read()
+        self.assertEqual(("", ()), (raw.catching, raw.catches), "任务上没有这两样也读得了")
+        self.task.catching, self.task.catches = "正在飞过去", (1, 2)
+        raw = self.read()
+        self.assertEqual(("正在飞过去", (1, 2)), (raw.catching, raw.catches))
+        for value, want in (("记录并去抓", "catch"), ("记录并继续", "go"), ("记录并停止", "stop"), ("没见过的", "go"), (None, "go")):
+            self.task.config[ui_state.ON_FOUND] = value
+            self.assertEqual(want, self.read().on_found)
 
     def test_switches_that_only_measure(self):
         """这几个开关开着就只做测试、不跑图，跑完没有总结。开着哪一个都算。"""
@@ -2630,7 +3545,7 @@ class ReaderTests(unittest.TestCase):
 
     def test_height_text_is_still_written_that_way(self):
         source = (Path(__file__).resolve().parents[1] / "src/kibo/route.py").read_text(encoding="utf-8")
-        for said in ("米（按三维地形）", "米（估）"):
+        for said in ("米（按三维地形）", "米（估）", ui_state.ON_FOOT):
             self.assertIn(said, source)
 
 

@@ -96,29 +96,64 @@ class LaunchTests(unittest.TestCase):
 
 
 class FallBackTests(unittest.TestCase):
-    def attach(self, seen):
+    def attach(self, seen, clearance=15., **task):
         from tests.test_exact_ground import make
-        ground = make()
-        task = SimpleNamespace(log_info=Mock(), frame=None, _take_hold=None)
-        nav = Mock(flight=SimpleNamespace(up=8., down=8.))           # 导航上接什么由 _attach_exact 定，这里不逐个列
-        with patch("src.kibo.exact_ground.ground_for", return_value=ground), \
-                patch("src.kibo.game_version.last_seen", return_value=seen):
-            KiboRouteTask._attach_exact(task, nav, 15.)
-            return task, nav, nav.exact_source("xysg"), ground
+        made = {}
+        self.enterContext(patch("src.kibo.exact_ground.ground_for", side_effect=lambda region, high: made.setdefault(high, make(high))))
+        self.enterContext(patch("src.kibo.game_version.last_seen", return_value=seen))
+        task = SimpleNamespace(log_info=Mock(), frame=None, _take_hold=None, **task)
+        nav = Mock(flight=SimpleNamespace(up=8., down=8.), floor_follow=True)           # 导航上接什么由 _attach_exact 定，这里不逐个列
+        KiboRouteTask._attach_exact(task, nav, clearance)
+        return task, nav, nav.exact_source("xysg"), made[clearance]
 
     def test_same_version_or_never_seen_uses_the_exact_terrain(self):
         for seen in (None, 1):                    # 假数据包的版本号是 "1"
             _, _, found, ground = self.attach(seen)
             self.assertIs(ground, found)
 
-    def test_updated_game_still_uses_the_terrain_and_says_so_once(self):
-        """主人 2026-12-24：「不要让游戏更新就用不了，这个改掉」。"""
-        task, nav, found, ground = self.attach(35700001)
-        self.assertIs(ground, found)
+    def test_updated_game_still_flies_low_only_a_bit_higher(self):
+        """游戏更新以后照样贴着上一版的地形飞，离地至少 20 米（主人 2026-12-24：「不要让游戏更新就用不了，这个改掉」）。
+        跑图、补漏、捡蛋、捡宝箱、打群落、去一个地方、路上抓问的都是这两处，不分哪一样。"""
+        for seen in (35700001, 0):
+            for asked, high in ((15., 20.), (30., 30.)):
+                with self.subTest(seen=seen, asked=asked):
+                    _, nav, found, _ = self.attach(seen, asked)
+                    self.assertEqual(high, found.clearance)
+                    self.assertTrue(KiboRouteTask._exact_ready(nav, "xysg"))
+
+    def test_same_version_is_flown_as_asked(self):
+        _, nav, found, _ = self.attach(1)
+        self.assertEqual(15., found.clearance)
+        self.assertTrue(KiboRouteTask._exact_ready(nav, "xysg"))
+
+    def test_abroad_flies_a_bit_higher_too(self):
+        _, nav, found, _ = self.attach(35700001, _game_lang="ja")
+        self.assertEqual(20., found.clearance)
+        self.assertTrue(KiboRouteTask._exact_ready(nav, "xysg"))
+
+    def test_ground_that_really_changed_is_flown_higher_never_the_old_way(self):
+        """量出来真的对不上：再高 10 米，接着贴着飞。自动排好的线不看地形飞，正好一路顶山往上升。"""
+        task, nav, _, _ = self.attach(35700001)
+        nav.exact_raise()
+        self.assertEqual(30., nav.exact_source("xysg").clearance)
+        KiboRouteTask._attach_exact(task, nav, 15.)            # 下一趟从头来
+        self.assertEqual(20., nav.exact_source("xysg").clearance)
+
+    def test_updated_game_says_so_once(self):
+        task, nav, _, _ = self.attach(35700001)
         nav.exact_source("xysg")
         notices = [c for c in task.log_info.call_args_list if "游戏更新过了" in c.args[0]]
         self.assertEqual(1, len(notices))
         self.assertTrue(notices[0].kwargs.get("notify"))
+
+    def test_no_room_for_a_higher_copy_keeps_the_one_at_hand(self):
+        """内存不够、正在重装，飞高一点的那份做不出来：用手上这份，不当成没有地形、不报错。"""
+        from tests.test_exact_ground import make
+        _, nav, _, _ = self.attach(35700001)
+        with patch("src.kibo.exact_ground.ground_for", side_effect=lambda region, high: make(high) if high == 15. else None):
+            self.assertEqual(15., nav.exact_source("xysg").clearance)
+        with patch("src.kibo.exact_ground.ground_for", return_value=None):
+            self.assertIsNone(nav.exact_source("xysg"))
 
 
 if __name__ == "__main__":

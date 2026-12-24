@@ -105,7 +105,7 @@ class LiveWebTests(unittest.TestCase):
                 self.assertEqual(len(state["scans"]), 20)
                 self.assertEqual(state["last_scan_t"], state["scans"][-1][2])
                 self.assertEqual(state["special_kibo"], [{k: mark[k] for k in
-                    ("id", "x", "y", "edge", "hits", "first", "last", "source", "radius")}])
+                    ("id", "x", "y", "edge", "hits", "first", "last", "source", "radius")}], "没标过的不多带东西")
                 def post(endpoint, data, expected, token=True):
                     target = f"http://127.0.0.1:{port}/api/{endpoint}"
                     if token:

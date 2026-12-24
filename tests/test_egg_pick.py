@@ -20,6 +20,7 @@ class World:
     TREE = None                # (离蛋多远, 顶多高)：到这么近之前要高过它，不然走不动
     WRONG = 0.                 # 推算的高度比真的高多少
     REACH = 1.2                # 离蛋多近才给提示
+    HIGHEST = 8.               # 最多从多高下坐骑。没有摔落伤害，只是越高掉得越偏
 
     def __init__(self, seed=1, away=40., egg="普通奇波蛋·风", rows=("神秘的蛋？？", "灌木")):
         self.r = random.Random(seed)
@@ -122,9 +123,12 @@ class World:
             self.x, self.y = self.x + far * math.sin(a), self.y + far * math.cos(a)
         return self.z > want
 
+    def gave_up(self):
+        return False
+
     def dismount(self):
         high = self.z - self.floor()
-        assert high < 8., "太高了，跳下去会受伤"
+        assert high < self.HIGHEST, "太高了，会掉偏"
         a, far = self.r.uniform(0, 2 * math.pi), .1 * high * self.r.random() / SCALE
         self.x, self.y = self.x + far * math.sin(a), self.y + far * math.cos(a)
         self.riding, self.z, self.calm = False, self.floor(), self.t + .8
@@ -369,6 +373,14 @@ class PickTests(unittest.TestCase):
         self.assertIn("头顶", str(self.miss(world)))
         self.assertLessEqual(ups.count(1), 3)
         self.assertTrue(world.riding)
+
+    def test_keys_that_do_nothing_are_not_pressed_over_and_over(self):
+        """2026-12-22、12-23 实飞：按了升降键人没动，日志写着「换地方」却不换，每两秒再试一次，站了四十来秒。"""
+        world, presses = World(3), []
+        world.z, world.lift = TOP - 40., lambda way, seconds: presses.append(way)
+        world.gave_up = lambda: len(presses) >= 2
+        self.assertIn("人没动", str(self.miss(world)))
+        self.assertEqual(2, len(presses))
 
     def test_unreadable_metres_do_not_mean_there_is_no_egg(self):
         """2026-12-22 实机：大巢里的蛋是奶油色的，图标压在上面读不出米数，那趟又正好不知道多高，八眼都当成没有。

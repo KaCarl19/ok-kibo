@@ -11,6 +11,7 @@ from PySide6.QtWidgets import QApplication
 
 from tests import _floating_env as env
 from tests.test_panel_host import Small
+from tests.test_shell import with_plain_home
 from tests.test_ui_texts import JARGON
 
 load_tests = env.own_process(__name__)
@@ -20,6 +21,7 @@ FRONT = [["start"], ["today", "last", "watch"]]
 
 class Edit(Small):
     def setUp(self):
+        with_plain_home(self)
         super().setUp()
         self.card, self.strip, self.steps = self.shell.edit.card, self.host.strip, self.host.history.steps
 
@@ -998,6 +1000,10 @@ class Kept(Edit):
 class Broken(Small):
     """存档写坏了，主窗口都要打得开，首页要有东西。"""
     mode = "simple"
+
+    def setUp(self):
+        with_plain_home(self)
+        super().setUp()
 
     def open_with(self, text, backup=None):
         """当作软件关着的时候文件变成了这样，再打开。backup：旁边那份更早的。"""

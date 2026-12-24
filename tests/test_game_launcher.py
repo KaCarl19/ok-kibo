@@ -154,6 +154,19 @@ class GameLauncherTests(unittest.TestCase):
                 with self.subTest(overlay=overlay, prompt=prompt):
                     self.assertIsNone(decision(boxes(*overlay, *prompt), False, True, True)[1])
 
+    def test_the_daily_claim_page_counts_down_by_itself_so_only_wait(self) -> None:
+        """主人 2026-12-24 04:44 实机：每天头一次进游戏，月卡领取那一屏写着「订阅」，被当成要花钱的画面停下了。它自己会倒数过去。"""
+        for page in (("累计订阅剩余：151天", "点击任意处领取今日订阅配送(5)"), ("累计订阅剩余：151天",), ("点击任意处领取今日订阅配送(4)",)):
+            for switch in (False, True):
+                with self.subTest(page=page, switch=switch):
+                    self.assertEqual(("等待", None), decision(boxes(*page), False, False, switch))
+        for extra in ("￥30", "购买", "续费", "前往", "充值", "确认支付"):
+            with self.subTest(extra=extra):
+                state, spot = decision(boxes("累计订阅剩余：151天", "点击任意处领取今日订阅配送(5)", extra), False, False, True)
+                self.assertNotEqual("等待", state)
+                self.assertIsNone(spot)
+        self.assertEqual("遇到氪金画面", decision(boxes("订阅剩余天数：0日", "飞信订约"), False)[0])       # 商城里买月卡的那一页
+
     def test_version_labels_without_entry_never_guess_title_click(self):
         self.assertEqual(decision(boxes("AppVer:1.0.0.30", "ResVer:2868078"), False),
                          ("未知", None))

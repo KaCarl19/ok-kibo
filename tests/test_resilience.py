@@ -38,7 +38,7 @@ class ResilienceTests(unittest.TestCase):
                         Mock(), flight=flight, climb=world.sleep, reverse=world.sleep,
                         route_event=lambda k, *p: events.append((k, flight.height)))
         nav.walk(Route("测试", "模拟", [Waypoint(0, -40)]))
-        for kind, gain in (("L1", 12), ("L2", 48)):
+        for kind, gain in (("L1", 12), ("L2", 44)):              # 同一处一共最多升 80 米：L1 和它后面补升的 36 米也算在里面
             start = next(i for i, e in enumerate(events) if e[0] == kind)
             end = next(i for i in range(start, len(events)) if events[i][0] == "climb_end")
             self.assertAlmostEqual(events[end][1] - events[start][1], gain)

@@ -52,6 +52,16 @@ class EggLayerTests(unittest.TestCase):
         self.here = self.here[:1]
         self.assertEqual([1], [nest.id for nest in self.layer.nests()])
 
+    def test_asked_again_once_the_data_is_put_right(self):
+        """地形数据坏了时问到的是没有；重装好以后蛋的记录没变，也要再问。"""
+        here, self.here = self.here, []
+        self.assertEqual([], self.layer.nests())
+        self.here = here
+        with patch.object(data_pack, "changes", return_value=data_pack.changes() + 1):
+            self.assertEqual(2, len(self.layer.nests()))
+            self.layer.nests()
+        self.assertEqual(2, self.todo.call_count)
+
     def test_the_map_never_waits_for_the_unpacking(self):
         """游戏数据正在后台展开：先照旧画，换了图就先不画，别把上一张图的蛋画过来；展开完了马上认。"""
         busy = self.enterContext(patch.object(data_pack, "busy", return_value=True))
@@ -87,7 +97,7 @@ class EggLayerTests(unittest.TestCase):
         button.tell = lambda text, door="": self.told.append((text, door))
         given = [agreed]
         with patch.object(consent, "given", lambda *a: given[0]), patch.object(consent, "agree", lambda *a: given.__setitem__(0, True) or True), \
-                patch.object(egg_layer.actions, "fetch_eggs", lambda name, window=None: started.append(name) or refused):
+                patch.object(egg_layer.actions, "fetch_eggs", lambda name, window=None, ask=False: started.append(name) or refused):
             button.clicked.emit() if regions is None else button.start(regions)
         return self.asked, self.told, started
 
@@ -142,6 +152,19 @@ class EggLayerTests(unittest.TestCase):
             asked, told, started = self.go(agreed=False)
             self.assertEqual(([], [], 1), (asked, started, len(told)))
             self.assertIn("先跑一趟图", told[0][0])
+
+    def test_after_another_server_it_still_says_where_the_eggs_are(self):
+        """上回玩的是日服：资料好好的，照样说为什么没去捡，再补一句日服现在捡不了。不能答非所问，只说地形没核对过。"""
+        self.data.return_value = data_pack.State("abroad", 1, None, "你上回玩的是日服。地形数据是照国服做的……")
+        with patch("src.kibo.game_version.server", return_value="ja"):
+            self.canvas.region = "fls"
+            for words in (("弗利斯城邦现在没有", "新芽山谷有 2 处"), ("先跑一趟图",)):
+                asked, told, started = self.go(agreed=False)
+                self.assertEqual(([], []), (asked, started))
+                for word in (*words, "日服", "还不能捡蛋"):
+                    self.assertIn(word, told[0][0])
+                self.assertNotIn("照国服做的", told[0][0])
+                self.here = []
 
     def test_asks_to_wait_while_the_data_is_being_unpacked(self):
         """正在展开的时候什么都不去问：问了窗口要停十来秒。首页点的也一样。"""

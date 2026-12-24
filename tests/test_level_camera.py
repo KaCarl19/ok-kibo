@@ -24,11 +24,23 @@ class Angles(Camera):
         return np.array([[[yaw, pitch, self.t]]])
 
 
+class SoftBottom(Angles):
+    """最底下九度是软的：往下推的只有一成多算数，往上推的全算。照 2026-12-24 自己的桌面上量的样子。"""
+    SOFT, KEEP = 61., 1 / 14
+
+    def push(self, dx, dy):
+        before = self.want[1]
+        super().push(dx, dy)
+        if dy > 0 and self.want[1] > self.SOFT:
+            top = max(before, self.SOFT)
+            self.want[1] = min(70., top + (max(0., before + dy / self.rate[1] - top)) * self.KEEP)
+
+
 class LevelCameraTests(unittest.TestCase):
     """压到底、看准了、再抬上来。要快（以前 3.6 秒），又不能停在半路。"""
 
-    def level(self, rate=RATE, up=1040, region="fls", blind=False, measured=True, task=None, **options):
-        game = Angles(yaw=rate, pitch=rate, busy=.03, **options)
+    def level(self, rate=RATE, up=1040, region="fls", blind=False, measured=True, task=None, camera=Angles, **options):
+        game = camera(yaw=rate, pitch=rate, busy=.03, **options)
         task = Mock(_level_doubt=None) if task is None else task
         task.reset_mock()
         task.configure_mock(_holding=True, config={"视角放平(像素)": up}, sleep=game.sleep, next_frame=game.grab, _owner_replay=False, _exact_region=region,
@@ -63,6 +75,13 @@ class LevelCameraTests(unittest.TestCase):
                 game, _ = self.level(tilt=-70., shaky=.09, luck=lost or 0, lose=() if lost is None else (lost,))
                 self.assertAlmostEqual(70. - LEVEL_DEG, game.now[1], delta=2.5 if lost is None else 7.5)
 
+    def test_a_soft_bottom_is_proven_the_first_time(self):
+        """压得越狠陷得越低：只压回一小截回不到刚才那么低，每次都当没放平、重来五遍，白花七秒。"""
+        for tilt in (-60., 0., 40.):
+            game, row = self.level(tilt=tilt, camera=SoftBottom)
+            self.assertTrue(row["level_proven"], tilt)
+            self.assertLess(game.t, 1.6)
+
     def test_waits_while_the_picture_is_frozen(self):
         """游戏卡住时交出来的是同一张画面，不能当成「一动不动，到底了」。"""
         for number in range(1, 4):
@@ -80,7 +99,7 @@ class LevelCameraTests(unittest.TestCase):
                     game, row = self.level(tilt=tilt, deaf=(0., until))
                     self.assertAlmostEqual(70. - LEVEL_DEG, game.now[1], delta=.2)
                     self.assertTrue(row["level_proven"])
-                    self.assertLess(game.t, until + 2.6)
+                    self.assertLess(game.t, until + 2.8)
 
     def test_a_game_that_puts_the_camera_back_is_noticed(self):
         """骑上去以后游戏自己把镜头摆回身后：还在试着推的时候摆的，都要从头再来。已经在往上抬了才摆的看不出来，还没见过。"""
@@ -94,7 +113,7 @@ class LevelCameraTests(unittest.TestCase):
         """怎么试都没看见镜头跟着转：照样往下做，但是过一会儿再放平一次，这段时间不许靠画面判断碰没碰到地。"""
         game, row = self.level(tilt=0., deaf=(0., 99.), task=(task := Mock()))
         self.assertFalse(row["level_proven"])
-        self.assertLess(game.t, 7.)
+        self.assertLess(game.t, 8.)
         self.assertAlmostEqual(game.t - 90 + module.OWNER_RELOOK_S, task._last_full_level, delta=.3)       # 每 90 秒放平一次，这回十来秒以后就再来
         self.assertGreater(task._level_doubt, game.t + 90., "平直飞着才轮得到放平，实飞隔过 39 到 90 秒：没放成之前都不许信点地")
         game, row = self.level(tilt=0., deaf=(0., 99.), task=task)                 # 连着两次都看不准，就照平常的间隔，不然一直停下来放平

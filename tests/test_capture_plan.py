@@ -13,9 +13,11 @@ from unittest.mock import Mock, patch
 import cv2
 import numpy as np
 
-from src.kibo import capture_plan as plan
+from src.kibo import capture_plan as plan, catch_cards, catch_skips
 from src.kibo.capture_cards import BLUE, GOLD, KINDS, RAINBOW, WHITE
 from src.kibo.capture_plan import Book, Plus, Purse, Refused, Rules, Stock, Target, by_tier, chance, choose, weigh
+from src.kibo.catch_cards import Pick, Picks
+from src.kibo.catch_skips import Row, Skips, could_be
 from src.kibo.records import BEIJING
 
 PLAIN, FANCY, FINE, PRECIOUS, GREAT, SHINY, SUPERB, GILDED, FLAWLESS = sorted(KINDS, key=lambda key: KINDS[key].power)
@@ -24,6 +26,9 @@ SEVEN = [1.1] * 7
 FACTS = plan.Facts("1", areas={"xysg": {key: [0, 10, 20, 30, 40, 50, 60] for key in KINDS}},
                    boost={key: {"小怪": SEVEN, "精英": SEVEN, "首领": [1.] * 7} for key in KINDS},
                    fade={rank: [.9, .5, .1] for rank in plan.RANKS}, species={EASY: (15000, 500), HARD: (10000, 500)}, bosses={HARD: .3})
+
+
+MINE = Skips(rows=(Row(EASY, "猪古力", frozenset({"闪光异色"})),))
 
 
 def at(text):
@@ -190,6 +195,18 @@ class ChooseTests(unittest.TestCase):
         self.assertEqual(self.pick(Stock(PLAIN, 9, .2), softer=.6, special=False).do, "weaken")
         self.assertEqual(self.pick(Stock(PLAIN, 9, .2), softer=.25, special=False).do, "throw")
 
+    def test_only_the_one_he_picked(self):
+        """用户给它指定了卡：不管最高用到哪种，也不用别的卡顶替。"""
+        stocks = Stock(PLAIN, 9, .9), Stock(GILDED, 2, .5), Stock(FLAWLESS, 9, .99)
+        choice = choose(stocks, Rules(cap=WHITE), 3, only=GILDED)
+        self.assertEqual(("throw", GILDED, 2), (choice.do, choice.key, choice.most))
+        self.assertEqual(("look", GILDED), (lambda one: (one.do, one.key))(choose((Stock(PLAIN, 9, .9), Stock(GILDED, 2)), Rules(cap=WHITE), 3, only=GILDED)))
+        for gone in ((Stock(PLAIN, 9, .9), Stock(GILDED, 0)), (Stock(PLAIN, 9, .9),), ()):
+            self.assertEqual(("leave", "你给它指定的「鎏光的星结卡」用完了，没有用别的卡顶替。"), (lambda one: (one.do, one.why))(choose(gone, Rules(), 3, only=GILDED)))
+        weak = choose((Stock(PLAIN, 9, .04), Stock(FLAWLESS, 9, .99)), Rules(cap=GOLD), 3, only=PLAIN)
+        self.assertEqual(("leave", "你给它指定的「普通的星结卡」只有 4% 的把握，不值得投，也没有用别的卡顶替。"), (weak.do, weak.why))
+        self.assertEqual("leave", choose(stocks, Rules(), 0, only=GILDED).do, "张数用完了一样不投")
+
     def test_words_are_plain(self):
         rnd = random.Random(5)
         for _ in range(300):
@@ -231,6 +248,9 @@ class Case(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.path, self.now = Path(folder.name) / "deep" / "capture_log.jsonl", at("2026-12-22 21:00")
+        self.enterContext(patch.object(catch_skips, "PATH", Path(folder.name) / "kibo_skips.json"))
+        self.enterContext(patch.object(catch_cards, "PATH", Path(folder.name) / "kibo_cards.json"))
+        self.enterContext(patch.dict(catch_skips._told, clear=True))
         plan._tickets.clear()
 
     def book(self):
@@ -238,6 +258,23 @@ class Case(unittest.TestCase):
 
     def lines(self):
         return [json.loads(line) for line in self.path.read_text(encoding="utf-8").splitlines()]
+
+
+class WholeMarkTests(Case):
+    def test_before_flying_there_every_kind_under_the_mark_counts(self):
+        """账上记的是「标记/哪一种」。还没飞过去、不知道是哪一种的，拿光标记去问也要数得出来；抓到了、跑没了的从头数。"""
+        with patch.object(plan, "faces", return_value={}):
+            offer = plan.Offer("路上碰到的", (), (PLAIN,), 3, 10, (None,))
+            purse = Purse(plan.agree(offer, clock=lambda: self.now), lambda: Rules(per_day=20), self.book(), clock=lambda: self.now)
+            for who, result in (("甲/500132", "escaped"), ("甲/500132", "escaped"), ("甲/500133", "escaped"), ("甲乙/500132", "escaped")):
+                purse.settle(purse.spend(PLAIN, Target(who, EASY), .5), result)
+            self.assertEqual((3, ""), purse.left("甲"))
+            self.assertEqual((0, "在它身上已经用了 3 张，每只最多 3 张。"), purse.left("甲", whole=True))
+            again = Purse(plan.agree(offer, clock=lambda: self.now), lambda: Rules(per_day=20), self.book(), clock=lambda: self.now)
+            self.assertEqual(0, again.left("甲", whole=True)[0], "下一趟照账数")
+            self.assertEqual((2, 3), (again.left("甲乙", whole=True)[0], again.left("乙", whole=True)[0]))
+            self.book().finish(self.book().begin(card=PLAIN, target="甲/500132", special=""), "caught")
+            self.assertEqual(2, again.left("甲", whole=True)[0])
 
 
 class BookTests(Case):
@@ -330,6 +367,76 @@ class TicketTests(Case):
         for _ in range(4):
             self.book().begin(card=PLAIN)
         self.assertEqual(self.offer(kibos=5).most, 6)
+
+    def test_list_says_what_is_left_alone(self):
+        """点头的人要看得到：哪几种不抓。"""
+        self.assertIn("没有点名不抓的，碰到什么都抓。", self.offer().text())
+        catch_skips.save(MINE)
+        self.assertEqual(MINE, self.offer().skips)
+        self.assertIn("每只最多 3 张，这一回一共最多 3 张。\n不抓、只叫你来的：猪古力的闪光异色。\n星结卡用掉就没了", self.offer().text())
+        self.assertEqual(Skips(), self.offer(skips=Skips()).skips)
+
+    def test_no_list_when_the_skips_cannot_be_read(self):
+        catch_skips.PATH.write_text("坏的", encoding="utf-8")
+        with self.assertLogs(catch_skips.logger, "WARNING"), self.assertRaisesRegex(Refused, "^不抓的名单读不出来，先一只都不抓。$"):
+            self.offer()
+        with self.assertRaisesRegex(Refused, "一只都不抓"):
+            self.offer(skips=Skips(broken=True))
+
+    def test_skipped_ones_are_refused_and_never_booked(self):
+        catch_skips.save(MINE)
+        purse = self.purse()
+        for kinds, why in ((could_be("异色"), "也可能是你点过名的闪光异色"), ((), "没看清")):
+            with self.assertRaisesRegex(Refused, why):
+                self.spend(purse, kinds=kinds)
+            self.assertRegex(purse.spared(EASY, kinds), why)
+        self.assertFalse(self.path.exists(), "账上一行都不能多")
+        self.assertEqual((3, ""), purse.left("甲"))
+        self.assertEqual("", purse.spared(EASY, could_be("星彩")))
+        self.spend(purse, kinds=could_be("星彩"))
+        self.assertEqual(["星彩", "闪光星彩"], self.lines()[0]["kinds"])
+
+    def test_other_rules_are_asked_first(self):
+        """卡不对、超了张数的，照旧说那一条。"""
+        catch_skips.save(MINE)
+        with self.assertRaisesRegex(Refused, "幻彩"):
+            self.spend(self.purse(), RAINBOW)
+
+    def test_ordinary_ones_do_not_ask_the_list(self):
+        catch_skips.save(Skips(frozenset(catch_skips.KINDS)))
+        purse = self.purse()
+        purse.spend(PLAIN, Target("甲", EASY), .5)
+        row, = self.lines()
+        self.assertNotIn("kinds", row)
+
+    def test_naming_one_more_counts_at_once_taking_one_away_does_not(self):
+        catch_skips.save(MINE)
+        purse = self.purse()
+        catch_skips.save(Skips())
+        with self.assertRaisesRegex(Refused, "闪光异色"):
+            self.spend(purse, kinds=could_be("异色"))
+        catch_skips.save(Skips(rows=(Row(EASY, "猪古力", frozenset({"星彩"})),)))
+        with self.assertRaisesRegex(Refused, "点过名不抓"):
+            self.spend(purse, kinds=could_be("星彩"))
+        catch_skips.PATH.write_text("坏的", encoding="utf-8")
+        with self.assertLogs(catch_skips.logger, "WARNING"), self.assertRaisesRegex(Refused, "读不出来"):
+            self.spend(purse, kinds=("闪光",))
+        self.assertFalse(self.path.exists())
+
+    def test_a_list_from_another_account_is_not_used(self):
+        who = Mock(tag="甲号")
+        self.enterContext(patch.object(plan.account, "at", return_value=who))
+        ticket = plan.agree(self.offer(), clock=lambda: self.now)
+        who.tag = "乙号"
+        for ask in (lambda: plan.peek(ticket, lambda: self.now), lambda: Purse(ticket, Rules, self.book(), clock=lambda: self.now)):
+            with self.assertRaisesRegex(Refused, "另一个游戏号"):
+                ask()
+        who.tag = "甲号"
+        Purse(ticket, Rules, self.book(), clock=lambda: self.now)
+        who.tag = ""
+        ticket = plan.agree(self.offer(), clock=lambda: self.now)
+        who.tag = "甲号"
+        self.assertEqual(3, plan.peek(ticket, lambda: self.now).each, "点头时还没认出过号的，不算换过")
 
     def test_nothing_to_offer_says_why(self):
         with self.assertRaisesRegex(Refused, "蓝卡"):
@@ -534,6 +641,145 @@ class TicketTests(Case):
             self.assertLessEqual(max(on.values(), default=0), allowed.each)
             self.assertLessEqual(sum(on.values()), min(allowed.per_day, purse.offer.most))
         self.assertGreater(spent, 50)
+
+
+class PickedCardTests(Case):
+    """指定用哪种卡：清单上写出来，投之前照这一只查。下面这几张卡，平常最高只许用到蓝卡。"""
+    RED, SHINY = could_be("异色"), could_be("闪光")
+    MINE = Pick(EASY, "猪古力", "异色", GILDED)
+    offer, purse, spend = TicketTests.offer, TicketTests.purse, TicketTests.spend
+
+    def setUp(self):
+        super().setUp()
+        self.enterContext(patch.object(plan, "faces", return_value={}))
+
+    def begin(self, *rows, **change):
+        catch_cards.save(Picks(rows or (self.MINE,)))
+        return self.purse(codes=(), **{"kibos": 5, **change})
+
+    def test_the_list_says_so(self):
+        plain = self.offer()
+        catch_cards.save(Picks((self.MINE,)))
+        offer = self.offer()
+        self.assertEqual((plain.cards, (*plain.cards, GILDED)), (offer.cards, offer.listed), "许用的卡一种都没多")
+        self.assertIn("一共最多 3 张。\n指定了卡的：猪古力的异色用「鎏光的星结卡」。", offer.text())
+        self.assertNotIn("指定", plain.text())
+        self.assertNotEqual(plain, offer, "摊着清单的时候改了，要重新给他看")
+
+    def test_no_list_when_it_cannot_be_read(self):
+        catch_cards.PATH.write_text("坏的", encoding="utf-8")
+        with self.assertLogs(catch_skips.logger, "WARNING"), self.assertRaisesRegex(Refused, "^指定用哪种卡的单子读不出来，先一张都不投。$"):
+            self.offer()
+
+    def test_only_that_one_and_only_for_it(self):
+        """他肯给猪古力的异色用金卡：不看最高用到哪种。别的奇波、它的别样特殊借不走，它自己也不用别的卡顶替。"""
+        purse = self.begin(rules=lambda: Rules(cap=WHITE))
+        self.assertEqual((GILDED, ""), purse.named(EASY, self.RED))
+        for key, code, kinds in ((GILDED, HARD, self.RED), (GILDED, EASY, self.SHINY), (PLAIN, EASY, self.RED), (FLAWLESS, EASY, self.RED), (RAINBOW, EASY, self.RED)):
+            with self.subTest(key=key, code=code, kinds=kinds), self.assertRaises(Refused):
+                self.spend(purse, key, code, kinds=kinds)
+        self.assertFalse(self.path.exists(), "账上一行都不能多")
+        self.spend(purse, GILDED, kinds=self.RED)
+        self.spend(purse, PLAIN, HARD, id="乙", kinds=self.RED)
+        self.assertEqual([GILDED, PLAIN], [row["card"] for row in self.lines()])
+        with self.assertRaisesRegex(Refused, "清单"):
+            purse.spend(GILDED, Target("丙", EASY), .5)
+        self.assertEqual(2, len(self.lines()), "普通的奇波不归它管")
+
+    def test_every_other_rule_still_holds(self):
+        purse = self.begin(rules=lambda: Rules(per_day=4))
+        for _ in range(3):
+            self.spend(purse, GILDED, kinds=self.RED)
+        with self.assertRaisesRegex(Refused, "每只最多 3 张"):
+            self.spend(purse, GILDED, kinds=self.RED)
+        with self.assertRaisesRegex(Refused, "成功率"):
+            self.spend(purse, GILDED, id="乙", shown=None, kinds=self.RED)
+        with patch.object(plan.os, "fsync", side_effect=OSError("盘满了")), self.assertRaisesRegex(Refused, "记不上"):
+            self.spend(purse, GILDED, id="乙", kinds=self.RED)
+        with self.assertRaisesRegex(Refused, "今天不再投"):
+            self.spend(purse, GILDED, id="丙", kinds=self.RED)
+
+    def test_the_skips_always_come_first(self):
+        catch_skips.save(MINE)
+        purse = self.begin()
+        with self.assertRaisesRegex(Refused, "你点过名的闪光异色"):
+            self.spend(purse, GILDED, kinds=self.RED)
+        with self.assertRaisesRegex(Refused, "你点过名的"):
+            self.spend(purse, GILDED)
+
+    def test_not_seen_clearly(self):
+        """可能的几样指定的是同一种卡才照它；对不上就一张都不投。"""
+        purse = self.begin()
+        for key in (GILDED, PLAIN):
+            with self.assertRaisesRegex(Refused, "没看清它是哪一种特殊奇波，不知道该用你指定的哪种卡"):
+                self.spend(purse, key)
+            with self.assertRaisesRegex(Refused, "没看清它是哪一种奇波，不知道该用你指定的哪种卡"):
+                self.spend(purse, key, "", kinds=self.RED)
+        self.assertFalse(self.path.exists())
+        self.assertEqual(("", ""), purse.named(HARD), "和写到的那种不相干的，看不清也照平常的规矩")
+        self.spend(self.begin(replace(self.MINE, mark="")), GILDED)
+
+    def test_changed_after_the_nod(self):
+        """加的、换上的没给他看过，不算进这一趟。去掉的、换掉的马上不用了，也不退回去用平常的卡：留给他。"""
+        purse = self.begin()
+        added = Pick(HARD, "另一种", "", FLAWLESS), Pick(EASY, "猪古力", "闪光", FLAWLESS)
+        catch_cards.save(Picks((self.MINE, *added)))
+        self.assertEqual(((GILDED, ""), ("", ""), ("", "")), (purse.named(EASY, self.RED), purse.named(EASY, self.SHINY), purse.named(HARD, self.RED)))
+        for rows in ((), (replace(self.MINE, card=FLAWLESS),)):
+            catch_cards.save(Picks(rows))
+            for key in (GILDED, FLAWLESS, PLAIN):
+                with self.subTest(rows=rows, key=key), self.assertRaisesRegex(Refused, "刚去掉或者换过" if key != FLAWLESS else ""):
+                    self.spend(purse, key, kinds=self.RED)
+            self.assertEqual(("", ""), purse.named(EASY, self.SHINY), "别的照旧")
+        self.assertFalse(self.path.exists())
+        catch_cards.save(Picks((self.MINE,)))
+        self.spend(purse, GILDED, kinds=self.RED)
+
+    def test_broken_half_way_no_card_at_all(self):
+        purse = self.begin()
+        catch_cards.PATH.write_text("坏的", encoding="utf-8")
+        with self.assertLogs(catch_skips.logger, "WARNING"), self.assertRaisesRegex(Refused, "指定用哪种卡的单子读不出来"):
+            self.spend(purse, PLAIN, HARD, kinds=self.RED)
+        with self.assertRaisesRegex(Refused, "指定用哪种卡的单子读不出来"):
+            purse.spend(PLAIN, Target("乙", HARD), .5)
+        self.assertFalse(self.path.exists(), "说好了一张都不投，普通的也算")
+
+    def test_no_use_going(self):
+        """还没飞过去就知道投不了的：亲眼看过已经没有的卡，刚去掉的那一条。说不准的照去。"""
+        other = Pick(HARD, "另一种", "", FLAWLESS)
+        purse = self.begin(self.MINE, other)
+        self.assertEqual("", purse.hopeless(HARD), "还没看过手上有什么")
+        purse.saw({PLAIN: 5, GILDED: 1, FLAWLESS: 0})
+        self.assertEqual("你给它指定的「无瑕的星结卡」用完了，没有用别的卡顶替。", purse.hopeless(HARD))
+        self.assertEqual(("", ""), (purse.hopeless(EASY), purse.hopeless("")), "不知道是哪一种、是谁的，去看了才知道")
+        purse.saw({PLAIN: 0, GILDED: 1, FLAWLESS: 1})
+        self.assertEqual("", purse.hopeless(EASY), "是异色的话还有卡")
+        purse.saw({PLAIN: 0, GILDED: 0, FLAWLESS: 1})
+        self.assertRegex(purse.hopeless(EASY), "没有了")
+        self.assertEqual("", purse.hopeless(""))
+        purse.saw({})
+        self.assertRegex(purse.hopeless(""), "没有了")
+        purse.saw({PLAIN: 5, GILDED: 5, FLAWLESS: 5})
+        catch_cards.save(Picks((self.MINE,)))
+        self.assertRegex(purse.hopeless(HARD), "刚去掉或者换过")
+        self.assertEqual("", purse.hopeless(EASY))
+        catch_cards.PATH.write_text("坏的", encoding="utf-8")
+        with self.assertLogs(catch_skips.logger, "WARNING"):
+            self.assertEqual(catch_cards.UNREAD, purse.hopeless(EASY))
+
+    def test_no_use_going_without_picks(self):
+        purse = self.purse(codes=(), kibos=5, rules=lambda: Rules(cap=WHITE))
+        purse.saw({GILDED: 3, PRECIOUS: 3})
+        self.assertRegex(purse.hopeless(HARD), "^许用的星结卡都用完了")
+
+    def test_picked_by_a_looser_look(self):
+        """挑卡可以照宽一点的认，不抓的名单照旧用严的那几样。"""
+        purse = self.begin(replace(self.MINE, mark="闪光"))
+        self.spend(purse, GILDED, kinds=(), seems=self.SHINY)
+        self.assertNotIn("kinds", self.lines()[0], "账上照旧写说不准")
+        catch_skips.save(MINE)
+        with self.assertRaisesRegex(Refused, "没看清"):
+            self.spend(self.begin(replace(self.MINE, mark="闪光")), GILDED, kinds=(), seems=self.SHINY)
 
 
 class PackTests(unittest.TestCase):

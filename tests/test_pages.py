@@ -538,6 +538,8 @@ class ScreenTests(unittest.TestCase):
     def test_daily_layers(self):
         self.assertEqual(scene("获得", "90", "1", "20", "点击下方空白处关闭"), "reward")
         self.assertEqual(scene("飞信订约·余吟", "点击任意处领取今日订阅配送(29)"), "monthly_card")   # 客户端原文
+        self.assertEqual(scene("累计订阅剩余：151天"), "monthly_card")        # 2026-12-24 实机：下面那行字会淡掉，只剩这一行
+        self.assertEqual(scene("累计订阅剩余：151天", "￥30"), "paid")
         self.assertEqual(scene("月卡", "今日奖励"), "monthly_card")
         self.assertEqual(scene("飞信订约·余吟", "点击任意处领取今日订阅配送(29)", "￥30"), "paid")
         self.assertNotIn(scene("获得", "点击下方空白处关闭", "前往"), ("reward", "paid"))

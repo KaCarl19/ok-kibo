@@ -54,6 +54,16 @@ def with_registry(case, source: str) -> None:
         case.enterContext(patch.object(registry, name, getattr(other, name)))
 
 
+def with_plain_home(case) -> None:
+    """首页只摆开始跑图、今天的发现、上一趟、帮我盯着这四块：试挪动、撤销、拖出去的，不用跟着首页多一块、少一块改。要在建主窗口之前叫。"""
+    from src.ui.panels import registry
+    fewer = lambda columns: tuple((share, tuple(key for key in keys if key != "daily_home")) for share, keys in columns)
+    home = registry.PAGES["home"]
+    case.enterContext(patch.dict(registry.PAGES, home=replace(home, wide=fewer(home.wide), narrow=fewer(home.narrow), mid=tuple(map(fewer, home.mid)))))
+    case.enterContext(patch.dict(registry.PANELS))
+    del registry.PANELS["daily_home"]
+
+
 class Listener(QObject):
     def note(self, *_args):
         pass
@@ -143,7 +153,7 @@ class Install(Shelled):
     def test_every_page_opens_and_keeps_its_name(self):
         from src.ui.panels import registry
         shell = self.shell
-        self.assertEqual("首页 地图 发现 配队养成 自动跑图 找奇波 反复打奇波 蛋和材料 我的路线 仓库家园 别让这些软件跟着开 AI 任务列表 运行日志 截图和认字检查 统计 帮助 设置".split(),
+        self.assertEqual("首页 地图 发现 每天刷新 配队养成 小工具 自动跑图 找奇波 反复打奇波 蛋和材料 我的路线 仓库家园 别让这些软件跟着开 AI 任务列表 运行日志 截图和认字检查 统计 帮助 设置".split(),
                          [shell.nav.item(key).text() for key in shell.nav.keys()])
         for key, page in shell.bench.pages.items():
             with self.subTest(key):
@@ -154,7 +164,7 @@ class Install(Shelled):
                 self.assertTrue(shell.nav.item(key).isChecked())
                 first = shell.widgets[shell.bench.slot(page.wide[0][1][0], key)]
                 self.assertTrue(first.isVisible())
-                if key in ("home", "found", "raise", "auto", "hunt", "box", "ai", "stats", "help", "setting"):      # 新做的，不是框架认识的哪一页
+                if key in ("home", "found", "daily", "raise", "tools", "auto", "hunt", "box", "ai", "stats", "help", "setting"):      # 新做的，不是框架认识的哪一页
                     self.assertIsNone(self.window.current_page())
                     continue
                 self.assertIs(self.window.current_page(), first)
@@ -184,7 +194,7 @@ class Install(Shelled):
             with self.subTest(have=have), self.game_data(have):
                 self.window._kibo_mode.choose("advanced")
                 self.window._kibo_mode.choose("simple")
-                self.assertEqual(["home", "map", "found", *more, "help", "setting"], self.shown_nav())
+                self.assertEqual(["home", "map", "found", "daily", *more, "tools", "help", "setting"], self.shown_nav())
         self.assertEqual([148, 0], [shell.nav.width(), sum(box.isVisible() for box, *_ in [shell.nav._sections[g] for g in ("run", "back", "look", "more")])])
         self.window.show_task(self.task)                         # 从别处跳到进阶才有的页：人在那儿时露出来，走开再藏
         self.assertIn("auto", self.shown_nav())
@@ -586,6 +596,18 @@ class Alerts(Shelled):
         self.now()
         self.assertFalse(frame.stop_strip.isVisible())
 
+    def test_a_pad_is_said_until_he_knows(self):
+        from src.ui import look
+        for pad in ("on", "move"):
+            self.now(pad=pad, fresh=self.finds(1))
+            self.assertEqual("pad", self.shell.stack.rows[0].alert.kind)
+            button, = self.shell.stack.rows[0].buttons
+            with patch.object(self.shell.state, "ok_pad") as known:
+                button.clicked.emit()
+            known.assert_called_once_with()
+        self.assertEqual([], self.told)
+        self.assertEqual([], self.says())
+
     def test_seeing_a_find_goes_to_the_map_and_clears_it(self):
         self.now(fresh=self.finds(1))
         with patch.object(type(self.page("MapTab")), "_focus_mark") as focus, patch.object(self.shell.state, "ok_found") as known:
@@ -593,6 +615,10 @@ class Alerts(Shelled):
         focus.assert_called_once_with({"region": "xysg", "x": 4100., "y": 4090.})
         known.assert_called_once_with(("k0",))
         self.assertIs(self.page("MapTab"), self.window.current_page())
+        self.now(fresh=self.finds(2))
+        with patch.object(type(self.page("MapTab")), "_focus_mark"), patch.object(self.shell.state, "ok_found") as known:
+            self.shell.stack.rows[0].buttons[0].clicked.emit()
+        known.assert_called_once_with(("k0",))                            # 看了一只，另一只还挂着
 
     def test_another_program_is_cut_off(self):
         self.env.executor.exclusive_owner = "别的程序"
@@ -631,6 +657,16 @@ class Alerts(Shelled):
         env.pump()
         shell._data_seen(State("none", None, 8, "这台电脑上没有游戏数据。"))
         self.assertEqual([], shell.stack.rows, "看到了游戏是哪一版，可数据还是没有，和刚才是一回事")
+
+    def test_terrain_that_was_never_checked_on_this_server(self):
+        """玩日服的：照用，但要说一声；换回国服自己收掉。"""
+        from src.kibo.data_pack import State
+        shell = self.shell
+        shell._data_seen(State("abroad", 7, None, "你上回玩的是日服。地形数据是照国服做的，没在这个服核对过。"))
+        self.assertEqual(["地形数据没在你玩的这个服核对过"], self.titles(shell.stack))
+        self.assertIn("在旁边看着", shell.notes["data"].line)
+        shell._data_seen(State("fits", 7, 7, ""))
+        self.assertEqual([], shell.stack.rows)
 
     def test_game_data_missing_for_another_reason_is_said_again(self):
         """点过「知道了」的是「软件没带数据」。后来带了，却因为硬盘满没装上；或者装上过又没了：都不是同一回事，要再说。"""
@@ -671,6 +707,18 @@ class Alerts(Shelled):
                     self.assertEqual([times] * 3, [grow.call_count, count.call_count, ai.call_count])
                     self.assertEqual(times > 0, box.called)
 
+    def test_eggs_are_counted_again_once_the_data_is_put_right(self):
+        """地形数据坏了时数到的是没有；重装好以后蛋的记录没变，也要重数。"""
+        from src.kibo import data_pack, egg_sightings
+        shell = self.shell
+        with patch.object(egg_sightings, "todo", return_value=[]) as todo, patch.object(data_pack, "busy", return_value=False), \
+                patch.object(data_pack, "changes", return_value=1001) as changes:
+            self.assertEqual((), shell._eggs_known())
+            todo.return_value = [1, 2]
+            self.assertEqual((), shell._eggs_known())
+            changes.return_value += 1
+            self.assertIn(("xysg", 2), shell._eggs_known())
+
     def test_game_data_is_looked_at_when_the_window_opens(self):
         from src.kibo.data_pack import State
         with patch("src.kibo.data_pack.state", return_value=State("none", None, None, "这台电脑上没有游戏数据。")):
@@ -709,7 +757,7 @@ class Alerts(Shelled):
         from src.kibo import game_version
         shell = self.shell
         with TemporaryDirectory() as folder, patch.object(game_version, "STORE", Path(folder) / "game_version.json"), \
-                patch.object(shell, "look_at_data") as look, patch("src.kibo.data_pack.busy", return_value=False) as busy:
+                patch.object(game_version, "SERVER", Path(folder) / "game_server.json"), patch.object(shell, "look_at_data") as look, patch("src.kibo.data_pack.busy", return_value=False) as busy:
             shell._version_at = 0
             shell.beat()
             look.assert_not_called()
@@ -794,7 +842,7 @@ class OldHome(Shelled):
             self.assertIn(step.text, words)
         with patch("src.ui.actions.resume_run", return_value="") as resume:
             next(b for b in card.findChildren(QAbstractButton) if b.text() == view.main.text).clicked.emit()
-        resume.assert_called_once_with(12, self.window)
+        resume.assert_called_once_with(12, self.window, None, False)
         self.assertFalse(card.isVisible())
 
     def test_words_change_but_the_buttons_stay(self):
@@ -833,7 +881,7 @@ class OldPages(Shelled):
     def test_jumps_still_land_somewhere(self):
         shell, window = self.shell, self.window
         self.assertIsNotNone(shell)
-        self.assertEqual(["首页", "发现", "配队养成", "仓库家园", "AI", "任务列表", "运行日志", "截图和认字检查", "统计", "设置", "关于"], [shell.nav.item(key).text() for key in shell.nav.keys()],
+        self.assertEqual(["首页", "发现", "每天刷新", "配队养成", "小工具", "仓库家园", "AI", "任务列表", "运行日志", "截图和认字检查", "统计", "设置", "关于"], [shell.nav.item(key).text() for key in shell.nav.keys()],
                          "通知那一页这里没有：假的框架没登记那组设置")
         self.assertTrue(window.show_task(self.task))
         self.assertIs(window.tasks_page, window.current_page())
@@ -903,7 +951,7 @@ class Help(Shelled):
         handed |= set(re.findall(r'do="(\w+)"', source)) | {
             "show_risk", "pick_where", "pick_hotkey", "game_done", "first_back", "go_game", "see_found", "quit", "reconnect", "restart_admin",
             "watch_off", "go_help", "see_place", "ok_found", "cut_owner"}
-        mine = {"start_run", "resume_run", "fetch_eggs", "stop_all", "cancel_count"}
+        mine = {"start_run", "resume_run", "fetch_eggs", "do_daily", "look_again", "stop_all", "cancel_count"}
         self.assertTrue(mine <= handed)
         self.assertEqual([], [do for do in sorted(handed - mine) if do and not hasattr(self.shell, f"_do_{do}")])
         self.assertIsNone(actions.press(env.NS(do="go_help", arg=None)))
@@ -1360,7 +1408,7 @@ class Notices(Shelled):
             for kind in kinds:
                 for name in ("activateWindow", "raise_", "show", "showNormal", "setFocus"):
                     self.enterContext(patch.object(kind, name, lambda *_a, name=name, kind=kind: grabs.append((kind.__name__, name)), create=True))
-            for facts in (self.RUN, self.RUN | dict(fresh=self.finds(2), flash=True), self.HELP, dict(owner="别的程序"),
+            for facts in (self.RUN, self.RUN | dict(fresh=self.finds(2), flash=True), self.HELP, dict(owner="别的程序"), dict(pad="on"), self.RUN | dict(pad="move"),
                           dict(ending="done", maps=("xysg",), minutes=30), {}):
                 self.now(**facts)
                 self.shell.beat()
@@ -1923,7 +1971,198 @@ class Modes(Shelled):
                 self.shell.go("ai")
                 self.window._kibo_mode.choose("simple")
                 self.assertEqual("home", self.shell.bench.current)
-                self.assertEqual(["home", "map", "found", *more, "help", "setting"], self.shown_nav())
+                self.assertEqual(["home", "map", "found", "daily", *more, "tools", "help", "setting"], self.shown_nav())
+
+
+class Invite(Shelled):
+    """跑完一整张图，在首页问一次要不要匿名参加「大家的统计」。"""
+    tabs = env.ALL
+    TITLE = "要不要匿名参加大家的统计？能随时停、随时删。"
+
+    def setUp(self):
+        super().setUp()
+        from src.kibo import consent
+        from src.ui.panels import p_stats
+        self.consent, self.p, self.enough = consent, p_stats, True
+        consent.PATH.unlink(missing_ok=True)
+        consent.reload()
+        self.addCleanup(consent.reload)
+        self.counted, self.sent = [], []
+        self.enterContext(patch.object(p_stats, "enough", lambda *days: self.counted.append(days) or self.enough))
+        self.enterContext(patch.object(p_stats.cloud, "web", lambda _address: lambda *what: self.sent.append(what)))
+        self.enterContext(patch.object(p_stats, "_desk", None))
+        self.shell.go("home")
+
+    def run_of(self, **more):
+        from src.kibo.run_index import Run
+        return Run(**{**dict(id="20261221_200000", day="2026-12-21", start="2026-12-21 20:00:00", end="2026-12-21 20:50:00", choice="新芽山谷", regions=("xysg",),
+                             ended="done", found=1, missed=0), **more})
+
+    def finish(self, **more):
+        """跑着，然后停下来；后台数完。"""
+        run = self.run_of(**more)
+        self.now(**self.RUN)
+        self.now(ending=run.ended, last=run, maps=("xysg",))
+        end = time.monotonic() + 10
+        while "share" in self.shell._busy and time.monotonic() < end:
+            env.pump(.01)
+        self.assertNotIn("share", self.shell._busy)
+        env.pump()
+
+    def row(self):
+        return next((row for row in self.shell.stack.rows if row.alert.title == self.TITLE), None)
+
+    def tap(self, text):
+        next(button for button in self.row().buttons if button.text() == text).clicked.emit()
+        env.pump(.1)
+
+    def test_said_once_the_whole_map_is_done(self):
+        self.now()
+        self.assertIsNone(self.row(), "没跑过，不问")
+        self.finish()
+        row = self.row()
+        self.assertEqual("会传哪天看过哪些刷新点、出过哪几只，没有名字、UID、几点。", row.line.full)
+        self.assertEqual(["先看看传什么", "参加", "不用了"], [button.text() for button in row.buttons])
+        self.assertEqual([("2026-12-21", "2026-12-21")], self.counted)
+        self.assertTrue(self.shell.start.isVisible(), "不挡开始")
+        self.assertEqual([], self.told, "不弹电脑通知")
+        self.assertEqual([], self.sent)
+
+    def test_the_words_are_not_cut_short(self):
+        self.finish()
+        for size in ((1200, 800), (1024, 720), (900, 640), (700, 640)):
+            self.window.resize(*size)
+            env.pump(.05)
+            for label in (self.row().title, self.row().line):
+                with self.subTest(size=size):
+                    self.assertEqual(label.full, label.text())
+
+    def test_only_on_the_front_page_with_nothing_going_on(self):
+        self.finish()
+        self.shell.go("found")
+        env.pump()
+        self.assertIsNone(self.row())
+        self.shell.go("home")
+        env.pump()
+        self.assertIsNotNone(self.row())
+        self.now(**self.RUN)
+        self.assertIsNone(self.row(), "跑起来了就让开")
+        self.now()
+        self.assertIsNotNone(self.row())
+        self.shell.note("clean", "旧画面留不留", ok=False)
+        self.assertIsNone(self.row(), "一次只问一件")
+        self.shell._do_ok_note("clean")
+        self.shell.refresh()
+        self.assertIsNotNone(self.row())
+
+    def test_not_for_every_run(self):
+        for more in (dict(ended="stopped"), dict(ended="help"), dict(whole=False), dict(route="eggs"), dict(route="hunt"), dict(ended="error")):
+            with self.subTest(more):
+                self.finish(**more)
+                self.assertEqual(([], None), (self.counted, self.row()))
+        self.enough = False
+        self.finish()
+        self.assertEqual((1, None), (len(self.counted), self.row()), "装不出一包，不问")
+        with patch.object(self.p.cloud, "ADDRESS", ""):
+            self.finish()
+        self.assertEqual((1, None), (len(self.counted), self.row()), "这一版没有这件事")
+
+    def test_answered_is_answered(self):
+        """三个随便哪个都算答过。记在电脑上，不跟着游戏号走。"""
+        from src.kibo import account
+        self.assertNotIn(Path(env.PREFS).name, account.MINE)
+        for text in ("不用了", "先看看传什么", "参加"):
+            with self.subTest(text):
+                self.window._kibo_mode.prefs.put(seen={})
+                self.shell.go("home")
+                self.finish()
+                self.tap(text)
+                self.assertIsNone(self.row())
+                self.assertIs(True, self.shell._seen().get("share"))
+                self.shell.go("home")
+                self.finish()
+                self.assertIsNone(self.row(), "换了哪个游戏号都不再问")
+                self.assertFalse(self.consent.ever("upload_found"), "点哪个都不等于点了头")
+                self.assertFalse(self.p.cloud.PATH.exists())
+        self.assertEqual([], self.sent)
+
+    def test_leads_to_the_whole_story(self):
+        for mode in ("advanced", "simple"):
+            for text, tick in (("先看看传什么", False), ("参加", True)):
+                with self.subTest(mode=mode, text=text):
+                    self.window._kibo_mode.choose(mode)
+                    self.window._kibo_mode.prefs.put(seen={})
+                    self.shell.go("home")
+                    self.finish()
+                    self.tap(text)
+                    self.assertEqual("stats", self.shell.bench.current)
+                    self.assertEqual(mode == "advanced", self.window._kibo_mode.advanced, "不替他换模式")
+                    block = self.shell.widgets["stats/share"]
+                    self.assertTrue(block.agree.isVisible() and block.area.isVisible())
+                    self.assertFalse(block.agree.isChecked())
+                    self.assertEqual(tick, block.agree.hasFocus())
+                    self.assertEqual(tick, block.step.isVisible(), "点了「参加」的，说清还没开始")
+
+    def test_tick_stays_in_sight(self):
+        """原文要等后台数好才有，那时这一块又长高一截：要打的勾和「开始参加」还得在眼前。"""
+        self.window.resize(1280, 820)
+        self.finish()
+        self.tap("参加")
+        block = self.shell.widgets["stats/share"]
+        end = time.monotonic() + 10
+        while not block.raw.toPlainText() and time.monotonic() < end:
+            self.shell.beat()
+            env.pump(.05)
+        for _ in range(3):
+            self.shell.beat()
+            env.pump(.1)
+        for one in (block.step, block.agree, block.join):
+            rect = QRect(one.mapTo(self.shell.bench, QPoint(0, 0)), one.size())
+            self.assertTrue(self.shell.bench.rect().contains(rect), f"「{one.text()}」在窗口外面：{rect}")
+
+    def test_said_where_to_find_it_later(self):
+        self.finish()
+        self.tap("不用了")
+        self.assertIn("「统计」", self.says()[-1])
+        self.assertNotIn("「进阶」", self.says()[-1])
+        self.window._kibo_mode.choose("simple")
+        self.shell.do(env.NS(do="share_no", arg=None))
+        self.assertIn("「进阶」", self.says()[-1])
+
+    def test_decided_on_the_page_itself(self):
+        """没理首页那句，自己去「统计」里答了的：那句收掉，以后也不问。"""
+        self.finish()
+        self.shell.do(env.NS(do="share_no", arg=True))
+        self.assertIsNone(self.row())
+        self.assertIs(True, self.shell._seen().get("share"))
+        self.window._kibo_mode.prefs.put(seen={})
+        self.finish()
+        self.assertIsNotNone(self.row())
+        self.consent.agree("upload_found")
+        self.shell.refresh()
+        self.assertIsNone(self.row())
+        self.consent.withdraw("upload_found")
+        self.finish()
+        self.assertIsNone(self.row())
+
+    def test_the_chart_opens_in_the_browser(self):
+        from src.ui.panels import shell as module
+        with patch.object(module.QDesktopServices, "openUrl", return_value=True) as go:
+            self.shell.do(env.NS(do="see_chart", arg=None))
+            self.assertEqual("https://stats.kacarl.com/", go.call_args.args[0].toString())
+            self.assertEqual([], self.says())
+            go.return_value = False
+            self.shell.do(env.NS(do="see_chart", arg=None))
+        self.assertIn("https://stats.kacarl.com/", self.says()[-1], "打不开就把网址告诉他")
+        self.assertEqual([], self.sent)
+
+    def test_what_was_sent_from_the_settings(self):
+        self.window._kibo_mode.choose("simple")
+        self.shell.do(env.NS(do="see_share", arg=None))
+        self.assertEqual("stats", self.shell.bench.current)
+        block = self.shell.widgets["stats/share"]
+        self.assertEqual("", block.view, "一天都没传过，没有可看的")
+        self.assertTrue(block.isVisible())
 
 
 class SmallWindows(Shelled):

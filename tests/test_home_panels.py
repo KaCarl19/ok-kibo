@@ -7,7 +7,7 @@ import shutil
 import time
 import types
 import unittest
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 from PySide6.QtCore import QEvent, QPoint, QRect, Qt
 from PySide6.QtGui import QAccessible, QFontDatabase, QKeyEvent
@@ -33,7 +33,7 @@ def cases() -> dict:
     made = {"first-1": facts(**NEW), "first-2": facts(**(NEW | dict(setup=frozenset({"where"}), where="back"))),
             "first-3 没打勾": facts(**third), "first-3 打了勾": facts(**(third | dict(risk=True))),
             "ready": facts(), "resume": facts(last=last()), "run": running(recent=("14:23", "dodge")),
-            "run-guess": running(height_from="guess", left_sure=False), "self": running(doing="dodge"),
+            "run-guess": running(height_from="guess", left_sure=False), "run-high": running(high="none", maps=("fls",), next=None, height_from="guess", recent=("14:23", "dodge")), "self": running(doing="dodge"),
             "count": facts(phase="count", count=5, where="desk"), "boot": facts(phase="boot", step="world", link="linking"),
             "waits": facts(phase="boot", link="linking", asks=max(ASKS, key=len)), "goto": running(flown="goto", going="唤雷遗迹传送点", pct=None, left=None, seg=None),
             "pause": running(phase="pause", keys_up=True), "found_stop": over("found", caught=caught, here=(4050., 4000.)),
@@ -51,22 +51,37 @@ def chores() -> dict:
             "chore-failed": facts(chore=Chore(1, "看一遍奇波仓库", ok=False, text="「看一遍奇波仓库」没做完，软件出了错，已经停下。"))}
 
 
+def trips() -> dict:
+    """新手头一趟，和用自己的桌面跑时的几屏。话都用最长的那种。"""
+    from src.ui.desk import Desk
+    shut = dict(where="desk", link="none", located=False, region=None)
+    second, third = NEW | dict(setup=frozenset({"where"})), NEW | dict(setup=frozenset({"where", "game"}))
+    three = NEW | dict(setup=frozenset({"where", "game", "risk"}), risk=True)
+    done = dict(found=0, carry=None, reached=(38, 40), missed=3, choice="新芽山谷")
+    return {"second-desk": facts(**(second | shut)), "second-look": facts(**(second | shut | dict(link="on"))), "second-seen": facts(**(second | dict(where="desk"))),
+            "third-desk": facts(**(third | dict(where="desk"))), "third-ticked": facts(**(third | dict(where="desk", risk=True, key_tried="F9"))),
+            "third-busy": facts(**(third | dict(where="desk", hotkey_ok=False))), "ready-new-desk": facts(**(three | dict(where="desk"))), "ready-new-back": facts(**(three | dict(where="back"))),
+            "open": facts(**shut), "open-looked": facts(looked=True, **shut), "open-new": facts(**(three | shut | dict(looked=True))), "open-resume": facts(last=last(), looked=True, **shut),
+            "open-new-world": facts(**(three | shut | dict(link="on", looking=True, lost_for=9))), "open-world": facts(**(shut | dict(link="on", looking=True, lost_for=9))), "open-count": facts(phase="count", count=5, **shut), "open-boot": facts(phase="boot", **shut),
+            "open-late": facts(ending="unopened", looked=True, **shut), "away": running(live="covered", where="desk"), "left": over("left", where="desk"),
+            "rates": facts(phase="boot", doing="rates", where="desk"), "rates-run": running(doing="rates", where="desk", recent=("14:23", "dodge")),
+            "done-teach": over("done", teach=True, today=2, reached=(3, 3), missed=0, carry=None), "done-found": over("done", today=2, reached=(3, 3), missed=0, carry=None),
+            "done-same": over("done", **(done | dict(today=3))), "done-none": over("done", **done), "done-other": over("done", **(done | dict(reached=(3, 3), done_today=frozenset({"xysg"})))),
+            "done-both": over("done", **(done | dict(choice="两图都跑", maps=("xysg", "fls")))), "open-by-hand": facts(ending="unopened", ending_text="无法启动游戏, 请手动打开游戏", looked=True, **shut),
+            "done-all": over("done", **(done | dict(reached=(3, 3), done_today=frozenset({"xysg", "fls"})))), "raw": over("help:other", excuse="前面有一扇门打不开，走不过去", where="desk"),
+            **{f"where-{refused}": facts(where="desk", desk=Desk(on=False, refused=refused)) for refused in ("admin", "no")}, "where-none": facts(where="desk", can_back=False)}
+
+
 def hunts() -> dict:
     """反复打一种奇波：正在打、停下来问、要人看一眼、收尾、打完、自己停的。话都用最长的那种。"""
     told = ("你按了停止。这次刷了 35 分钟，打了 41 只，抓到 0 只特殊奇波。档位没调回「灵之星流」，现在是「初之星溯」。请你在大地图左上角自己调回来；"
             "下次开刷我也记得原来是哪一档。")
-    yours = ("yours", "投了 3 张都没抓到。这只闪光异色奇波交给你，它在「演示的地方」往外约 120 米。处理完告诉我：", ("抓到了", "没抓到", "先不管它"))
+    yours = ("yours", "找到一只闪光异色奇波，软件停下来等你抓，不是出错。它在「演示的地方」往外约 120 米。走回去试了 3 回，用掉 5 张卡，都没抓到。处理完告诉我，我就接着打：", ("抓到了", "没抓到", "先不管它"))
     return {"hunt": hunting(), "hunt-asked": hunting(phase="ask", ask=SWEEP), "hunt-yours": hunting(phase="ask", ask=yours),
             "hunt-held": replace(hunting(phase="paused", held="有个窗口我不敢替你点，请你看一眼，处理好以后再点继续。"), phase="pause", keys_up=True),
             "hunt-closing": hunting(phase="clean", closing=True), "hunt-still": replace(hunting(phase="travel", closing=True), phase="stopping"),
             "hunt-keep": replace(hunting(ask=("keep", "那只闪光异色奇波还没处理。现在把档位调回「灵之星流」，它会不会消失没人试过。", ("先不调，我自己处理", "调回去")), closing=True), phase="stopping"),
             "hunt-over": over("done", flown="hunt", hunt=replace(HUNT, tier=""), told=told, carry=None), "hunt-stopped": over("stopped", flown="hunt", hunt=HUNT, told=told, carry=None)}
-
-
-def changes(count: int) -> tuple:
-    """和默认不一样的几项。"""
-    from src.ui.panels.p_auto import Change
-    return tuple(Change(f"第 {i} 样", f"改成这样的 {i}", f"本来的 {i}", f"control-{i}") for i in range(1, count + 1))
 
 
 def clipped(widget) -> list:
@@ -146,10 +161,10 @@ class Fits(Board):
         self.panel = self.put(StartPanel(), 604, 536)
 
     def test_every_case_fits_with_one_alert(self):
-        self.assertEqual(66, len(cases()))
+        self.assertEqual(67, len(cases()))
         for wide in (604, 571):
             self.panel.setGeometry(0, 0, wide, 536)
-            for name, f in (cases() | chores() | hunts()).items():
+            for name, f in (cases() | chores() | hunts() | trips()).items():
                 with self.subTest(name, wide=wide):
                     panel = self.feed(self.panel, f)
                     self.assertEqual(0, panel.area.verticalScrollBar().maximum(), "要滚才看得完")
@@ -159,14 +174,14 @@ class Fits(Board):
 
     def test_what_it_says_when_the_background_game_did_not_open_fits(self):
         """这几句是原话照摆的，比写好的那几步长：最窄的一栏里字也不能切掉。"""
-        from src.kibo.game_launcher import DESK_SIGN_IN, HERE, NOT_OPENED, UPDATE_FIRST
+        from src.kibo.game_launcher import DESK_LATE, DESK_SIGN_IN, DESK_UNSURE, HERE, NOT_OPENED, UPDATE_FIRST
         from src.kibo.plain_words import classify
         from src.ui import ok_patches
         said = {**HERE, **NOT_OPENED, "updating": UPDATE_FIRST, **{name: getattr(ok_patches, name) for name in (
-            "_SESSION_WAIT", "_SESSION_STALE", "_SESSION_MUTE", "_SESSION_CHANGED", "_SESSION_PERMISSION")}}
+            "_SESSION_WAIT", "_SESSION_LATE", "_SESSION_UNSURE", "_SESSION_MUTE", "_SESSION_CHANGED", "_SESSION_PERMISSION")}}
         del said["maybe_here"]                              # 只弹一句，不停下来
         made = {name: over(f"help:{classify(text)}", ending_text=text, maps=(), seg=None, carry=None, found=0) for name, text in said.items()}
-        made["waits"] = facts(phase="boot", asks=DESK_SIGN_IN)
+        made |= {f"waits-{i}": facts(phase="boot", asks=asks) for i, asks in enumerate((DESK_SIGN_IN, DESK_LATE, DESK_UNSURE))}
         for size in ((604, 536), (571, 536), (408, 452)):
             self.panel.setGeometry(0, 0, *size)
             for name, f in made.items():
@@ -175,10 +190,16 @@ class Fits(Board):
                     self.assertEqual([], clipped(panel))
                     self.assertTrue(inside(panel, panel.go))
 
+    def test_flying_high_is_written_there(self):
+        panel = self.feed(self.panel, running(high="off"))
+        self.assertTrue(panel.high.isVisible())
+        self.assertIn("贴着地面飞", panel.high.text())
+        self.assertFalse(self.feed(self.panel, running()).high.isVisible())
+
     def test_narrowest_column_still_shows_the_big_button_whole(self):
         """最窄的一栏可以滚，但大按钮一直在，字一个都不切。"""
         self.panel.setGeometry(0, 0, 408, 452)              # 最窄 420，这一栏要滚的时候再让出 12 给滚动条
-        for name, f in (cases() | chores()).items():
+        for name, f in (cases() | chores() | trips()).items():
             with self.subTest(name):
                 panel = self.feed(self.panel, f)
                 self.assertEqual([], clipped(panel))
@@ -188,7 +209,7 @@ class Fits(Board):
     def test_shrunk_to_a_strip(self):
         """拿出去缩到最小，只留说什么、跑到哪、大按钮。"""
         self.panel.setGeometry(0, 0, 290, 150)
-        for name, f in cases().items():
+        for name, f in (cases() | trips()).items():
             with self.subTest(name):
                 panel = self.feed(self.panel, f)
                 self.assertFalse(panel.full.isVisible())
@@ -237,24 +258,10 @@ class Fits(Board):
         self.assertEqual(("pack", False), self.did()[-1])
         self.assertTrue(panel.steps.isVisible(), "答完回到三步")
 
-    def test_changed_settings_fit_too(self):
-        """改过进阶设置的，小字下面多一行，1280×720 有一条提醒时照样不用滚。"""
-        for wide in (604, 571):
-            self.panel.setGeometry(0, 0, wide, 536)
-            for name in ("ready", "resume"):
-                for more in (dict(changed=changes(1)), dict(changed=changes(9)), dict(undo=True)):
-                    with self.subTest(name, wide=wide, **more):
-                        panel = self.feed(self.panel, cases()[name], **more)
-                        self.assertTrue(inside(panel, panel.diff) and inside(panel, panel.go))
-                        self.assertEqual(0, panel.area.verticalScrollBar().maximum(), "要滚才看得完")
-                        self.assertEqual([], clipped(panel))
-        self.feed(self.panel, running(), changed=changes(2))
-        self.assertFalse(self.panel.diff.isVisible(), "跑起来就收着，这时候看它没用")
-
     def test_no_shop_talk(self):
         """简易里不许有行话。这些情况里出现过的每一句都查一遍。"""
         said = set()
-        for f in (cases() | chores()).values():
+        for f in (cases() | chores() | trips()).values():
             said |= set(words(self.feed(self.panel, f)))
         self.assertGreater(len(said), 100)
         self.assertEqual({}, {text: word for text in said for word in JARGON if word in text})
@@ -289,12 +296,67 @@ class Buttons(Board):
         self.assertEqual(("stop", "back", [True, False, False]), (panel.found.current_key(), panel.where.current_key(), [one.isChecked() for one in panel.maps]))
         space(panel.maps[1])
         space(panel.found.item("go"))
-        space(panel.where.item("desk"))
+        space(panel.where.card["desk"])
+        self.assertTrue(panel.where.card["desk"].isChecked())
         self.assertEqual([("pick_map", "弗利斯城邦"), ("set_found", "go"), ("set_where", "desk")], self.did())
         self.feed(panel, ready)
         self.assertEqual(("stop", "back", [True, False, False]), (panel.found.current_key(), panel.where.current_key(), [one.isChecked() for one in panel.maps]))
-        self.feed(panel, facts(can_back=False))
-        self.assertFalse(panel.where_row.isVisible(), "这台电脑开不了后台桌面，就不问在哪里跑")
+        self.assertEqual([False, True], [panel.where.card[key].isChecked() for key in ("desk", "back")])
+
+    def test_where_to_run_is_two_cards(self):
+        """「在哪里跑」和「跑哪张图」一个样子，摆在它下面：选着的亮起来、打勾，读屏念得出选没选，键盘走得到；开不了后台的那张灰着写为什么。"""
+        from src.ui.desk import Desk
+        from src.ui.panels.p_home import StartPanel
+        panel = self.feed(self.put(StartPanel(), 604, 536), facts())
+        desk, back = panel.where.card["desk"], panel.where.card["back"]
+        self.assertEqual((["用我现在的桌面", "别碰鼠标键盘。作者还没这样跑完过一趟"], ["在后台跑", "你可以接着用电脑，头一次要弄几分钟"]), (words(desk), words(back)))
+        at = lambda widget: widget.mapTo(panel, QPoint(0, 0)).y()
+        self.assertLess(at(panel.maps[0]), at(desk))
+        self.assertLess(at(desk), at(panel.found_row))
+        self.assertGreater(desk.height(), 50)
+        self.assertEqual([(False, False, "没选"), (True, True, "选着的")], [(one.property("lit"), one.tick.isVisible(), one.accessibleName().rpartition("，")[2]) for one in (desk, back)])
+        self.assertTrue(back.accessibleName().startswith("在哪里跑：在后台跑"))
+        for one in (desk, back):
+            self.assertTrue(one.focusPolicy() & Qt.FocusPolicy.TabFocus)
+            self.assertEqual(QAccessible.Role.CheckBox, QAccessible.queryAccessibleInterface(one).role())
+        for f, said, able, do in ((facts(where="desk", can_back=False), "这台电脑开不了，用自己的桌面一样能跑图", False, None),
+                                  (facts(where="desk", desk=Desk(on=False, refused="no")), "Windows 没让打开，可能是家庭版", False, None),
+                                  (facts(where="desk", desk=Desk(on=False, refused="admin")), "要用管理员身份才打得开，点这里重开软件", True, "restart_admin")):
+            with self.subTest(said):
+                self.asked.clear()
+                self.feed(panel, f)
+                self.assertEqual((said, able), (words(back)[1], back.isEnabled()))
+                self.assertTrue(desk.isEnabled() and desk.property("lit"))
+                if back.isEnabled():                    # 灰着的那张，真人点不动
+                    back.clicked.emit()
+                self.assertEqual([(do, None)] if do else [], self.did())
+        self.feed(panel, running())
+        self.assertTrue(inside(panel, desk) and inside(panel, back), "跑着的时候也看得到用的是哪一种")
+
+    def test_the_picture_and_the_key(self):
+        from src.ui.panels.p_home import PICTURE, StartPanel
+        self.assertNotIn("<text", PICTURE.read_text(encoding="utf-8"), "字都转成了曲线，哪台电脑上都一个样")
+        panel = self.feed(self.put(StartPanel(), 604, 536), trips()["second-desk"])
+        panel.show_picture.clicked.emit()
+        settle()
+        self.assertTrue(panel.picture.isVisible() and panel.picture.findChild(QWidget) is not None)
+        self.assertTrue(panel.window().rect().contains(panel.picture.geometry()))
+        panel.picture.close_popover()
+        third = trips()["third-desk"]
+        self.feed(panel, third)
+        self.assertEqual((True, False, False), (panel.key_ask.isVisible(), panel.key_none.isVisible(), panel.key_set.isVisible()))
+        panel.key_ask.clicked.emit()
+        settle()
+        self.assertTrue(panel.key_none.isVisible())
+        self.feed(panel, trips()["third-ticked"])
+        self.assertEqual((False, False), (panel.key_ask.isVisible(), panel.key_none.isVisible()))
+        self.assertIn("做好了", panel.key_tick.accessibleName())
+        self.feed(panel, trips()["third-busy"])
+        panel.key_set.clicked.emit()
+        self.assertEqual([("pick_hotkey", None)], self.did())
+        self.feed(panel, over("help:lost", where="desk"))
+        panel.extra.clicked.emit()
+        self.assertEqual(("see_guide", "game"), self.did()[-1])
 
     def test_a_new_question_has_new_buttons(self):
         """反复打奇波的先后问两件事，选项写的一样：点下去答的是现在这一问。刚换上来的那一下不算，免得手正要点别的，替他选了。"""
@@ -323,50 +385,6 @@ class Buttons(Board):
                     QApplication.sendEvent(panel.go, QKeyEvent(kind, key, Qt.KeyboardModifier.NoModifier))
                 QApplication.sendEvent(panel.go, QKeyEvent(QEvent.Type.KeyPress, key, Qt.KeyboardModifier.NoModifier, "", True))
         self.assertEqual([("start_run", None)] * 3, self.did())
-
-    def test_what_was_changed_can_be_seen_and_put_back(self):
-        """「看看」列出改过哪几项，能一项一项改回；「改回默认」一下全改回。改完给「撤销」。"""
-        from src.ui.panels.p_home import StartPanel
-        panel, some = self.put(StartPanel(), 604, 536), changes(2)
-        self.feed(panel, facts(), changed=some)
-        self.assertIn("有 2 项和默认不一样", words(panel))
-        panel.see.clicked.emit()
-        settle()
-        said = words(panel)
-        for line in ("第 1 样", "第 2 样", "现在：改成这样的 1。默认：本来的 1"):
-            self.assertIn(line, said)
-        self.assertFalse(panel.basics.isVisible(), "点开清单，下面那些先让开")
-        self.assertTrue(panel.go.isVisible())
-        self.assertEqual([], clipped(panel))
-        panel.changes.rows[1].button.clicked.emit()
-        self.assertEqual([("reset_plan", (some[1].control,))], self.did())
-        self.feed(panel, facts(), changed=some[:1])
-        self.assertEqual(1, len(panel.changes.rows))
-        panel.changes.no.clicked.emit()
-        settle()
-        self.assertTrue(panel.basics.isVisible() and not panel.changes.isVisible())
-        panel.reset.clicked.emit()
-        self.assertEqual(("reset_plan", (some[0].control,)), self.did()[-1])
-        self.feed(panel, facts(), undo=True)
-        self.assertIn("改回默认了。", words(panel))
-        panel.undo.clicked.emit()
-        self.assertEqual(("undo_plan", None), self.did()[-1])
-        self.feed(panel, facts())
-        self.assertFalse(panel.diff.isVisible())
-
-    def test_list_of_changes_closes_itself_when_empty(self):
-        from src.ui.panels.p_home import StartPanel
-        panel = self.put(StartPanel(), 604, 536)
-        self.feed(panel, facts(), changed=changes(1))
-        panel.see.clicked.emit()
-        self.feed(panel, facts(), undo=True)
-        self.assertTrue(panel.basics.isVisible() and not panel.changes.isVisible())
-        self.feed(panel, facts(), changed=changes(1))
-        self.assertFalse(panel.changes.isVisible(), "收起来了就不自己再弹出来")
-        panel.see.clicked.emit()
-        self.feed(panel, running())
-        self.feed(panel, facts(), changed=changes(1))
-        self.assertTrue(panel.basics.isVisible() and not panel.changes.isVisible())
 
     def test_everything_has_a_name(self):
         """读屏软件和自动化要叫得出每个按钮。"""
@@ -401,6 +419,8 @@ class Small(Board):
         self.feed(panel, facts(fresh=(Found("k3", "xysg", 4103., 4090., NOW),)), today=some, doubted=1)
         self.assertEqual(("2 只", "可能看错的 1 只"), (panel.count.text(), panel.doubted.text()))       # 看错了的不算数，也不占地方
         self.assertEqual(["k3", "k2"], [one.id for one in panel.list.rows.rows])
+        self.assertEqual("13 小时后换新的一批", panel.since.text())
+        self.assertIn("13 小时 28 分", panel.since.toolTip())
         self.assertEqual({"k3"}, panel.list.itemDelegate().fresh)
         panel.list.clicked.emit(panel.list.rows.index(1, 0))
         panel.doubted.clicked.emit()
@@ -415,6 +435,13 @@ class Small(Board):
         self.assertEqual(("see_likely", None), self.did()[-1])
         self.feed(panel, facts(likely=2), today=some, doubted=1)
         self.assertEqual((False, True), (panel.likely.isVisible(), panel.doubted.isVisible()), "简易里不提没看清的，软件自己会去看；可能看错的照样写")
+        self.asked.clear()
+        for width in (460, 300):                                 # 标过的照样算只数，另写还在几只。最窄的一栏也写得下
+            panel.setGeometry(0, 0, width, 340)
+            self.feed(panel, facts(), today=(*(self.find(i) for i in range(12)), self.find(12, caught="caught")))
+            self.assertEqual(("13 只", "还在 12 只，13 小时后换新"), (panel.count.text(), panel.since.text()))
+            self.assertEqual([], clipped(panel))
+            self.assertTrue(inside(panel, panel.since))
 
     def test_last(self):
         """上一趟怎样，一眼看到。飞的是自己画的线，它的第几段和整张图对不上，不写。"""
@@ -444,7 +471,8 @@ class Small(Board):
         from src.ui.panels.p_home import WatchPanel
         from src.ui.ui_state import Watching
         panel = self.put(WatchPanel(), 460, 90)
-        for f, on, able, said in ((facts(), False, True, "你自己玩，软件只看画面。见到特殊奇波就记下来，不碰鼠标键盘。"),
+        for f, on, able, said in ((facts(), False, True, "软件只看后台桌面里的那个游戏，不碰鼠标键盘。你在自己桌面上玩的，它看不到。"),
+                                  (facts(where="desk"), False, True, "你自己玩，软件只看你现在桌面上的游戏。见到特殊奇波就记下来，不碰鼠标键盘。"),
                                   (facts(watch=Watching(True, NOW)), True, True, "正在盯着，14:32 开始的。"),
                                   (facts(watch=Watching(True, NOW, "blind")), True, True, "看不到游戏，先别盖住它。"),
                                   (facts(watch=Watching(True, NOW, "blind"), link="none"), True, True, "还没看到游戏。打开游戏，软件会自己接着看。"),
@@ -501,7 +529,9 @@ class Home(Shelled):
         self.tick()
 
     def set_up(self):
-        """三步都走过了，用的是后台桌面。"""
+        """三步都走过了，用的是后台桌面，游戏里的三样也自己对过了。"""
+        from src.kibo import tested
+        tested.notes().check("")
         self.task.config[RISK] = True
         self.shell._setup(where="back", game=True, risk=True)
         self.tick()
@@ -523,9 +553,9 @@ class FirstTime(Home):
     def test_four_presses_on_my_own_desktop(self):
         panel, title = self.start, lambda: self.start.title.text()
         self.assertEqual("还差 3 步就能用", self.shell.strip.text.full)
-        self.assertEqual(["在后台跑，不打扰我", "用我现在的桌面", "我自己玩，只帮我盯着"], [one.name.text() for one in panel.option_buttons])
+        self.assertEqual(["用我现在的桌面", "在后台跑", "我自己玩，只帮我盯着"], [one.name.text() for one in panel.option_buttons])
         self.assertFalse(panel.go.isVisible())
-        self.tap(panel.option_buttons[1])                        # 第 1 下
+        self.tap(panel.option_buttons[0])                        # 第 1 下
         self.assertEqual(("WGC", "去游戏里弄好两样"), (self.env.devices.capture, title()))
         self.tap(panel.go)                                       # 第 2 下：都弄好了，下一步
         self.assertEqual(("看清风险，打个勾", "先看清上面的风险，打个勾"), (title(), panel.go.text()))
@@ -653,6 +683,68 @@ class Starting(Home):
         self.assertFalse(any("段" in text for text in words(self.start)), words(self.start))
         self.assertEqual("再跑一趟", self.start.go.text())
 
+    def test_first_trip_on_my_own_desktop(self):
+        """新手用自己的桌面，从第 2 步走到准备好：认位置替他开一次，看一眼只找窗口，试按停止键记下来，一样都没有替他开始。"""
+        from src.kibo.map_service import MapService
+        self.shell.state.index.ran_before = False
+        self.env.devices.capture, window = "WGC", self.env.devices.hwnd_window
+        self.task.config[RISK], window.exists = False, False
+        self.shell.prefs.put(setup={"where": "desk"})
+        with patch.object(MapService, "ensure_running") as locate, patch.object(MapService, "stop", create=True) as shut:
+            self.tick()
+            self.assertIn("还没看到游戏", self.start.game_seen.text())
+            locate.assert_not_called()
+            window.exists = True
+            for _ in range(2):
+                self.tick()
+                self.shell.beat()
+            locate.assert_called_once_with(timeout=0)
+            self.tap(self.start.go)                              # 都弄好了，下一步
+            self.assertTrue(self.start.key_box.isVisible())
+            self.task.enabled = self.task.running = True
+            self.tick()
+            self.window.run_bar.toggle_requested.emit()          # 有事在做的时候按，是真的要停
+            settle()
+            self.assertNotIn("key", self.shell.prefs.data["setup"])
+            self.task.enabled = self.task.running = False
+            self.shell.state.tracker.trip = None
+            self.tick()
+            self.window.run_bar.toggle_requested.emit()
+            settle()
+            self.assertEqual(self.shell.state.facts.hotkey, self.shell.prefs.data["setup"]["key"], "记的是哪一个键")
+            self.assertIn("按到了，停止键就是", " ".join(words(self.start)))
+            self.shell.prefs.put(setup={**self.shell.prefs.data["setup"], "risk": True})
+            self.task.config[RISK] = True
+            window.exists = False
+            self.tick()
+            self.assertEqual("我打开了，看一眼", self.start.go.text())
+            with patch.object(self.env.devices, "refresh", create=True) as look, patch("src.ui.panels.shell.LOOKED_MS", 1):
+                self.tap(self.start.go)
+                env.pump(.05)
+                self.tick()
+            look.assert_called_once_with()
+            self.assertEqual("直接开始", self.start.second.text())
+            window.exists = True
+            self.tick()
+            self.shell.beat()
+            self.assertEqual(("ready", "start_run"), (self.shell.state.view.id, self.start.go.press.do))
+            locate.assert_called_once_with(timeout=0)
+            shut.assert_not_called()
+        self.assertEqual([], self.started)
+
+    def test_done_leads_on(self):
+        """跑完了：换一张图只换不开始；看今天的去「发现」；再看一遍设置去帮助页那一页。"""
+        self.shell.do(types.SimpleNamespace(do="pick_map", arg="新芽山谷"))
+        self.shell.do(types.SimpleNamespace(do="pick_map", arg="弗利斯城邦"))
+        self.assertEqual("弗利斯城邦", self.task.config[MAP])
+        self.shell.do(types.SimpleNamespace(do="see_today", arg=None))
+        self.assertEqual("found", self.shell.bench.current)
+        self.shell.do(types.SimpleNamespace(do="see_guide", arg="game"))
+        self.assertEqual("help", self.shell.bench.current)
+        settle()
+        self.assertIn("空中骑乘快捷操作", " ".join(words(self.shell.widgets["help/guide"])))
+        self.assertEqual([], self.started)
+
     def test_picking_a_map_or_a_place(self):
         self.flown()
         self.start.maps[1].clicked.emit()                        # 弗利斯城邦
@@ -661,12 +753,37 @@ class Starting(Home):
         self.assertEqual("开始跑图", self.start.go.text(), "换了一张图，上次停在哪就对不上了")
         space(self.start.found.item("stop"))
         self.assertEqual("记录并停止", self.task.config[FOUND])
-        space(self.start.where.item("desk"))
+        space(self.start.where.card["desk"])
         self.assertEqual("WGC", self.env.devices.capture)
         self.task.enabled = True
-        self.shell.do(types.SimpleNamespace(do="set_where", arg="back"))
+        self.tick()
+        space(self.start.where.card["back"])
+        self.tick()
         self.assertEqual("WGC", self.env.devices.capture, "正在跑，换不了")
+        self.assertEqual([True, False], [self.start.where.card[key].isChecked() for key in ("desk", "back")], "没换成，勾要弹回去")
         self.assertIn("先停下正在做的事才能换", self.says())
+
+    def test_running_never_restarts_the_app(self):
+        """「在后台跑」要管理员的那张卡点下去是重开软件：正在跑的时候只说一句，不能把这一趟弄没。"""
+        from src.kibo import child_apps
+        from src.ui.desk import Desk
+        again = self.enterContext(patch("src.ui.panels.shell.communicate")).restart_admin.emit          # 真的发出去，框架会弹框等人点
+        self.flown()
+        self.env.devices.capture = "WGC"
+        with patch.object(child_apps, "refused", "admin"):
+            self.task.enabled = True
+            self.now(where="desk", desk=Desk(on=False, refused="admin"), **self.RUN)
+            card = self.start.where.card["back"]
+            self.assertIn("要用管理员身份", card.toolTip())
+            space(card)
+            settle()
+            again.assert_not_called()
+            self.assertIn("先停下正在做的事才能换", self.says())
+            self.task.enabled = False
+            self.now(where="desk", desk=Desk(on=False, refused="admin"))
+            space(card)
+            settle()
+            again.assert_called_once_with()
 
     def test_the_other_desktop_is_switched_on_or_says_why_not(self):
         """选「在后台跑」那一下就让 Windows 准许开后台桌面；开不了当场说，留在原来的选择。"""
@@ -741,7 +858,7 @@ class SignedOut(Home):
         self.tap(self.start.go)
         self.assertEqual([], self.started)
         self.sees("想让软件在哪里跑？")
-        self.tap(self.start.option_buttons[0])
+        self.tap(self.start.option_buttons[1])
         self.sees("去游戏里弄好两样", "都弄好了，下一步")
         self.tap(self.start.go)
         self.sees("看清风险，打个勾", "先看清上面的风险，打个勾")
@@ -943,7 +1060,13 @@ class Sizes(Home):
         return self.shell.bench
 
     def test_1280_with_an_alert_needs_no_scrolling(self):
-        """规格「怎么算做好」第 3 条：有没有事要处理、能不能开始或跑到哪、停止、今天几只、离地多少、上一趟怎样。"""
+        """规格「怎么算做好」第 3 条：有没有事要处理、能不能开始或跑到哪、停止、今天几只、离地多少、上一趟怎样。捡宝箱开通以后，每天刷新那一块是两行，也一样。"""
+        from src.kibo import chest_book
+        for ready in (False, True):
+            with patch.object(chest_book, "READY", ready):
+                self.no_scrolling()
+
+    def no_scrolling(self):
         self.shell.state.index.append(last(ended="done", missed=0))
         for mode in ("simple", "advanced"):
             self.window._kibo_mode.choose(mode)
@@ -951,7 +1074,7 @@ class Sizes(Home):
             for f in ({}, self.RUN | dict(height=28, height_from="terrain", found=2)):
                 bench = self.lay(1280, 720, fresh=self.finds(1), last=last(ended="done", missed=0), **f)
                 panels = {key: self.shell.widgets[f"home/{key}"] for key in ("start", "today", "last", "watch")}
-                self.assertEqual([["start"], ["today", "last", "watch"]], bench.shape)
+                self.assertEqual([["start"], ["today", "daily_home", "last", "watch"]], bench.shape)
                 self.assertEqual([0, 0], [column.over for column in bench.columns])
                 self.assertEqual(1, len(self.shell.stack.rows))
                 seen = [self.shell.stack.rows[0], self.shell.strip.say, panels["start"].title, panels["start"].go, panels["today"].count, panels["last"].words,
@@ -970,7 +1093,7 @@ class Sizes(Home):
         today = self.shell.widgets["home/today"]
         with patch.object(self.shell, "_today", lambda: (some, frozenset())), patch.object(self.shell, "_eggs_known", lambda: (("xysg", 24), ("fls", 13))), \
                 patch.object(self.shell, "_places_words", lambda: "新芽山谷：会刷新奇波的 962 个地方，看过 956 个，还差 6 个。"):
-            for mode, size, tip in (("simple", (700, 900), False), ("advanced", (1000, 560), False), ("simple", (1280, 720), True)):
+            for mode, size, tip in (("simple", (700, 900), False), ("advanced", (1000, 560), False), ("simple", (1280, 720), False), ("simple", (1280, 800), True)):      # 捡宝箱开通以后「每天刷新」多一行，720 高的放不下那句提示了
                 self.window._kibo_mode.choose(mode)
                 self.shell.notes.clear()
                 self.lay(*size)
@@ -980,10 +1103,10 @@ class Sizes(Home):
                     self.assertEqual([], clipped(today))
 
     def test_what_goes_where(self):
-        for (width, height), shape in {(700, 900): [["start", "today", "last", "watch"]], (1280, 720): [["start"], ["today", "last", "watch"]],
-                                       (1707, 830): [["start"], ["today", "last", "watch"], ["map"]],
-                                       (1920, 1040): [["start", "last", "watch"], ["today"], ["map"]],
-                                       (2560, 1300): [["start", "today", "last", "watch"], ["map"]]}.items():
+        for (width, height), shape in {(700, 900): [["start", "today", "daily_home", "last", "watch"]], (1280, 720): [["start"], ["today", "daily_home", "last", "watch"]],
+                                       (1707, 830): [["start"], ["today", "daily_home", "last", "watch"], ["map"]],
+                                       (1920, 1040): [["start", "daily_home", "last", "watch"], ["today"], ["map"]],
+                                       (2560, 1300): [["start", "today", "daily_home", "last", "watch"], ["map"]]}.items():
             with self.subTest(width):
                 bench = self.lay(width, height)
                 self.assertEqual(shape, bench.shape)
@@ -996,14 +1119,24 @@ class Sizes(Home):
         self.shell.go("map")
         self.assertFalse(page.vBoxLayout.contentsMargins().isNull())
 
+    def test_catching_on_the_way_stays_hidden(self):
+        """跑图路上去抓没在游戏里试过：首页没有那一项，自动跑图页没有那一块，任务也不带。"""
+        from src.kibo import catch_skips
+        from src.tasks.KiboRouteTask import KiboRouteTask
+        from src.ui.panels import registry
+        self.assertFalse(catch_skips.READY)
+        self.assertNotIn("catchset", registry.PANELS)
+        self.assertNotIn("去抓", "".join(words(self.shell.widgets["home/start"])))
+        self.assertIsNone(KiboRouteTask._catcher_for(Mock(config={"路线来源": SOURCE, "发现后": "记录并去抓"}), None, None, None, None, ("xysg",), ""))
+
     def test_every_page_has_its_own_copy(self):
         """轻的每一页各造一份：把首页那份拿出去，别的页的还在。大地图全软件一份。"""
         from src.ui.panels import registry
         bench = self.shell.bench
         self.assertEqual(("home/today", "found/one", "map"), (bench.slot("today", "home"), bench.slot("one", "found"), bench.slot("map", "home")))
-        self.assertEqual({"start", "today", "todo", "last", "watch", "plan", "bag", "team", "boxes", "homework", "myai", "aicost",
-                          "aisent", "gateway", "nods", "history", "one", "runs", "disk", "routeset", "habits", "calib", "tally", "share", "guide", "keys", "trouble", "check",
-                          "look", "hotkey", "notify", "consent", "software", "about"}, {key for key, panel in registry.PANELS.items() if not panel.one})
+        self.assertEqual({"start", "today", "daily_home", "todo", "last", "watch", "plan", "bag", "team", "finder", "boxes", "homework", "myai", "aicost",
+                          "aisent", "gateway", "nods", "history", "one", "runs", "disk", "routeset", "habits", "calib", "tally", "share", "guide", "more", "newbie", "keys", "trouble", "check",
+                          "look", "hotkey", "notify", "consent", "software", "about", *registry.CATCHING}, {key for key, panel in registry.PANELS.items() if not panel.one})
         pages = dict(registry.PAGES)
         pages["found"] = registry.PageSpec("found", "nav.found", "star", ((1, ("today", "one")),))
         self.task.config, self.task.default_config = {}, {}      # 框架的任务页造表单时不认普通字典里的设置
@@ -1093,8 +1226,7 @@ class TwoCopies(Home):
 
 
 class Changed(Home):
-    """改过自动跑图的设置，首页写着有几项和默认不一样。默认值从真的跑图任务上取。"""
-    LOW, KEY = "贴地 30 米（试验）", "前进键"
+    """改过自动跑图的设置。默认值从真的跑图任务上取。首页怎么说在 test_tested_panel.py。"""
 
     def setUp(self):
         from src.tasks.KiboRouteTask import KiboRouteTask
@@ -1103,24 +1235,6 @@ class Changed(Home):
         self.task.default_config = real
         self.task.config.update(real)
         self.set_up()
-
-    def test_seen_and_put_back_from_the_front_page(self):
-        self.assertFalse(self.start.diff.isVisible())
-        self.task.config.update({self.LOW: False, self.KEY: "e"})
-        self.tick()
-        self.assertIn("有 2 项和默认不一样", words(self.start))
-        self.tap(self.start.see)
-        self.assertIn("往前走 E，换角色 1、2、3", " ".join(words(self.start)))
-        self.tap(self.start.changes.rows[0].button)              # 飞多高
-        self.assertEqual((True, "e"), (self.task.config[self.LOW], self.task.config[self.KEY]))
-        self.assertIn("有 1 项和默认不一样", words(self.start))
-        self.tap(self.start.changes.no)
-        self.tap(self.start.reset)
-        self.assertEqual("w", self.task.config[self.KEY])
-        self.assertIn("改回默认了。", words(self.start))
-        self.assertIs(True, self.task.config[RISK], "同意过的事不动")
-        self.tap(self.start.undo)
-        self.assertEqual("e", self.task.config[self.KEY])
 
     def test_the_map_picked_here_is_not_taken_for_a_borrowed_one(self):
         """AI 借着跑别的图、刚停下还没还的那一会儿，人正好选了同一张：是他选的，不能被当成借来的换掉。"""
@@ -1314,7 +1428,7 @@ class Beat(Home):
         with patch.object(type(self.start), "fill") as start, patch.object(type(self.shell.widgets["home/today"]), "fill") as today:
             for _ in range(3):
                 self.shell.beat()
-        self.assertEqual((4, 0, 0), (len(bodies), start.call_count, today.call_count))
+        self.assertEqual((5, 0, 0), (len(bodies), start.call_count, today.call_count))
 
 
 if __name__ == "__main__":

@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 import shutil
+import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
@@ -16,7 +17,8 @@ load_tests = env.own_process(__name__)
 RISK, TURN_ONLY, TURN = "我已了解键鼠模拟的封号风险", "仅校准转向", "转向灵敏度(像素/度)"
 SOURCE, FILE, LAPS, RECORDING, MINUTES = "路线来源", "路线文件", "循环次数", "录制文件", "规划最长(分钟)"
 FOLLOW, LIFT, LOW, CRUISE = "贴地 30 米（试验）", "地形提前爬升", "贴地离地高度(米)", "巡航离地高度(米)"
-FILL, MOUNT, MONTH, FRAMES = "跑完后补飞(分钟)", "使用坐骑格", "自动关闭每日月卡画面", "跑图录像(供分析)"
+FILL, MOUNT, MONTH, FRAMES = "跑完后补飞(分钟)", "使用坐骑格", "自动关掉每日月卡和奖励画面", "跑图录像(供分析)"
+RIDE, HOLD, HOP, WALK = "骑乘方式", "长按空格", "连续跳跃", "不骑乘"
 BOOT, GO_KEY, SWAP_KEYS = "自动启动并进入大世界", "前进键", "切人键"
 AVOID = ("启用避障", "画面预判撞墙", "地势提示(试验)", "智能三维落点校验", "智能三维脱困选路", "贴地时绕开山体")
 FULL, MINE, REPLAY, AUTO = "整图全覆盖", "路线文件", "回放我的录制", "自动规划未扫奇波"
@@ -28,6 +30,7 @@ class AutoPanels(Panels):
     def setUp(self):
         super().setUp()
         from ok.util.config import Config
+        from src.kibo import tested
         from src.tasks.KiboRouteTask import KiboRouteTask
         from src.ui import actions
         from src.ui.panels import p_auto
@@ -41,7 +44,7 @@ class AutoPanels(Panels):
         self.addCleanup(lambda: setattr(og, "main_window", None))
         self.enterContext(patch.object(actions, "before_start", []))
         self.enterContext(patch.object(actions, "run_index", lambda: self.index))
-        self.index = env.NS(last=lambda: None, folder_since=lambda _at: "", root=Path("user_data/runs"))
+        self.index = env.NS(last=lambda: None, recent=lambda _count: (), folder_since=lambda _at: "", root=Path("user_data/runs"))
         self.data = Path("user_data")
         only_in_the_sandbox()
         for name in ("routes", "recorded_routes", "runs"):
@@ -50,6 +53,7 @@ class AutoPanels(Panels):
         (self.data / "patrol.json").unlink(missing_ok=True)
         self.enterContext(patch.object(p_auto, "terrain_missing", lambda: ()))
         p_auto._plan = p_auto._watch = None
+        tested.notes().check("")                       # 游戏里的三样自己对过了
 
     def tick(self):
         """外壳的那一个定时器走一拍。"""
@@ -221,6 +225,38 @@ class RouteTests(AutoPanels):
         self.assertIn("现在用的是开发者选项里的试验路线。在这里选一条就换掉它。", texts_in(body))
         self.assertEqual("自主网格", self.config(SOURCE)[0])
 
+    def test_a_planned_route_says_it_only_covers_part(self):
+        """排 60 分钟也去不全（离线量过），不写明的话，没去的地方看着像扫不到。"""
+        body = self.show("routeset")
+        body.route[AUTO].clicked.emit()
+        env.pump()
+        self.assertEqual(20, body.minutes.value())
+        self.assertTrue(body.minutes_line.isVisible())
+        self.assertIn("这次最多排 20 分钟，只去得了一部分地方。想整张图都去，选「默认路线」。", texts_in(body))
+        body.minutes.valueChanged.emit(45)
+        env.pump()
+        self.assertIn("这次最多排 45 分钟，只去得了一部分地方。想整张图都去，选「默认路线」。", texts_in(body))
+        body.route[FULL].clicked.emit()
+        env.pump()
+        self.assertFalse(body.minutes_line.isVisible())
+        self.assertFalse(body.plan_laps_line.isVisible())
+
+    def test_a_planned_route_shows_how_many_laps(self):
+        """「跑几遍」软件规划的也照做。以前给画的线选过 3 遍的，会飞 3 个 20 分钟，不能藏着不说。"""
+        self.task.config[LAPS] = 3
+        body = self.show("routeset")
+        body.route[AUTO].clicked.emit()
+        env.pump()
+        self.assertTrue(body.plan_laps_line.isVisible())
+        self.assertFalse(body.laps_line.isVisible())
+        self.assertEqual(3, body.plan_laps.value())
+        self.assertIn("这次最多排 60 分钟，只去得了一部分地方。想整张图都去，选「默认路线」。", texts_in(body))
+        self.assertEqual("让软件规划，跑 3 遍，一遍最长 20 分钟", self.a.changed()[0].now)
+        body.plan_laps.valueChanged.emit(1)
+        env.pump()
+        self.assertEqual(1, self.config(LAPS)[0])
+        self.assertIn("这次最多排 20 分钟，只去得了一部分地方。想整张图都去，选「默认路线」。", texts_in(body))
+
     def test_mount(self):
         body = self.show("routeset")
         self.assertFalse(body.mount_line.isVisible(), "默认路线固定骑蝴蝶，改了没反应的不露出来")
@@ -236,8 +272,67 @@ class RouteTests(AutoPanels):
         self.after_restart()
 
 
+class RideTests(AutoPanels):
+    """用户从 1.0 带过来的「不骑乘」，在新界面里看不到，也改不回来（1.1.1 以前）。"""
+    FIX = "这种路线要骑着坐骑飞。点开始的时候，会自动改成「长按空格」。"
+
+    def test_seen_and_changed_on_every_route(self):
+        self.draw()
+        self.task.config[RIDE] = WALK
+        body = self.show("routeset")
+        self.assertTrue(body.ride_line.isVisible())
+        self.assertEqual(WALK, body.ride.currentText())
+        self.assertIn(self.FIX, texts_in(body))
+        self.pick(body.ride, HOLD)
+        self.assertEqual(HOLD, self.config(RIDE)[0])
+        self.assertNotIn(self.FIX, texts_in(body))
+        body.route[MINE].clicked.emit()
+        self.pick(body.ride, WALK)
+        self.assertEqual(WALK, self.config(RIDE)[0])
+        self.allowed(RIDE, WALK)
+        self.assertNotIn(self.FIX, texts_in(body), "自己画的线，任务不替他改")
+        self.assertIn("软件不叫坐骑，在地上走，不飞。", texts_in(body))
+        self.after_restart()
+
+    def test_double_jump_only_shows_for_those_who_have_it(self):
+        body = self.show("routeset")
+        self.assertEqual([HOLD, WALK], [body.ride.itemText(i) for i in range(body.ride.count())])
+        self.task.config[RIDE] = HOP
+        self.beat()
+        self.assertEqual(HOP, body.ride.currentText())
+        self.assertEqual(HOP, self.config(RIDE)[0], "只是看一眼，不能改掉")
+        self.assertIn("「连续跳跃」升多高没有量过。点开始的时候，会自动改成「长按空格」。", texts_in(body))
+        self.pick(body.ride, HOLD)
+        self.assertEqual(HOLD, self.config(RIDE)[0])
+        self.assertEqual([HOLD, WALK], [body.ride.itemText(i) for i in range(body.ride.count())])
+
+    def test_agrees_with_the_task(self):
+        """界面说会自动改的那几种路线，和任务真会改的是同一批。"""
+        from src.tasks.KiboRouteTask import KiboRouteTask
+        body = self.show("routeset")
+        for source in (FULL, MINE, REPLAY, AUTO, "自主网格"):
+            self.task.config.update({SOURCE: source, RIDE: WALK})
+            self.beat()
+            real = Mock(config=dict(self.task.config))
+            with self.subTest(source):
+                self.assertEqual(KiboRouteTask._ride_to_fly(real), self.FIX in texts_in(body))
+                self.assertTrue(KiboRouteTask._ride_to_fly(Mock(config={**self.task.config, RIDE: HOP})), "「连续跳跃」哪种路线都改")
+
+    def test_putting_everything_back_covers_it(self):
+        self.task.config[RIDE] = WALK
+        change, = self.a.changed()
+        self.assertEqual((RIDE, WALK, HOLD), (change.name, change.now, change.old))
+        self.a.plan().reset([change.control])
+        self.assertEqual(HOLD, self.config(RIDE)[0])
+        self.assertEqual((), self.a.changed())
+
+
 class HeightTests(AutoPanels):
+    HIGH = "不看地形，山多的地方会飞很高。选「贴着地面飞」就不会。"
+
     def setUp(self):
+        from src.ui.panels import p_auto
+        self.missing = p_auto.terrain_missing                  # 真的那个，下一行就换成假的了
         super().setUp()
         self.task.config[FOLLOW] = False            # 从「照录制的高度飞」改起
 
@@ -276,11 +371,103 @@ class HeightTests(AutoPanels):
         body.low_height.clicked.emit()
         self.assertEqual((True, True), self.config(FOLLOW, LIFT))
 
+    def test_planned_routes_can_fly_low_too(self):
+        """软件规划的也贴着地面飞，管用的是贴地那个滑块。以前这里只给大约的高度，关着贴地的人在这种路线上打不开（2026-12-24）。"""
+        body = self.show("routeset")
+        body.route[AUTO].clicked.emit()
+        env.pump()
+        self.assertTrue(body.recorded_height.isChecked())
+        self.assertEqual("按大约的高度飞", body.recorded_height.text(), "没有录过高度，照录制的飞无从谈起")
+        self.assertIn(self.HIGH, texts_in(body))
+        body.low_height.clicked.emit()
+        env.pump()
+        self.assertEqual((True, True), self.config(FOLLOW, LIFT))
+        self.assertTrue(body.low.isVisible())
+        self.assertFalse(body.cruise.isVisible() or body.cruise_note.isVisible(), "这时候用不上，不露出来")
+        self.assertNotIn(self.HIGH, texts_in(body))
+        self.slide(body.low, 20)
+        self.assertEqual((20., 50.), self.config(LOW, CRUISE))
+        self.assertIn(("飞多高", "贴着地面飞，20 米"), [(one.name, one.now) for one in self.a.changed()])
+        body.route[FULL].clicked.emit()
+        env.pump()
+        self.assertEqual("照录制的高度飞", body.recorded_height.text())
+
+    def test_no_terrain_means_flying_high_on_these_routes(self):
+        self.task.config.update({FOLLOW: True, SOURCE: AUTO})
+        with patch.object(self.a, "terrain_missing", lambda: ("新芽山谷", "弗利斯城邦")):
+            body = self.show("routeset")
+            self.assertIn("这台电脑没有地形数据，这种路线会飞得很高。换成「默认路线」会低一些。", texts_in(body))
+            self.assertTrue(body.cruise.isVisible())
+            self.assertFalse(body.low.isVisible())
+        with patch.object(self.a, "terrain_missing", lambda: ("弗利斯城邦",)):
+            self.beat()
+            self.assertIn("弗利斯城邦没有地形数据，在那张图上会飞得很高。", texts_in(body))
+            self.assertTrue(body.low.isVisible())
+
+    def test_terrain_of_another_version_is_still_flown_low(self):
+        """游戏更新过、数据还是上一版的：哪种路线都照样贴着飞，管用的还是贴地那个滑块，只是至少 20 米，要写明（2026-12-24）。"""
+        from src.tasks.KiboRouteTask import ROUGH_CLEARANCE_M
+        words = f"地形数据和游戏不是同一版，会飞高一点，离地至少 {ROUGH_CLEARANCE_M:.0f} 米。去「设置」的「更新和关于」看怎么办。"
+        body = self.show("routeset")
+        for source in (AUTO, FULL):
+            self.task.config.update({FOLLOW: True, SOURCE: source})
+            for kind, old in ((None, False), ("fits", False), ("old", True), ("abroad", False), ("ahead", True)):
+                with self.subTest(source=source, kind=kind):
+                    self.window._kibo_shell = env.NS(game_data=kind and env.NS(kind=kind))
+                    body.sync()
+                    env.pump()
+                    self.assertEqual((False, True), (body.cruise.isVisible(), body.low.isVisible()))
+                    self.assertEqual(old, words in texts_in(body))
+                    self.assertEqual("贴着地面飞，15 米", self.a._tell_height(self.a.plan().get))
+        self.task.config.update({FOLLOW: False, SOURCE: AUTO})
+        body.sync()
+        self.assertNotIn(words, texts_in(body), "没选贴着飞，和地形是哪一版没有关系")
+        self.assertIn(self.HIGH, texts_in(body))
+
+    def test_one_map_without_terrain_is_named_before_he_picks(self):
+        """两张图只有一张有数据：选「贴着地面飞」对没有的那张不管用，要一起说。"""
+        self.task.config[SOURCE] = AUTO
+        with patch.object(self.a, "terrain_missing", lambda: ("弗利斯城邦",)):
+            body = self.show("routeset")
+            self.assertIn(self.HIGH + "弗利斯城邦没有地形数据，在那张图上会飞得很高。", texts_in(body))
+
+    def test_early_climb_off_is_not_low_either(self):
+        """以前关掉过「地形提前爬升」的，任务不贴着飞，这里也不能说贴着。"""
+        self.task.config.update({FOLLOW: True, LIFT: False, SOURCE: AUTO})
+        body = self.show("routeset")
+        self.assertTrue(body.recorded_height.isChecked() and body.cruise.isVisible())
+        self.assertIn(self.HIGH, texts_in(body))
+
+    def test_which_maps_these_routes_need(self):
+        """画的线看它画在哪张图上，规划的看人站在哪张上。只有老的那份地形不算数：这两种路线用不上它。"""
+        self.draw()
+        body = self.show("routeset")
+        body.route[MINE].clicked.emit()
+        env.pump()
+        self.assertEqual(("xysg",), self.a.maps_of(self.a.plan().get))
+        self.task.config[SOURCE] = AUTO
+        self.assertEqual(("xysg", "fls"), self.a.maps_of(self.a.plan().get))
+        self.window._kibo_state.facts.region = "fls"
+        self.assertEqual(("fls",), self.a.maps_of(self.a.plan().get))
+        from src.kibo import game_data
+        from src.kibo.patrol_mesh.apc_local import FILES, VERSION
+        with tempfile.TemporaryDirectory() as folder, patch.object(game_data, "ROOT", Path(folder) / "game_data"), patch.object(self.a, "_data", lambda: Path(folder)):
+            mesh = Path(folder) / "terrain_local" / VERSION
+            mesh.mkdir(parents=True)
+            for name in FILES["fls"]:
+                (mesh / name).touch()
+            self.assertEqual(("弗利斯城邦",), self.missing())
+            self.task.config.update({SOURCE: FULL, "整图地图": "弗利斯城邦"})
+            self.assertEqual((), self.missing())
+            (Path(folder) / "game_data" / "1").mkdir(parents=True)
+            (Path(folder) / "game_data" / "1" / "fls-ground.npy").touch()
+            self.task.config[SOURCE] = AUTO
+            self.assertEqual((), self.missing())
+
     def test_drawn_and_planned_routes_use_the_other_key(self):
         body = self.show("routeset")
         body.route[AUTO].clicked.emit()
         env.pump()
-        self.assertFalse(body.low_height.isVisible() or body.recorded_height.isVisible(), "没有录过高度，照录制的飞无从谈起")
         self.assertEqual((15, 55), (body.cruise.minimum(), body.cruise.maximum()))
         for metres in (15, 55):
             self.slide(body.cruise, metres)
@@ -574,14 +761,14 @@ class WhileRunningTests(AutoPanels):
 
     def test_changed_somewhere_else_in_the_meantime(self):
         """这边记着「改回默认」，用户又在首页勾了「以后软件自己关」。停下来不能拿先记的盖掉后来的。"""
-        self.task.config.update({MONTH: True, FRAMES: False})
+        self.task.config.update({MONTH: False, FRAMES: False})
         self.show("habits")
         self.running()
         self.a.plan().reset(self.a.CONTROLS)
-        self.assertEqual((False, True), (self.a.plan().get(MONTH), self.a.plan().get(FRAMES)))
-        self.task.config[MONTH] = False                            # 首页上点掉，又点上
+        self.assertEqual((True, True), (self.a.plan().get(MONTH), self.a.plan().get(FRAMES)))
+        self.task.config[MONTH] = True                            # 首页上点掉，又点上
         self.task.config[FRAMES] = True
-        self.task.config[MONTH] = True
+        self.task.config[MONTH] = False
         self.a.plan().put({LAPS: 2})
         self.task.config[LAPS] = 7
         self.assertEqual(7, self.a.plan().get(LAPS), "界面上也听后来的")

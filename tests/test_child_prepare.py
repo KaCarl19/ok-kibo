@@ -61,6 +61,16 @@ class BootConnectionTests(unittest.TestCase):
         self.assertIsNone(agent._sock)
         self.assertIsNone(self.shared._sock)
 
+    def test_the_number_windows_gave_is_in_the_log(self):
+        """启动器在里面开不了（错误 50），助手说得出数字。界面上只说不清楚开没开成，数字要留在日志里，电脑上的用户名不写。"""
+        self.wire.read_message.side_effect = lambda _reader: (dict(error="launch failed: OSError(22, '不支持该请求。', 'C:\\\\Users\\\\某人\\\\launcher.exe', 50)") if self.sent[-1] == "launch" else self.ping.copy(), None)
+        with self.assertRaises(launch.LaunchPaused), self.assertLogs(launch.logger, "WARNING") as log:
+            with camera._boot_connection(self.shared, SESSION) as agent:
+                agent.request("launch")
+        said = "".join(log.output)
+        self.assertIn("50)", said)
+        self.assertNotIn("某人", said)
+
     def test_unclear_answer_to_opening_the_launcher_stops(self):
         with self.assertRaisesRegex(launch.LaunchPaused, "启动器"):
             with camera._boot_connection(self.shared, SESSION) as agent:
@@ -287,6 +297,27 @@ class EnterWorldTests(unittest.TestCase):
         self.assertEqual([("launch", "launcher.exe"), LAUNCHER_CLICK, TITLE_CLICK], desk.sent)
         self.assertFalse(launch.LOCK.locked())
 
+    def test_the_daily_claim_page_passes_by_itself(self):
+        """主人 2026-12-24 04:44：领月卡那一屏被当成要花钱的，三眼就停了，人还得自己去弄。"""
+        claim, faded = page("累计订阅剩余：151天", "点击任意处领取今日订阅配送(5)"), page("累计订阅剩余：151天")
+        items = page("获得", "点击下方空白处关闭")
+        desk = Desk(self, claim, claim, faded, faded, faded, WORLD, opened=True)
+        desk.enter()
+        self.assertEqual([], desk.sent)
+        asked = Desk(self, claim, faded, faded, items, opened=True)
+        with self.assertRaises(launch.LaunchPaused) as stop:
+            asked.enter()
+        self.assertEqual(("请手动关闭每日奖励画面", []), (str(stop.exception), asked.sent))       # 首页照这句问他以后要不要自己关
+        shut = Desk(self, claim, faded, items, items, WORLD, WORLD, WORLD, opened=True)
+        shut.game["foreground"] = True
+        shut.enter(monthly=True)                                # 默认就替他关：领取那一屏不碰，后面那张只点一下下方空白
+        self.assertEqual([("click", .5, .9)], shut.sent)
+        stuck = Desk(self, claim, opened=True)
+        with self.assertRaises(launch.LaunchPaused) as stop:
+            stuck.enter()
+        self.assertEqual(("请手动关闭每日奖励画面", []), (str(stop.exception), stuck.sent))
+        self.assertLess(stuck.now, 60)                          # 一直不动的，别叫人干等三分钟
+
     def test_open_on_the_own_desktop_is_said_before_anything_is_opened(self):
         """用户 2026-12-24：自己桌面上开着游戏，后台白等两分半，只说「请手动点」。"""
         for own in ("game_here", "launcher_here"):
@@ -370,6 +401,17 @@ class EnterWorldTests(unittest.TestCase):
                 self.assertLess(desk.now, 15)
                 self.assertIn("先回到大世界", desk.logs)
                 self.assertFalse(launch.LOCK.locked())
+
+    def test_not_knowing_the_server_yet_changes_nothing_here(self):
+        """黑屏、加载时认不出是哪个服，看画面的那边留空；开游戏这条路照国服的走，该点的照点，不多等。"""
+        from dataclasses import replace
+        usual = Desk.look_at
+        for view, press in ((shown(real("奇波介绍页")), ("click", .12, .6)), (BAG, ESC)):
+            with patch.object(Desk, "look_at", staticmethod(lambda *args: replace(usual(*args), lang=""))):
+                desk = Desk(self, until(view, press), WORLD, opened=True)
+            desk.enter()
+            self.assertEqual([press], desk.sent)
+            self.assertLess(desk.now, 15)
 
     def test_capture_screen_and_the_page_after_a_first_catch(self):
         """停在星结界面、头一次抓到的介绍页，也自己退出来，正被追着打的时候一样。介绍页上的图标会认成「￥」，不是付费画面。"""

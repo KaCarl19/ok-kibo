@@ -340,11 +340,13 @@ class ServerTests(unittest.TestCase):
                 client.call("tap", key="w", seconds=seconds)
         client._connect.assert_not_called()
         client._roundtrip.assert_not_called()
-        client.sock = Mock()
+        client.sock, client.on_fail = Mock(), Mock()
         for value in (True, "0.5", .498, .651, float("inf"), float("nan"), None):
             with self.subTest(value=value), self.assertRaises(ca.ChildInputError):
                 client._roundtrip.return_value = {"ok": True, "held_seconds": value}
                 client.call("tap", key="w", seconds=.5)
+        self.assertEqual(7, client.on_fail.call_count, "没做成的也要记一笔，日志里才看得出最后一下是错的")
+        self.assertEqual(("tap", {"key": "w", "seconds": .5}), client.on_fail.call_args.args[:2])
         for value in (.499, .5, .65):
             client._roundtrip.return_value = {"ok": True, "held_seconds": value}
             self.assertEqual(client.call("tap", key="w", seconds=.5)["held_seconds"], value)

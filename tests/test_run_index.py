@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from src.kibo import run_index
 from src.kibo.records import BEIJING
-from src.kibo.run_index import Run, RunIndex, read_run
+from src.kibo.run_index import Flown, Run, RunIndex, read_run
 
 
 def run(name="20261222_015718", **more):
@@ -228,6 +228,47 @@ class ReadTests(Folder):
                 self.assertAlmostEqual(30, got.minutes["xysg"], 1)
                 self.assertAlmostEqual(5, got.tail, 1)
 
+    def test_a_trip_for_chests(self):
+        """只去捡宝箱的那种。没捡完的那句和捡蛋的开头一样，不能认成捡蛋。"""
+        trip = (5, "弗利斯城邦：今天还有 29 处要看，大约 28 分钟"), (6, "弗利斯城邦 第 1/29 处宝箱"), (60, "捡宝箱：第 1/29 处，开了")
+        whole = "捡宝箱结束：弗利斯城邦，用时 17 分钟，开了 7 个，10 处今天没有，2 处没看清，碰到 1 只宝箱怪（没理它）。"
+        part = "没捡完（中途停止了）：弗利斯城邦，用时 9 分钟，开了 5 个，还有 17 处没看。"
+        for i, (head, ended) in enumerate(((whole, "done"), (part, "stopped"), (part.replace("开了 5 个", "开了 0 个"), "stopped"))):
+            got = self.read(*trip, *summary(1080, head), name=f"20261222_01580{i}")
+            self.assertEqual(("chest", ("fls",), ended, False, "", None), (got.route, got.regions, got.ended, got.whole, got.choice, got.seg), head)
+        eggs = self.read(*summary(60, "没捡完（中途停止了）：弗利斯城邦，用时 9 分钟，捡到 1 个（天使的蛋 1），1 个没捡成。"), name="20261222_015900")
+        self.assertEqual("eggs", eggs.route)
+
+    def test_a_picking_trip_that_broke_off_without_a_summary(self):
+        """只去捡的一趟，软件半路崩了，没写总结：补不出来的话，重开以后就不知道还勾着什么。"""
+        daily = [(1, {"daily": ["两图都跑", "run", "chest", "egg"]})]
+        for i, (place, route) in enumerate((("处宝箱", "chest"), ("个蛋", "eggs"))):
+            got = self.read((6, f"新芽山谷 第 1/20 {place}"), (60, f"新芽山谷 第 2/20 {place}"), flight=daily, name=f"20261222_01580{i}")
+            self.assertEqual((route, ("xysg",), "error", False, None, ("两图都跑", "run", "chest", "egg")),
+                             (got.route, got.regions, got.ended, got.whole, got.seg, got.daily))
+            self.assertIsNone(self.read((6, f"新芽山谷 第 1/20 {place}"), name=f"20261222_01590{i}"), "旧日志照旧")
+        got = self.read((6, "弗利斯城邦 第 1/2 处宝箱"), (60, "弗利斯城邦 第 1/2 个蛋"), flight=daily, name="20261222_020000")
+        self.assertEqual("eggs", got.route)
+        self.assertIsNone(self.read((6, "跑图记录：x"), flight=daily, name="20261222_020100"), "还没开始捡就断了")
+
+    def test_chests_that_cost_something_are_its_own_normal_end(self):
+        """宝箱要花东西就不再开，蛋照样捡完，自己收的尾：不是断了。"""
+        got = self.read((6, "弗利斯城邦 第 1/29 处宝箱"), *summary(900, "没捡完（有宝箱要花东西才能开）：弗利斯城邦，用时 15 分钟，开了 3 个，1 处没开成，还有 9 处没看，顺便捡到 8 个蛋。"))
+        self.assertEqual(("chest", "done", ""), (got.route, got.ended, got.why))
+
+    def test_chests_after_the_whole_map(self):
+        """跑完整图接着捡宝箱：图算跑完了，补漏只算补漏的那几分钟。"""
+        head = "跑完了：新芽山谷，用时 71 分钟，3/3 段到了终点，这趟没发现特殊奇波，顺便开了 7 个宝箱，顺便捡到 8 个蛋"
+        got = self.read(*segments("新芽山谷", "xysg", 3, 5, 600), (2105, "整图全部跑完，接着去捡宝箱"), (2112, "新芽山谷 第 1/20 处宝箱"),
+                        (3300, "坐骑食物或饱腹不足，已暂停跑图"), *summary(3302, head + "，捡宝箱半路停下了（坐骑饱腹不足）。"))
+        self.assertEqual(("done", "", "", True, ("xysg",)), (got.ended, got.why, got.route, got.whole, got.regions))
+        self.assertAlmostEqual(5, got.tail, 1)
+
+    def test_a_trip_for_chests_is_not_the_last_map(self):
+        index = RunIndex(self.root)
+        index.append(run("20261222_100000", ended="stopped", seg=2, total=3), run("20261222_110000", start="2026-12-22 11:00:00", ended="done", route="chest", whole=False))
+        self.assertEqual("20261222_100000", index.last_map().id)
+
     def test_the_last_run_over_the_map(self):
         """接着跑看的是最近一趟跑图，中间去捡过蛋、去过一个地方的跳过。"""
         index = RunIndex(self.root)
@@ -284,6 +325,25 @@ class ReadTests(Folder):
                         *summary(161, "没跑完（中途停止了）：新芽山谷，用时 2 分钟，0/2 段到了终点，这趟没发现特殊奇波，有 51 个点没飞到。"),
                         name="20261222_093600")
         self.assertEqual(("stopped", 2), (got.ended, got.seg))           # 停的时候正飞着第 2 段
+
+    def left_over(self, name, said, *skipped):
+        """两张都跑、走到了末段，可有几段一段都没起飞。弗利斯的几段是一个点一个点跳完的，日志里没有「跳过第几段」。"""
+        rows = [*segments("新芽山谷", "xysg", 3, 10, 100), *segments("弗利斯城邦", "fls", 3, 400, 100)]
+        marks = lambda place: "；".join(f"{place} 第 {k}/3 段（{'未' * ((place, k) in skipped)}到段尾）" for k in (1, 2, 3))
+        return read_run(self.log(name, *rows, (710, "整图已跑到末段，部分点段已跳过"), *summary(
+            720, said, f"分段记录：{marks('新芽山谷')}", f"分段记录：{marks('弗利斯城邦')}"), tail='{"t": 730}\n'))
+
+    def test_the_end_of_the_second_map_was_never_flown(self):
+        got = self.left_over("20261224_010101", "没跑完（弗利斯城邦第 2 段起没跑成，无法确认当前位置）：新芽山谷、弗利斯城邦，用时 12 分钟，4/6 段到了终点，这趟没发现特殊奇波。",
+                             ("弗利斯城邦", 2), ("弗利斯城邦", 3))
+        self.assertEqual((("xysg", "fls"), 2, 3), (got.regions, got.seg, got.total))
+        self.assertNotEqual("done", got.ended)
+
+    def test_the_first_map_was_never_flown(self):
+        """倒过来：停在的是新芽山谷第 1 段，弗利斯是飞齐了的。"""
+        got = self.left_over("20261224_010101", "没跑完（新芽山谷没跑成）：新芽山谷、弗利斯城邦，用时 12 分钟，3/6 段到了终点，这趟没发现特殊奇波。", *(("新芽山谷", k) for k in (1, 2, 3)))
+        self.assertEqual((("fls", "xysg"), 1, 1, 3), (got.regions, got.first, got.seg, got.total))
+        self.assertNotEqual("done", got.ended)
 
     def test_one_segment_skipped_is_finished_but_no_measure(self):
         got = self.read(*segments("新芽山谷", "xysg", 3, 5, 800), (2404, "整图已跑到末段，部分点段已跳过"),
@@ -392,6 +452,38 @@ class HeadTests(unittest.TestCase):
         result.segments["新芽山谷 第 2/3 段"] = "到段尾"
         self.assertEqual(("done", ""), run_index.ending([summary.headline(names)]))
 
+    def test_the_real_writer_when_one_of_two_maps_never_took_off(self):
+        """任务也走到了末段，前一张飞齐了。总结里写着后一张没跑成：不能归到「跑完了」。"""
+        from src.kibo.run_summary import RunSummary
+        summary = RunSummary(lambda: 0.)
+        summary.planned = "xysg", "fls"
+        summary.maps["xysg"].segments["新芽山谷 第 1/1 段"] = "到段尾"
+        summary.maps["fls"].segments["弗利斯城邦 第 1/2 段"] = "未到段尾"
+        summary.maps["fls"].why = "取不到游戏画面"
+        line = summary.headline({"xysg": "新芽山谷", "fls": "弗利斯城邦"})
+        self.assertEqual((1, 2, 0, 0), run_index.head_numbers(line))
+        for last in (True, False):
+            self.assertEqual(("help", "other"), run_index.ending([line, "整图已跑到末段，部分点段已跳过"], reached=1, last_reached=last))
+
+    def test_the_real_writer_says_from_which_part_on(self):
+        """总结里写着哪张图从第几段起没飞成，记账、接着跑都照它。"""
+        from src.kibo.run_summary import RunSummary
+        summary, names = RunSummary(lambda: 0.), {"xysg": "新芽山谷", "fls": "弗利斯城邦"}
+        summary.planned = "xysg", "fls"
+        for region in names:
+            for k in (1, 2, 3):
+                summary.maps[region].segments[f"{names[region]} 第 {k}/3 段"] = "到段尾"
+        self.assertEqual({}, run_index.left_behind(summary.headline(names)))
+        summary.maps["fls"].segments["弗利斯城邦 第 3/3 段"] = summary.maps["fls"].segments["弗利斯城邦 第 2/3 段"] = "未到段尾"
+        line = summary.headline(names)
+        self.assertEqual({"fls": 2}, run_index.left_behind(line))
+        self.assertEqual(("help", "other"), run_index.ending([line, "整图已跑到末段，部分点段已跳过"], reached=4, last_reached=True))
+        summary.maps["xysg"].segments = {"新芽山谷 第 1/3 段": "未到段尾"}
+        summary.maps["xysg"].why = "认不出位置"
+        self.assertEqual({"xysg": 1, "fls": 2}, run_index.left_behind(summary.headline(names)))
+        for text in ("没跑完（连续五次传送失败）：新芽山谷，弗利斯城邦没跑", "没跑完（中途停止了）：", "整图全部跑完", ""):
+            self.assertEqual({}, run_index.left_behind(text))
+
     def test_the_real_writer_on_an_egg_run(self):
         from types import SimpleNamespace
         from src.kibo.run_summary import RunSummary
@@ -420,6 +512,9 @@ class EndingTests(unittest.TestCase):
         self.assertEqual(("done", ""), self.ending("捡蛋结束：弗利斯城邦，用时 18 分钟，捡到 19 个（天使的蛋 19），2 个没捡成。", "坐骑食物或饱腹不足，已暂停"))
 
     def test_newest_reason_wins(self):
+        for why in ("后台桌面的输入助手断了一下", "游戏不在后台桌面的最前面了，已经停手", "坐骑饱腹不足，请先喂一下坐骑"):
+            self.assertEqual(("done", ""), self.ending("跑完了，但有路段没到终点：新芽山谷，用时 9 分钟，2/3 段到了终点，这趟没发现特殊奇波。", f"抓奇波：有一只特殊奇波没抓成，留给你：{why}。",
+                                                       "整图已跑到末段，部分点段已跳过", reached=2, last_reached=False), "没抓成那一只的缘故，不是停下来的缘故")
         self.assertEqual(("help", "keys"), self.ending("持续前进但未确认位移，已停止继续输入。松键未确认（OSError），请检查游戏。", "整图全部跑完"))
         self.assertEqual(("done", ""), self.ending("整图全部跑完", "游戏掉线了，自动重开游戏，之后从新芽山谷第 2/3 段重新开始（第 1 次）"))
 
@@ -472,6 +567,87 @@ class RowTests(unittest.TestCase):
 
     def test_replace_keeps_working(self):
         self.assertEqual(9, replace(run(), found=9).found)
+
+
+class FlownTests(Folder):
+    """今天这张图飞齐了没有，没齐的下一次从第几段起。几趟拼起来看。"""
+    DAY = "2026-12-22"
+
+    def flown(self, *runs, region="xysg", day=DAY):
+        index = RunIndex(self.enterContext(TemporaryDirectory()))
+        index.append(*(run(f"{n:02d}", **{**dict(day=self.DAY, start=f"2026-12-22 {n + 5:02d}:00:00", minutes={}, total=9), **more}) for n, more in enumerate(runs)))
+        return index.flown(region, day)
+
+    def test_nothing_flown(self):
+        self.assertEqual(Flown(False, 1), self.flown())
+
+    def test_one_go(self):
+        self.assertEqual(Flown(True, 1), self.flown(dict(first=1, seg=9)))
+
+    def test_stopped_then_carried_on(self):
+        stopped = dict(first=1, seg=5, ended="stopped")
+        self.assertEqual(Flown(False, 5), self.flown(stopped))
+        self.assertTrue(self.flown(stopped, dict(first=5, seg=9)).done)
+        self.assertTrue(self.flown(stopped, dict(first=3, seg=9)).done)
+        self.assertEqual(Flown(False, 5), self.flown(stopped, dict(first=6, seg=9)), "第 5 段没飞过")
+
+    def test_the_later_one_may_stop_sooner(self):
+        self.assertEqual(Flown(False, 5), self.flown(dict(first=1, seg=5, ended="stopped"), dict(first=1, seg=2, ended="help", why="hungry")))
+        self.assertEqual(Flown(False, 7), self.flown(dict(first=1, seg=5, ended="error"), dict(first=5, seg=7, ended="stopped")))
+
+    def test_two_maps_in_one_go(self):
+        both = dict(regions=("xysg", "fls"), choice="两图都跑", first=5, seg=11, total=11)
+        self.assertTrue(self.flown(both, region="fls").done)
+        self.assertEqual(Flown(False, 1), self.flown(both), "新芽前四段没飞")
+        self.assertTrue(self.flown(dict(first=1, seg=5, ended="stopped"), both).done)
+        halfway = {**both, "first": 1, "seg": 3, "ended": "stopped"}
+        self.assertTrue(self.flown(halfway).done)
+        self.assertEqual(Flown(False, 3), self.flown(halfway, region="fls"))
+
+    def test_before_four_does_not_count(self):
+        self.assertEqual(Flown(False, 1), self.flown(dict(day="2026-12-21", start="2026-12-22 03:50:00", end="2026-12-22 04:10:00", seg=5, ended="stopped")))
+
+    def test_other_accounts_and_other_trips_do_not_count(self):
+        for more in (dict(route="eggs"), dict(route="goto"), dict(whole=False), dict(seg=None, ended="stopped")):
+            with self.subTest(more):
+                self.assertEqual(Flown(False, 1), self.flown(more))
+        index = RunIndex(self.root)
+        with patch.object(index._account, "owns", lambda who, start: who == "我"):
+            index.append(run("别人的", day=self.DAY, who="别人"))
+            self.assertFalse(index.flown("xysg", self.DAY).done)
+            index.append(run("我的", day=self.DAY, who="我"))
+            self.assertTrue(index.flown("xysg", self.DAY).done)
+
+    def test_another_set_of_routes_is_not_pieced_together(self):
+        """早上旧版分 3 段，更新以后分 9 段：第 2 段不是同一个地方。"""
+        self.assertEqual(Flown(False, 1), self.flown(dict(first=1, seg=3, total=3, ended="stopped"), dict(first=3, seg=5, ended="stopped")))
+        self.assertEqual(Flown(False, 4), self.flown(dict(first=1, seg=3, total=3, ended="stopped"), dict(first=1, seg=4, ended="stopped")))
+        self.assertTrue(self.flown(dict(first=1, seg=3, total=3), dict(first=1, seg=4, ended="stopped")).done, "旧版一口气飞完的，也是飞完了")
+
+
+class DailyTests(Folder):
+    WANT = ("两图都跑", "run", "chest", "egg")
+
+    def test_kept_in_the_index(self):
+        index = RunIndex(self.root)
+        index.append(run(daily=self.WANT), run("20261222_020000"))
+        again = RunIndex(self.root)
+        self.assertEqual([(), self.WANT], [one.daily for one in again.recent(2)])
+
+    def test_old_lines_have_none(self):
+        row = {key: value for key, value in json.loads(json.dumps(run().row())).items() if key != "daily"}
+        self.assertEqual((), Run.of(row).daily)
+        with self.assertRaises(ValueError):
+            Run.of({**row, "daily": [1]})
+
+    def test_from_the_log(self):
+        folder = self.log("20261222_060000", *segments("新芽山谷", "xysg", 3, 10, 100), *summary(320, "跑完了：新芽山谷，用时 5 分钟，3/3 段到了终点，这趟没发现特殊奇波"),
+                          flight=[(1, dict(daily=list(self.WANT)))])
+        self.assertEqual(self.WANT, read_run(folder).daily)
+        plain = self.log("20261222_070000", *segments("新芽山谷", "xysg", 3, 10, 100))
+        self.assertEqual((), read_run(plain).daily)
+        odd = self.log("20261222_080000", *segments("新芽山谷", "xysg", 3, 10, 100), flight=[(1, dict(daily="坏的"))])
+        self.assertEqual((), read_run(odd).daily)
 
 
 if __name__ == "__main__":

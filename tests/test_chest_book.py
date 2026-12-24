@@ -1,0 +1,223 @@
+"""今天的宝箱：哪几处看过、还剩几处。过了凌晨 4 点是一张白纸，一组够数了就不再去，换号各一份。"""
+import json
+import tempfile
+import unittest
+from datetime import datetime
+from pathlib import Path
+from unittest.mock import patch
+
+from src.kibo import chest_book as book
+from src.kibo.records import BEIJING
+
+
+def at(text):
+    return datetime.strptime(text, "%Y-%m-%d %H:%M").replace(tzinfo=BEIJING)
+
+
+DAY = at("2026-12-24 09:00")
+
+
+class Book(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(book, "FILE", self.root / "chests.json"))
+
+    def ids(self, region="xysg", when=DAY, **more):
+        return [spot.id for spot in book.todo(region, when, **more)]
+
+    def states(self, region="xysg", when=DAY):
+        return {spot.id: spot.state for spot in book.known(region, when) if spot.state}
+
+    def of_group(self, group, region="fls"):
+        return [spot.id for spot in book.todo(region, DAY) if spot.group == group]
+
+
+class SpotTests(Book):
+    def test_nothing_is_shown_yet(self):
+        self.assertIs(True, book.READY)
+
+    def test_what_comes_with_the_software(self):
+        """设计第 1 节那张表：不管它 49 处，打掉、抓 56 处，另加两处稳是宝箱怪的。"""
+        self.assertEqual([47, 49], [len(book.spots(region)) for region in ("xysg", "fls")])
+        self.assertEqual([20, 29], [len(self.ids(region)) for region in ("xysg", "fls")])
+        self.assertEqual([22, 36], [len(self.ids(region, leave=False)) for region in ("xysg", "fls")])
+        self.assertEqual((), book.spots("xll"))
+        self.assertEqual([], self.ids("xll"))
+        self.assertEqual({3001101, 3002101}, {spot.id for region in ("xysg", "fls") for spot in book.spots(region) if spot.kind == book.MIMIC_ONLY})
+
+    def test_leaving_the_mimics_alone_skips_where_there_is_no_way_out(self):
+        gone = {spot.id for spot in book.todo("fls", DAY, leave=False)} - set(self.ids("fls"))
+        self.assertEqual({102013, 102104, 102207, 102208, 102306, 102309, 3002101}, gone)
+        self.assertIn(102203, self.ids("fls"), "稳是宝箱的，没有路跑也去")
+
+    def test_it_never_opens_the_terrain(self):
+        """界面半秒问一次，新电脑上展开地形要十来秒。"""
+        from src.kibo import game_data
+        book._shipped.cache_clear()
+        with patch.object(game_data, "packages", side_effect=AssertionError("不该去读地形")):
+            self.assertTrue(book.spots("xysg"))
+            self.assertTrue(book.tally("xysg", DAY).reach)
+
+
+class NoteTests(Book):
+    def test_four_in_the_morning_is_a_clean_sheet(self):
+        book.note("xysg", 100905, book.OPENED, at("2026-12-24 03:59"))
+        self.assertEqual({100905: book.OPENED}, self.states(when=at("2026-12-24 03:59")))
+        self.assertEqual({}, self.states(when=at("2026-12-24 04:01")))
+        self.assertIn(100905, self.ids(when=at("2026-12-24 04:01")))
+
+    def test_a_picture_from_before_four_counts_for_the_day_before(self):
+        """3 点半的画面，4 点 20 跑完才算账。"""
+        book.note("xysg", 100905, book.SEEN, at("2026-12-24 03:30"))
+        self.assertEqual({}, self.states(when=at("2026-12-24 04:20")))
+        self.assertEqual({100905: book.SEEN}, self.states(when=at("2026-12-24 03:40")))
+
+    def test_written_down_as_agreed(self):
+        book.note("xysg", 100905, book.UNSURE, at("2026-12-24 09:12"), "旁边有特殊奇波")
+        self.assertEqual({"schema": 1, "days": {"2026-12-24": {"xysg": {"100905": ["没看清", "2026-12-24T09:12:00+08:00", "旁边有特殊奇波"]}}}},
+                         json.loads(book.FILE.read_text(encoding="utf-8")))
+        spot, = (one for one in book.known("xysg", DAY) if one.state)
+        self.assertEqual((at("2026-12-24 09:12"), "旁边有特殊奇波"), (spot.at, spot.why))
+
+    def test_a_glimpse_never_hides_a_visit(self):
+        book.note("xysg", 100905, book.NONE, at("2026-12-24 09:00"))
+        book.note("xysg", 100905, book.SEEN, at("2026-12-24 10:00"))
+        self.assertEqual({100905: book.NONE}, self.states())
+        book.note("xysg", 100906, book.SEEN, at("2026-12-24 09:00"))
+        book.note("xysg", 100906, book.OPENED, at("2026-12-24 09:30"))
+        self.assertEqual(book.OPENED, self.states()[100906])
+
+    def test_an_older_look_never_hides_a_newer_one(self):
+        book.note("xysg", 100905, book.OPENED, at("2026-12-24 10:00"))
+        book.note("xysg", 100905, book.UNSURE, at("2026-12-24 09:00"))
+        self.assertEqual({100905: book.OPENED}, self.states())
+
+    def test_a_week_is_kept(self):
+        for day in range(10, 20):
+            book.note("xysg", 100905, book.OPENED, at(f"2026-12-{day} 09:00"))
+        self.assertEqual([f"2026-12-{day}" for day in range(13, 20)], sorted(json.loads(book.FILE.read_text(encoding="utf-8"))["days"]))
+
+
+class LeftTests(Book):
+    def test_glimpses_do_not_fill_a_group(self):
+        """1007 组每天出 4 个。认错四处不能把整组挡掉；看见过的排在前面先去。"""
+        mine = self.of_group(1007, "xysg")
+        for one in mine[-4:]:
+            book.note("xysg", one, book.SEEN, DAY)
+        self.assertEqual(sorted(mine), sorted(self.of_group(1007, "xysg")))
+        self.assertEqual(set(mine[-4:]), set(self.ids()[:4]))
+
+    def test_a_group_that_gave_all_it_has_is_done(self):
+        """1010 组每天 4 个：亲自到过、那里真有东西的凑够 4 处，剩下的不用看了。"""
+        mine = [spot.id for spot in book.spots("xysg") if spot.group == 1010]
+        for one, state in zip(mine, (book.OPENED, book.MIMIC, book.FAILED, book.NONE, book.UNSURE)):
+            book.note("xysg", one, state, DAY)
+        left = self.of_group(1010, "xysg")
+        self.assertTrue(left, "没有的、没看清的不占名额")
+        self.assertFalse(set(mine[:5]) & set(left))
+        book.note("xysg", mine[5], book.OPENED, DAY)
+        self.assertEqual([], self.of_group(1010, "xysg"))
+        self.assertTrue(self.of_group(1007, "xysg"), "别的组照去")
+
+    def test_unclear_ones_wait_until_asked(self):
+        one, two, three = self.ids("fls")[:3]
+        book.note("fls", one, book.UNSURE, DAY)
+        book.note("fls", two, book.FAILED, DAY)
+        book.note("fls", three, book.NONE, DAY)
+        self.assertFalse({one, two, three} & set(self.ids("fls")))
+        again = set(self.ids("fls", again=True))
+        self.assertTrue({one, two} <= again)
+        self.assertNotIn(three, again)
+
+    def test_a_chest_known_to_be_there_is_worth_going_back_for(self):
+        """满了的组里，没开成的那一处宝箱还在；没看清的那处就不用去了。"""
+        mine = [spot.id for spot in book.todo("xysg", DAY) if spot.group == 1007]
+        states = [book.OPENED] * 3 + [book.FAILED, book.UNSURE]
+        for one, state in zip(mine, states):
+            book.note("xysg", one, state, DAY)
+        self.assertEqual([mine[3]], [spot.id for spot in book.todo("xysg", DAY, again=True) if spot.group == 1007])
+        self.assertEqual(1, book.tally("xysg", DAY).odd)
+
+    def test_the_numbers_on_the_page(self):
+        one, two, three, four, five = self.ids("fls")[::6]
+        for spot, state in ((one, book.OPENED), (two, book.OPENED), (three, book.MIMIC), (four, book.UNSURE), (five, book.SEEN)):
+            book.note("fls", spot, state, DAY)
+        told = book.tally("fls", DAY)
+        self.assertEqual((2, 1, 1, 4, 25, 29), (told.opened, told.mimics, told.odd, told.looked, told.left, told.reach))
+        self.assertEqual([8.7, 18.2], [round(book.tally(region, DAY).daily, 1) for region in ("xysg", "fls")])
+        self.assertEqual([10.1, 23.0], [round(book.tally(region, DAY, leave=False).daily, 1) for region in ("xysg", "fls")], "每天固定的那只宝箱怪也算一个")
+
+    def test_the_hopeless_mimic_comes_last(self):
+        self.assertEqual(3001101, self.ids(leave=False)[-1])
+
+
+class FileTests(Book):
+    def test_a_half_written_file_leaves_the_old_one(self):
+        book.note("xysg", 100905, book.OPENED, DAY)
+        before = book.FILE.read_bytes()
+        with patch.object(book, "replace_file", side_effect=OSError("断电")), self.assertRaises(OSError):
+            book.note("xysg", 100906, book.OPENED, DAY)
+        self.assertEqual(before, book.FILE.read_bytes())
+
+    def test_a_broken_file_is_kept_aside(self):
+        for bad in ("{坏了", "[]", '{"schema": 1, "days": {"2026-12-24": {"xysg": {"100905": ["开了"]}}}}',
+                    '{"schema": 1, "days": {"2026-12-24": {"xysg": {"100905": ["开了", "不是时间", ""]}}}}'):
+            with self.subTest(bad):
+                book.FILE.write_text(bad, encoding="utf-8")
+                with self.assertLogs(book.logger):
+                    self.assertEqual({}, self.states())
+                kept, = [path for path in self.root.iterdir() if path != book.FILE]
+                self.assertEqual(bad, kept.read_text(encoding="utf-8"))
+                self.assertFalse(book.FILE.exists())
+                kept.unlink()
+                book.note("xysg", 100905, book.OPENED, DAY)
+                self.assertEqual({100905: book.OPENED}, self.states())
+
+    def test_a_file_someone_holds_is_not_written_over(self):
+        """一时读不出来，不能当成空的再写回去：今天记过的就全没了。"""
+        book.note("xysg", 100905, book.OPENED, DAY)
+        before = book.FILE.read_bytes()
+        with patch.object(Path, "read_bytes", side_effect=PermissionError("正被占着")):
+            self.assertEqual({}, self.states())
+            with self.assertRaises(OSError):
+                book.note("xysg", 100906, book.OPENED, DAY)
+        self.assertEqual(before, book.FILE.read_bytes())
+
+    def test_who_has_an_older_count_can_tell_empty_from_unreadable(self):
+        """平常读不出来当没记过；手里有旧账的说一声 strict，读不出来和空账就分得开。"""
+        book.note("xysg", self.ids()[0], book.OPENED, DAY)
+        with patch.object(book, "_read", side_effect=PermissionError("占着")):
+            self.assertEqual({}, self.states())
+            for ask in (book.known, book.todo, book.tally):
+                with self.assertRaises(OSError):
+                    ask("xysg", DAY, strict=True)
+        book.FILE.unlink()
+        self.assertEqual(0, book.tally("xysg", DAY, strict=True).looked)
+
+    def test_the_stamp_says_when_to_count_again(self):
+        with patch.object(book, "now", lambda: at("2026-12-24 03:59")):
+            first = book.stamp()
+            self.assertEqual(first, book.stamp())
+            book.note("xysg", 100905, book.OPENED, at("2026-12-24 03:59"))
+            second = book.stamp()
+            self.assertNotEqual(first, second)
+        with patch.object(book, "now", lambda: at("2026-12-24 04:00")):
+            self.assertNotEqual(second, book.stamp())
+
+    def test_two_accounts_keep_two_books(self):
+        from src.kibo import account
+        accounts = account.Accounts(self.root)
+        big, small = map(accounts.id_of, ("123456789", "987654321"))
+        accounts.turn(big)
+        book.note("xysg", 100905, book.OPENED, DAY)
+        accounts.turn(small)
+        self.assertEqual({}, self.states())
+        book.note("xysg", 100906, book.NONE, DAY)
+        accounts.turn(big)
+        self.assertEqual({100905: book.OPENED}, self.states())
+        accounts.turn(small)
+        self.assertEqual({100906: book.NONE}, self.states())
+
+
+if __name__ == "__main__":
+    unittest.main()

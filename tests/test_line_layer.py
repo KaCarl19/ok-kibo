@@ -18,7 +18,7 @@ from src.kibo import line_route, line_store
 from src.kibo.mesh_sketch import Drafts
 from src.kibo.route import Route
 from tests.test_line_route import P, line
-from tests.test_line_store import WALL, named
+from tests.test_line_store import WALL, named, older
 
 SPOTS = ((300, 520), (600, 500), (420, 300), (430, 320), (700, 640))
 
@@ -76,9 +76,9 @@ class LayerCase(unittest.TestCase):
         layer.changed.connect(lambda: self.told.append(layer.words()))
         return layer
 
-    def open_map(self, region, *_, **__):
+    def open_map(self, region, clearance=15.):
         self.opened.append((region, threading.current_thread()))
-        return named(region, **self.options)
+        return named(region, clearance=clearance, **self.options)
 
     def until(self, ready, seconds=20.):
         end = time.monotonic() + seconds
@@ -147,9 +147,9 @@ class ComputeTests(LayerCase):
         """读地形要几秒：界面一刻也不等，等的时候说在干什么，好了自己画上。"""
         gate, real = threading.Event(), self.open_map
 
-        def slow(region):
+        def slow(region, *how):
             gate.wait(10)
-            return real(region)
+            return real(region, *how)
         with patch.object(line_route, "open_map", slow):
             begin = time.monotonic()
             self.draw((150, 512), (650, 512))
@@ -229,12 +229,12 @@ class ComputeTests(LayerCase):
         """第一次要几秒，这几秒里又画了好几笔：排着队等，不能几个线程一起读。"""
         inside, most, real = [], [], self.open_map
 
-        def slow(region):
+        def slow(region, *how):
             inside.append(1)
             most.append(len(inside))
             time.sleep(.05)
             inside.pop()
-            return real(region)
+            return real(region, *how)
         with patch.object(line_route, "open_map", slow):
             for k in range(4):
                 self.draw((150 + 100 * k, 512), (240 + 100 * k, 512))
@@ -281,9 +281,9 @@ class ComputeTests(LayerCase):
         self.drawn((150, 512), (400, 512))
         gate, real = threading.Event(), self.open_map
 
-        def slow(region):
+        def slow(region, *how):
             gate.wait(10)
-            return real(region)
+            return real(region, *how)
         with patch.object(line_route, "open_map", slow):
             self.draw((400, 512), (650, 512))
             self.assertIsNotNone(self.layer.shown)
@@ -537,6 +537,108 @@ class BoxTests(LayerCase):
         self.assertEqual(0, self.ui.minutes_for("xysg", []))
 
 
+class HeightTests(LayerCase):
+    """路线照用户选的「离地多高」算。以前一律当 15 米：选了 50 米的，写着看得到的飞过去看不到。"""
+    HIGH = "贴地离地高度(米)"
+
+    def test_everything_uses_the_height_you_chose(self):
+        self.task.config[self.HIGH] = 50.
+        self.assertEqual(50., self.drawn((150, 512), (650, 512)).clearance)
+        self.frame((250, 450), (750, 700))
+        self.until(lambda: self.layer.line is not None and self.layer.line.box is not None)
+        self.assertEqual(50., self.layer.line.route.clearance)
+
+    def test_the_same_limits_as_the_run(self):
+        """任务只收 5 到 80 米，超出的它会收回来，这里也一样。"""
+        for asked, used in ((200., 80.), (1., 5.)):
+            with self.subTest(asked):
+                self.task.config[self.HIGH] = asked
+                self.layer.undo(True)
+                self.assertEqual(used, self.drawn((150, 512), (650, 512)).clearance)
+
+    def test_changing_the_height_works_it_out_again(self):
+        """改完高度翻回大地图：画的、框的都重新算，不用动手再画一遍。"""
+        self.drawn((150, 512), (650, 512))
+        self.task.config[self.HIGH] = 60.
+        self.layer.wake()
+        self.until(lambda: self.layer.line is not None)
+        self.assertEqual(60., self.layer.line.route.clearance)
+        self.frame((250, 450), (750, 700))
+        self.until(lambda: self.layer.line is not None and self.layer.line.box is not None)
+        self.task.config[self.HIGH] = 15.
+        self.layer.wake()
+        self.until(lambda: self.layer.line is not None)
+        self.assertEqual(15., self.layer.line.route.clearance)
+
+    def test_a_changed_height_is_noticed_before_flying(self):
+        self.drawn((150, 512), (650, 512))
+        self.task.config[self.HIGH] = 50.
+        self.layer.fly()                                                # 一直没翻回来过，直接点了飞
+        self.until(lambda: self.layer.said)
+        self.fly.assert_not_called()
+        self.assertIn("离地的高度", self.layer.said[0])
+        self.assertEqual(50., self.layer.line.route.clearance)
+
+    def test_a_framed_plan_at_another_height_asks_first(self):
+        """框好的一片排一遍要很久：高度改过直接点飞，先问要不要重新排，排好的是新高度，能飞。"""
+        self.frame((250, 450), (750, 700))
+        self.until(lambda: self.layer.line is not None)
+        self.task.config[self.HIGH] = 50.
+        self.layer.fly()
+        self.until(lambda: self.layer.ask == "old")
+        self.fly.assert_not_called()
+        self.assertIn("离地的高度", self.layer.words())
+        self.layer.go()
+        self.until(lambda: self.layer.line is not None)
+        self.assertEqual(50., self.layer.line.route.clearance)
+        self.layer.fly()
+        self.until(lambda: self.fly.called)
+
+    def test_a_saved_line_is_worked_out_again(self):
+        self.drawn((150, 512), (650, 512))
+        self.layer.save(self.layer.line, "去山顶")
+        self.task.config[self.HIGH] = 50.
+        self.layer.show(self.layer.kept[0][0])
+        self.until(lambda: self.layer.line is not None)
+        self.assertEqual((50., "去山顶"), (self.layer.line.route.clearance, self.layer.line.name))
+        self.assertIn("离地的高度", self.layer.said[0])
+
+    def test_a_line_from_an_older_version_is_worked_out_again(self):
+        """1.1.1 存的，看到几处会多报；高度没动过也要重新算，还要说清是旧版算的，不能赖用户改过什么。"""
+        self.drawn((150, 512), (650, 512))
+        kept, right = self.layer.save(self.layer.line, "去山顶"), self.layer.line.route.seen
+        older(line_store.path_of(self.lines, kept), seen=[*right, "t3"])
+        self.layer.reload()
+        self.layer.show(self.layer.kept[0][0])
+        self.until(lambda: self.layer.line is not None)
+        self.assertEqual(right, self.layer.line.route.seen)
+        self.assertIn("旧版软件算的", self.layer.said[0])
+
+    def test_a_framed_plan_from_an_older_version_asks_first(self):
+        self.frame((250, 450), (750, 700))
+        self.until(lambda: self.layer.line is not None)
+        older(line_store.path_of(self.lines, self.layer.save(self.layer.line, "一片")))
+        self.layer.reload()
+        self.layer.show(self.layer.kept[0][0])
+        self.until(lambda: self.layer.ask == "old")
+        self.assertIn("旧版软件算的", self.layer.words())
+        self.layer.go()
+        self.until(lambda: self.layer.line is not None)
+        self.assertEqual(15., self.layer.line.route.clearance)
+
+    def test_without_terrain_the_height_changes_nothing(self):
+        """没有地形数据，多高都按平面算：框好的一片不能因此没完没了地重排。"""
+        self.options = dict(self.options, bare=True)
+        self.task.config[self.HIGH] = 50.
+        self.frame((250, 450), (750, 700))
+        self.until(lambda: self.layer.line is not None)
+        opened = len(self.opened)
+        self.layer.use("line")
+        self.layer.use("box")
+        self.assertIsNotNone(self.layer.line)
+        self.assertEqual(opened, len(self.opened))
+
+
 class FlyTests(LayerCase):
     def test_flying_saves_the_line_and_hands_it_over(self):
         route = self.drawn((150, 512), (650, 512))
@@ -627,9 +729,9 @@ class FlyTests(LayerCase):
         self.drawn((150, 512), (400, 512))
         gate, real = threading.Event(), self.open_map
 
-        def slow(region):
+        def slow(region, *how):
             gate.wait(10)
-            return real(region)
+            return real(region, *how)
         with patch.object(line_route, "open_map", slow):
             self.layer.fly()
             self.assertTrue(self.layer.working)
@@ -1016,6 +1118,24 @@ class PanelTests(LayerCase):
             need = spots.fontMetrics().boundingRect(self.ui.QRect(0, 0, spots.viewport().width() - 34, 9999), self.ui.Qt.TextWordWrap, item.text()).height()
             self.assertGreaterEqual(spots.visualItemRect(item).height(), need)
         self.assertGreater(spots.visualItemRect(spots.item(1)).height(), 3 * spots.fontMetrics().height())
+
+    def test_flying_high_is_named_as_a_reason(self):
+        """飞得高，框里看不到的就多。只说「在山洞里」「离得太远」，他不知道把高度调低就行。"""
+        open_air = patch("src.kibo.line_route.walled_off", return_value=False)      # 图是编的，不能拿真图的空气墙去量
+        open_air.start()
+        self.addCleanup(open_air.stop)
+        self.options = dict(targets=((420, 512), (430, 512, 10.)))      # 后一个在洞里，怎么飞都看不到
+        for high, told in ((15., False), (60., True)):
+            with self.subTest(high):
+                self.task.config["贴地离地高度(米)"] = high
+                self.frame((250, 450), (750, 700))
+                self.until(lambda: self.layer.line is not None and self.layer.line.route.clearance == high)
+                self.assertTrue(self.layer.line.route.missed)
+                self.assertEqual(told, "离地 60 米" in self.panel.note.text())
+        self.options = dict(targets=((420, 512),))
+        self.frame((250, 460), (750, 700))
+        self.until(lambda: self.layer.line is not None and not self.layer.line.route.missed)
+        self.assertNotIn("离地 60 米", self.panel.note.text(), "全看得到就不提")
 
     def test_without_terrain_data_it_warns(self):
         self.options = dict(bare=True)

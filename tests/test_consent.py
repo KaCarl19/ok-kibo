@@ -74,6 +74,17 @@ class RecordTests(Case):
         self.assertEqual(("act_ai", "配队伍", 1), (row["id"], row["who"], row["text"]))
         self.assertTrue(row["at"] and row["off"], "哪天同意、哪天收回都要留着")
 
+    def test_said_yes_before(self):
+        """以前点过头没有。收回了的、说明后来改了的都算点过：不拿同一件事再去问他。"""
+        self.assertFalse(consent.ever("upload_found"))
+        consent.agree("upload_found")
+        self.assertTrue(consent.ever("upload_found"))
+        consent.withdraw("upload_found")
+        self.assertTrue(consent.ever("upload_found"))
+        self.assertFalse(consent.ever("send_phone"))
+        self.reopened()
+        self.assertTrue(consent.ever("upload_found"))
+
     def test_agree_again_after_taking_back(self):
         consent.agree("upload_found")
         consent.withdraw("upload_found")

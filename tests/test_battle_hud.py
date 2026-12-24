@@ -869,10 +869,17 @@ class Specials(Case):
         self.assertEqual([False, True], [hud.special(img, foe) is not None for foe in sorted(hud.look(img).foes, key=lambda foe: foe.box[0])])
 
     def test_at_the_edge_of_the_picture(self):
-        """有一截在画面外面：说看不到，不能说成没有，也不能报错。"""
+        """有一截在画面外面：说看不到，不能说成没有，也不能报错。只切掉一点点的也认不出来了（各种底、各种大小画上去试，十五张一张都认不出），一样是看不到。"""
         img = world(31, True).img
         for box in ((900, 50, 1020, 54), (-20, 400, 100, 404), (1850, 400, 1970, 404), (900, 2, 1020, 6)):
-            self.assertIs(None if box in ((900, 50, 1020, 54), (-20, 400, 100, 404)) else False, hud.special(img, hud.Enemy("小怪", box=box)), box)          # 前两条只差一点点，还看得全
+            self.assertIs(False, hud.special(img, hud.Enemy("小怪", box=box)), box)
+        for wide in (100, 140, 190):
+            for up in (3.2, 3.5, 4.2):          # 血条顶边离画面上边有几个圆标高：3.52 个的时候，那一行正好顶着画面上边
+                x, y = 860, up * wide / 7.4
+                img = world(12, True).special(x + .155 * wide, y - .475 * wide, .685 * wide).img
+                with self.subTest(wide=wide, up=up):
+                    said = hud.special(img, hud.Enemy("小怪", box=(x, y, x + wide, y + 4)))
+                    self.assertTrue(said if up > 4 else said is False, said)
         self.assertIs(False, hud.special(img, hud.Tag(1., 1., 1., .9)))
         self.assertIsNone(hud.special(img, hud.Enemy("小怪", box=(900, 400, 1020, 404))))
 

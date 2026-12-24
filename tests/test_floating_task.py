@@ -193,7 +193,7 @@ class StopStrip(env.Case):
         """用自己的桌面跑：点了开始先数五秒。"""
         self.task.config[actions.RISK] = True
         with patch.object(self.env.devices, "uses_child_session", return_value=False):
-            self.assertEqual("", actions.start_run(self.window))
+            self.assertEqual("", actions.start_run(self.window, asked=True), "和测过的不一样要先问的，另有测试")
 
     def test_long_sentence_is_shortened_not_cut(self):
         self.task.name = "名字特别长的一个任务，长到小窗里一行写不下"

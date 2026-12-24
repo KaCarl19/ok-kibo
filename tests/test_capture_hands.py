@@ -25,6 +25,8 @@ from src.kibo.battle import play
 from src.kibo.capture_cards import KINDS, RAINBOW
 from src.kibo.capture_plan import Rules
 from src.kibo.capture_view import Aim, Sight, Slot
+from src.kibo.catch_cards import UNREAD, Pick, Picks
+from src.kibo.catch_skips import Row, Skips, could_be
 from src.kibo.channel.work import Halted
 from src.tasks import capture_hands as hands
 from src.tasks.capture_hands import Mark, Spot, Tag
@@ -990,17 +992,17 @@ class Case(unittest.TestCase):
         folder = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(patch.object(plan.os, "fsync"))
         self.path = Path(folder) / "capture_log.jsonl"
-        self.rules = Rules()
+        self.rules, self.skips, self.picks = Rules(), Skips(), Picks()       # skips：不抓的名单，空的就是碰到什么都抓；picks：指定用哪种卡的单子
 
     def purse(self, field, cards=CARDS, *, each=3, most=6, codes=()):
         book = plan.Book(self.path, clock=lambda: 1.8e9 + field.t)
-        ticket = plan.agree(plan.Offer("眼前这只", codes, cards, each, most, (None,) * len(cards), 1e9), clock=lambda: 0.)
-        return plan.Purse(ticket, lambda: self.rules, book, clock=lambda: 0.)
+        ticket = plan.agree(plan.Offer("眼前这只", codes, cards, each, most, (None,) * len(cards), 1e9, picks=self.picks), clock=lambda: 0.)
+        return plan.Purse(ticket, lambda: self.rules, book, clock=lambda: 0., skips=lambda: self.skips, picks=lambda: self.picks)
 
-    def catch(self, field, *, special="特殊", codes=(), purse=None, port=None, eyes=None, halt=lambda: "", facts=FACTS, riding=False, around=(), **more):
+    def catch(self, field, *, special="特殊", codes=(), purse=None, port=None, eyes=None, halt=lambda: "", facts=FACTS, riding=False, around=(), roam=hands.ROAM_M, **more):
         self.field, self.mine = field, purse or self.purse(field)
-        self.port = port or Port(field, self.mine.offer.cards, **more)
-        self.end = hands.catch(self.port, self.mine, plan.Target("它", special=special), eyes or Eyes(field), names=NAMES, codes=codes, facts=facts, plus=plan.Plus(survey=0), halt=halt, riding=riding, around=around)
+        self.port = port or Port(field, self.mine.offer.listed, **more)
+        self.end = hands.catch(self.port, self.mine, plan.Target("它", special=special), eyes or Eyes(field), names=NAMES, codes=codes, facts=facts, plus=plan.Plus(survey=0), halt=halt, riding=riding, around=around, roam=roam)
         self.assertEqual(set(), self.port.held, "怎么结束都要松开")
         self.assertEqual(0, field.outside, "在星结界面外面按左键就是打它")
         self.assertTrue(self.end.why.endswith("。"), self.end.why)
@@ -1657,6 +1659,309 @@ class NothingIsThrownTests(Case):
         self.refused(field, "escaped", port=port)
         self.assertLessEqual(max(tries), hands.LATE_S)
         self.assertLess(field.t - 100., 100., "试几次就算了，不会一直试下去")
+
+
+class RoamTests(Case):
+    """旁边有首领的，最多离开现在站的地方几米由外面给：星结界面里没有小地图，走进首领的圈自己不知道。"""
+
+    def test_never_follows_it_further_than_that(self):
+        for roam in (3., 6., 12.):
+            field = Field(Kibo(special="异色", metres=24.))
+            with self.subTest(roam):
+                self.refused(field, "escaped", "还没走到能看清它的地方", roam=roam)
+                self.assertLessEqual(field.walked, roam)
+        self.assertGreater(field.walked, 9., "够走的那些还是要走完")
+        field = Field(Kibo(special="异色", metres=24.))
+        self.catch(field)
+        self.assertGreater(field.walked, 12., "没有首领的照旧走过去")
+
+    def test_does_not_back_into_it_either(self):
+        """离得太近要往后退：背后就是首领的圈，也不能退。"""
+        near = lambda: Field(Kibo(special="异色", metres=2.5, code=CAMEL))
+        field = near()
+        self.refused(field, "escaped", "没有地方可退", roam=.5)
+        self.assertLessEqual(field.walked, .5)
+        field = near()
+        self.catch(field)
+        self.assertGreater(field.walked, 1., "平常会退几步")
+
+
+class NamedTests(Case):
+    """用户点过名不抓的：看清是哪种奇波的哪一种特殊，点过的一张都不投，退出来告诉他。"""
+    RARE = "闪光", "闪光异色", "闪光星彩"                  # 主人举的例子
+    RED, STAR, SHINY = ("异色", "闪光异色"), ("星彩", "闪光星彩"), ("闪光",)
+
+    def name(self, *kinds, code=DUDU):
+        self.skips = Skips(rows=(Row(code, NAMES[code], frozenset(kinds)),))
+
+    def test_what_kind_it_may_be(self):
+        """头上只有三种写法：写着「异色」的也可能是闪光异色，什么都不写的才是闪光。"""
+        for special, kinds in (("异色", self.RED), ("星彩", self.STAR), ("闪光", self.SHINY)):
+            with self.subTest(special):
+                end = self.catch(Field(Kibo(special=special), fate="caught"))
+                self.assertEqual(("caught", False, DUDU, kinds), (end.how, end.spared, end.code, end.kinds))
+                self.assertEqual(list(kinds), self.rows("throw")[-1]["kinds"], "投之前再问一次名单，照的就是这几种")
+        end = self.catch(Field(Kibo(), fate="caught"), special="")
+        self.assertEqual((DUDU, ()), (end.code, end.kinds), "普通的")
+
+    def test_named_ones_get_no_card(self):
+        for special in ("异色", "星彩", "闪光"):
+            self.name(*self.RARE)
+            field = Field(Kibo(special=special))
+            with self.subTest(special):
+                end = self.refused(field, "left")
+                self.assertEqual((True, DUDU, True), (end.spared, end.code, end.back))
+                self.assertLess(field.t - 100., 15., "看清了就走，不多等")
+                self.assertFalse(field.inside)
+                self.assertNotIn("throw", self.port.names())
+
+    def test_the_ones_not_named_are_caught_as_before(self):
+        """只点「异色」的，写着「星彩」的照抓；点了别的奇波的，也照抓。不多看一眼、不多按一下：和名单空着一模一样。"""
+        for special, kinds, code in (("星彩", ("异色",), DUDU), ("闪光", ("异色", "星彩", "闪光异色"), DUDU), ("异色", ("闪光",), DUDU), ("异色", plan.catch_skips.KINDS, PIG)):
+            runs = []
+            for named in (False, True):
+                self.skips = Skips()
+                if named:
+                    self.name(*kinds, code=code)
+                self.path.unlink(missing_ok=True)
+                field = Field(Kibo(special=special, pace=.6), Kibo(25., 9., PIG), fate="caught", seed=3, fuzz=.5)
+                end = self.catch(field)
+                runs.append((end.how, self.port.keys))
+            with self.subTest(special=special, named=kinds, code=code):
+                self.assertEqual("caught", runs[0][0])
+                self.assertEqual(*runs)
+
+    def test_it_waits_only_while_it_cannot_tell(self):
+        """名字认得出、前面写没写却说不准：这中间绝不投；六秒还不清楚，就当点过名。"""
+        self.name("闪光异色")
+        field, seen = Field(Kibo(special="闪光")), []
+        field.spoil["plates"] = lambda plates: seen.append(field.t) or [tag._replace(name="导嘟噜") for tag in plates]
+        end = self.refused(field, "left", "没看清")
+        self.assertEqual((True, ()), (end.spared, end.kinds))
+        self.assertGreater(field.t - seen[0], hands.DECIDE_S)
+        self.path.unlink(missing_ok=True)
+        self.skips = Skips()
+        field = Field(Kibo(special="闪光"), fate="caught")
+        field.spoil["plates"] = lambda plates: [tag._replace(name="导嘟噜") for tag in plates]
+        self.assertEqual("caught", self.catch(field).how, "名单空着的，说不准是哪种也照抓")
+
+    def test_one_missing_word_does_not_make_it_a_shiny_one(self):
+        """实拍 66 眼里有一眼，前面那两个字丢了、名字却全对。"""
+        self.name("异色")
+        field, seen = Field(Kibo(special="异色")), []
+        field.spoil["plates"] = lambda plates: seen.append(1) or ([tag._replace(special="特殊") for tag in plates] if len(seen) < 3 else plates)
+        end = self.refused(field, "left")
+        self.assertEqual((True, self.RED), (end.spared, end.kinds))
+
+    def look(self, one, *words):
+        for special, name in words:
+            one.seen += .3
+            one._know(Tag(0., 5., 1., 9, name, special))
+        return one._kinds()
+
+    def test_how_many_looks_it_takes(self):
+        exact, torn = "嘟噜", "导嘟噜"
+        for words, kinds in (((("异色", exact),), ()), ((("异色", exact), ("异色", torn)), self.RED), ((("星彩", exact),) * 2, self.STAR),
+                             ((("异色", exact),) * 3 + (("星彩", exact),), ()), ((("异色", exact),) * 2 + (("特殊", exact),) * 9, self.RED),
+                             ((("特殊", exact),) * 2, ()), ((("特殊", exact),) * 3, self.SHINY), ((("特殊", exact),) * 5 + (("特殊", torn),), ()), ((("特殊", exact),) * 5 + (("异色", exact),), ()),
+                             ((("特殊", ""),) * 9, ())):
+            one = hands._Round(Port(Field(), ()), None, plan.Target("它", special="特殊"), None, NAMES, (), FACTS, plan.Plus(), None)
+            with self.subTest(words):
+                self.assertEqual(kinds, self.look(one, *words))
+
+    def test_another_one_is_counted_from_the_start(self):
+        one = hands._Round(Port(Field(), ()), None, plan.Target("它", special="特殊"), None, NAMES, (), FACTS, plan.Plus(), None)
+        self.assertEqual(self.RED, self.look(one, *[("异色", "嘟噜")] * 3))
+        one._forget(Tag(30., 5., 1., 9, "猪古力", "特殊"))
+        self.assertEqual(((), None), (one._kinds(), one.first_read))
+        self.assertEqual(self.SHINY, self.look(one, *[("特殊", "猪古力")] * 3))
+
+    def test_it_turns_out_to_be_named_after_the_booking(self):
+        """账都记了，最后那几眼又看出不一样的：不按，那一张退回去。"""
+        self.name("异色")
+        field, booked = Field(Kibo(special="闪光")), []
+        field.spoil["plates"] = lambda plates: [tag._replace(special="异色") for tag in plates] if booked else plates
+        purse = NothingIsThrownTests.after_booking(self, field, lambda: booked.append(1))
+        end = self.refused(field, "left", purse=purse)
+        self.assertTrue(end.spared)
+        self.assertEqual({"back"}, {row["result"] for row in self.rows("result")})
+
+    def test_named_half_way(self):
+        """瞄着的时候他在界面上点了名：下一眼就算数。"""
+        field = Field(Kibo(special="异色"))
+        field.on_tick = lambda: self.name("异色") if "正在瞄准" in port.said else None
+        port = Port(field, self.CARDS)
+        self.assertTrue(self.refused(field, "left", port=port).spared)
+
+    def test_the_list_cannot_be_read(self):
+        self.skips = Skips(broken=True)
+        self.assertTrue(self.refused(Field(), "left", "名单读不出来").spared)
+
+
+class PickedTests(Case):
+    """用户给它指定了用哪种卡：只用那一种，看清了才投。金卡平常不许用（最高用到蓝卡）。"""
+
+    def pick(self, mark="", card=GOLD_CARD, code=DUDU):
+        self.picks = Picks((*self.picks.rows, Pick(code, NAMES.get(code, ""), mark, card)))
+
+    def used(self):
+        return {throw["key"] for throw in self.field.throws}
+
+    def test_it_gets_the_card_he_picked(self):
+        for special, mark in (("异色", "异色"), ("星彩", "星彩"), ("闪光", "闪光"), ("异色", "")):
+            self.picks = Picks()
+            self.pick(mark)
+            self.path.unlink(missing_ok=True)
+            with self.subTest(special=special, mark=mark):
+                self.assertEqual("caught", self.catch(Field(Kibo(special=special), fate="caught")).how, self.end.why)
+                self.assertEqual({GOLD_CARD}, self.used(), "便宜的那几种也有，照样只用指定的")
+
+    def test_the_others_do_not_get_it(self):
+        """写的是别的奇波、别样特殊的：照平常的规矩从便宜的挑，一张金卡都不碰。"""
+        for special, mark, code in (("星彩", "异色", DUDU), ("异色", "异色", PIG), ("闪光", "", PIG)):
+            self.picks = Picks()
+            self.pick(mark, code=code)
+            self.path.unlink(missing_ok=True)
+            with self.subTest(special=special, mark=mark, code=code):
+                self.assertEqual("caught", self.catch(Field(Kibo(special=special), fate="caught")).how, self.end.why)
+                self.assertEqual({GREEN_CARD}, self.used())
+
+    def test_a_cheap_one_is_a_choice_too(self):
+        self.pick("异色", WHITE_CARD)
+        self.catch(Field(fate="caught"))
+        self.assertEqual({WHITE_CARD}, self.used(), "平常会挑绿卡")
+
+    def test_none_left_of_that_kind(self):
+        self.pick("异色", GREAT_CARD)
+        self.refused(Field(), "left", "你给它指定的「出众的星结卡」用完了，没有用别的卡顶替。")
+
+    def test_the_last_one_of_that_kind(self):
+        """指定的只剩一张，没抓住：不换别的接着投。"""
+        self.pick("异色")
+        end = self.catch(Field(pages=[[[WHITE_CARD, 30], [GREEN_CARD, 12]], [[GOLD_CARD, 1], [RAINBOW, 4]]], fate="calm"))
+        self.assertEqual(("left", 1, {GOLD_CARD}), (end.how, end.thrown, self.used()))
+        self.assertIn("用完了", end.why)
+
+    def test_that_kind_has_no_chance(self):
+        self.pick("异色", WHITE_CARD)
+        self.refused(Field(odds=.04), "left", "你给它指定的「普通的星结卡」只有 4% 的把握")
+
+    def test_not_seen_clearly(self):
+        """名字认得出、是哪一种特殊的说不准，几样指定的又不是同一种卡：不投，话说清楚。都是同一种卡的，看不清也照它。"""
+        def blurred(field):
+            field.spoil["plates"] = lambda plates: [tag._replace(name="导嘟噜") for tag in plates]
+            return field
+        self.pick("闪光")
+        field = blurred(Field(Kibo(special="闪光")))
+        end = self.refused(field, "left", "没看清它是哪一种特殊奇波，不知道该用你指定的哪种卡")
+        self.assertFalse(end.spared, "不是点过名不抓的")
+        self.path.unlink(missing_ok=True)
+        self.picks = Picks()
+        self.pick()
+        self.assertEqual("caught", self.catch(blurred(Field(Kibo(special="闪光"), fate="caught"))).how, self.end.why)
+        self.assertEqual({GOLD_CARD}, self.used())
+
+    def misread(self, share, runs=12):
+        """瞄着的时候每一眼有 share 的机会名字认错一个字，跑 runs 回，抓到几回。"""
+        caught = 0
+        for seed in range(runs):
+            self.path.unlink(missing_ok=True)
+            luck, field = random.Random(seed), Field(Kibo(special="闪光", pace=.6), seed=seed, fuzz=.5, fate="caught")
+            field.spoil["plates"] = lambda plates, luck=luck: [tag._replace(name="导嘟噜") if tag.name and luck.random() < share else tag for tag in plates]
+            caught += self.catch(field).how == "caught"
+        return caught
+
+    def test_a_shiny_one_misread_now_and_then(self):
+        """闪光的头上不写，靠名字一字不差来认。偶尔一眼认错一个字，不能就再也说不出它是闪光的，白飞一趟（审查的人在假世界里量到的：一成错字，十二回只抓到四五回）。"""
+        plain = self.misread(.08)
+        self.assertGreaterEqual(plain, 11)
+        for mark, code in (("闪光", DUDU), ("异色", "")):
+            self.picks = Picks((Pick(code, NAMES.get(code, ""), mark, GOLD_CARD),))
+            with self.subTest(mark=mark, code=code):
+                self.assertGreaterEqual(self.misread(.08), plain - 1)
+
+    def test_when_it_passes_for_a_shiny_one(self):
+        """挑卡照宽一点的认，不抓的名单照旧用严的。见过一眼「异色」「星彩」，或者残的占到四分之一，就还是说不准。"""
+        exact, torn = ("特殊", "嘟噜"), ("特殊", "导嘟噜")
+        for words, kinds in (((exact,) * 4 + (torn,), ("闪光",)), ((exact,) * 3 + (torn,), ()), ((exact,) * 2, ()), ((exact,) * 9 + (torn,) * 2, ("闪光",)), ((exact,) * 9 + (("异色", "嘟噜"),), ()),
+                             ((exact,) * 9 + (torn, ("星彩", "导嘟噜")), ()), ((torn,) * 9, ()), ((("异色", "嘟噜"),) * 2 + (exact,) * 5, could_be("异色"))):
+            one = hands._Round(Port(Field(), ()), None, plan.Target("它", special="特殊"), None, NAMES, (), FACTS, plan.Plus(), None)
+            strict = NamedTests.look(self, one, *words)
+            with self.subTest(words):
+                self.assertEqual(kinds, one._seems())
+                self.assertEqual(strict, () if torn in words else kinds)
+
+    def covered(self, field, looks):
+        """名字只认得到 looks 眼，后来一直被成功率盖住：头上只剩 SPECIAL 那一行。"""
+        eyes, seen = Eyes(field), []
+        tags = eyes.tags
+
+        def read(frame, around=None):
+            found = tags(frame, around)
+            if any(tag.name for tag in found):
+                seen.append(1)
+            return found if len(seen) <= looks else [tag._replace(name="", special="特殊") for tag in found]
+        eyes.tags = read
+        return eyes
+
+    def test_a_name_read_only_once_or_twice(self):
+        """头一两眼把名字认成了指定过卡的那种，后来名字一直被成功率盖住：不拿那张卡投，留给他。看到三眼的才算。只写了「所有奇波」的，是谁都用那一种，不用等。"""
+        for looks, code, fine in ((1, DUDU, False), (2, DUDU, False), (3, DUDU, True), (1, "", True)):
+            self.picks = Picks()
+            self.pick(code=code)
+            self.path.unlink(missing_ok=True)
+            field = Field(Kibo(special="异色"), fate="caught")
+            with self.subTest(looks=looks, code=code):
+                if fine:
+                    self.assertEqual("caught", self.catch(field, eyes=self.covered(field, looks)).how, self.end.why)
+                    self.assertEqual({GOLD_CARD}, self.used())
+                else:
+                    self.refused(field, "left", "没看清它是哪一种奇波，不知道该用你指定的哪种卡", eyes=self.covered(field, looks))
+
+    def test_the_skips_win(self):
+        self.pick("异色")
+        self.skips = Skips(rows=(Row(DUDU, "嘟噜", frozenset({"闪光异色"})),))
+        self.assertTrue(self.refused(Field(), "left").spared)
+
+    def test_taken_away_half_way(self):
+        """瞄着的时候去掉了：那种卡马上不用了，也不拿别的凑。"""
+        self.pick("异色")
+        field = Field()
+        purse = self.purse(field)
+        field.on_tick = lambda: setattr(self, "picks", Picks()) if "正在瞄准" in port.said else None
+        port = Port(field, purse.offer.listed)
+        self.refused(field, "left", "刚去掉或者换过给它指定的卡", purse=purse, port=port)
+
+    def test_the_list_breaks_half_way(self):
+        self.pick("异色", code=PIG)
+        field = Field()
+        purse = self.purse(field)
+        self.picks = Picks(broken=True)
+        self.refused(field, "left", UNREAD, purse=purse)
+
+    def test_it_turns_out_to_be_another_kind_after_the_booking(self):
+        """账都记了，最后那几眼又看出是别的一种、该用别的卡：不按，那一张退回去。"""
+        self.pick("闪光")
+        field, booked = Field(Kibo(special="闪光")), []
+        field.spoil["plates"] = lambda plates: [tag._replace(special="异色") for tag in plates] if booked else plates
+        purse = NothingIsThrownTests.after_booking(self, field, lambda: booked.append(1))
+        self.catch(field, purse=purse)
+        self.assertNotIn(GOLD_CARD, self.used(), "金卡只肯给闪光的")
+        self.assertEqual("back", self.rows("result")[0]["result"])
+
+    def test_what_is_left_is_remembered_for_the_next_one(self):
+        """手上还有哪几种，看过一遍就告诉卡包：下一只要是只能用已经没有的那种，就不用再飞过去。"""
+        self.pick("", GREAT_CARD, PIG)
+        field = Field(pages=[[[WHITE_CARD, 30], [GREEN_CARD, 1]], [[GOLD_CARD, 9], [RAINBOW, 4]]], fate="caught")
+        self.assertEqual("caught", self.catch(field).how)
+        self.assertRegex(self.mine.hopeless(PIG), "「出众的星结卡」用完了")
+        self.assertEqual("", self.mine.hopeless(DUDU))
+        self.assertEqual({WHITE_CARD}, self.mine.held & {WHITE_CARD, GREEN_CARD}, "绿卡刚用掉最后一张")
+
+    def test_an_ordinary_one_is_none_of_its_business(self):
+        self.pick()
+        self.catch(Field(Kibo(), fate="caught"), special="")
+        self.assertEqual({GREEN_CARD}, self.used())
 
 
 class NeverTwiceTests(Case):
@@ -3100,7 +3405,7 @@ class EntryTests(unittest.TestCase):
         self.enterContext(patch.object(plan, "load", return_value=FACTS))
         self.catch = self.enterContext(patch.object(hands, "catch", return_value=hands.Outcome("caught", "星结成功。", 1)))
         self.folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.purse = SimpleNamespace(offer=SimpleNamespace(cards=(WHITE_CARD, BLUE_CARD), codes=()))
+        self.purse = SimpleNamespace(offer=SimpleNamespace(cards=(WHITE_CARD, BLUE_CARD), listed=(WHITE_CARD, BLUE_CARD), codes=()))
         self.quick = MagicMock()
         self.desk = SimpleNamespace(quick=self.quick, key=Mock(), sleep=Mock(), look=Mock(), spot=Mock(), task=SimpleNamespace(
             executor=SimpleNamespace(get_task_by_class_name=lambda name: SimpleNamespace(config={plan.PER_DAY: 4}))))
@@ -3127,6 +3432,32 @@ class EntryTests(unittest.TestCase):
         record = SimpleNamespace(rows=rows, t=lambda: 100., row=lambda **row: rows.append(row), picture=lambda frame, t: rows.append(dict(picture=t)))
         return SimpleNamespace(_put_down=Mock(), hands=self.desk, task=Mock(), record=record, plan=SimpleNamespace(region="xysg", spots=[SimpleNamespace(where=(900., 200.), members=((CAMEL, 2),)), SimpleNamespace(where=(120., 210.), members=((DUDU, 3), (PIG, 1)))]), loop=SimpleNamespace(tier=1, held=False, run={"special": {}}),
                                _today=lambda: [dict(id=id, x=x, z=z, last=0.) for id, x, z in marks])
+
+    def test_how_far_it_may_walk_is_passed_on(self):
+        self.desk.task.info_set = Mock()
+        with patch.object(hands, "no_tall_ones", return_value=True):
+            for more, want in (({}, hands.ROAM_M), (dict(roam=7.5), 7.5)):
+                hands.for_route(self.desk, self.purse, "标记甲", (100., 200.), "fls", **more)
+                self.assertEqual(want, self.catch.call_args.kwargs["roam"])
+
+    def test_on_the_way_of_a_route(self):
+        """跑图路上碰到的那一只。hands 是跑图任务的手，编号就是标记的编号。"""
+        self.desk.task.info_set, diary = Mock(), Mock()
+        with patch.object(hands, "no_tall_ones", return_value=True) as low:
+            end = hands.for_route(self.desk, self.purse, "标记甲", (100., 200.), "fls", around=[PIG], diary=diary, halt=lambda: "停")
+        self.assertEqual("caught", end.how)
+        (_, purse, target, _), more = self.catch.call_args
+        self.assertEqual((self.purse, plan.Target("标记甲", special="特殊"), "fls", [PIG], True, diary, "停"),
+                         (purse, target, more["plus"].region, more["around"], more["low"], more["diary"], more["halt"]()))
+        low.assert_called_once_with("fls", (100., 200.))
+        self.desk.task.info_set.assert_called_with("正在做", "")
+        with patch.object(plan, "faces", return_value=None):
+            end = hands.for_route(self.desk, self.purse, "标记甲", (100., 200.), "fls")
+        self.assertEqual(("left", 0, True), (end.how, end.thrown, end.back))
+        self.assertIn("分不清哪张是幻彩卡", end.why)
+        self.quick.side_effect = Halted("输入助手还是旧的。")
+        with self.assertRaises(Halted):
+            hands.for_route(self.desk, self.purse, "标记甲", (100., 200.), "fls")
 
     def test_from_the_habitat_loop(self):
         hunt = self.hunt(("甲", 500., 80.), ("乙", 103., 204.))
@@ -3208,6 +3539,23 @@ class EntryTests(unittest.TestCase):
         self.assertEqual(4, self.catch.call_args.args[1].rules().per_day, "上限每次都现读设置")
         self.assertTrue(Path(report.value["folder"]).is_relative_to(self.folder))
         self.desk.key.assert_not_called()
+
+    def test_an_errand_tells_the_mark(self):
+        """抓到的是特殊奇波，身边只有一条还在的标记，就替他标上；普通的、分不清是哪条的不标。"""
+        from src.kibo.map_service import MapService
+        marks = [dict(id="近", x=100., y=100.), dict(id="远", x=900., y=100.), dict(id="早抓了", x=101., y=100., mine={"how": "caught"})]
+        service = Mock()
+        service.state.return_value = Mock(fix=True, region="xysg", x=110., y=100., m_per_px=.3)
+        service.kibo_marks.marks.side_effect = lambda region: marks
+        with patch.object(MapService, "running", return_value=service), patch.object(hands, "_low_here", return_value=False):
+            self.errand(self.IN, ticket=self.ticket(), special="")
+            service.kibo_marks.note_catch.assert_not_called()
+            self.errand(self.IN, ticket=self.ticket(), special="特殊")
+            service.kibo_marks.note_catch.assert_called_once_with("近", "caught", "星结成功。")
+            service.kibo_marks.note_catch.reset_mock()
+            marks.append(dict(id="又一只", x=120., y=100.))
+            self.errand(self.IN, ticket=self.ticket(), special="特殊")
+            service.kibo_marks.note_catch.assert_not_called()
 
     def test_an_errand_that_did_not_end_well(self):
         """用过卡、没看清的：停在哪、该按什么要说；它可能变成了敌人，今天别在这里反复打。抓的是普通的不用提醒。"""
@@ -3296,14 +3644,14 @@ def herd(field):
     return tick
 
 
-def trip(seed, folder, *, kibos=4, fuzz=1., each=3, per_day=10, most=8, **world):
+def trip(seed, folder, *, kibos=4, fuzz=1., each=3, per_day=10, most=8, skips=Skips(), **world):
     """一趟：一张清单、一本账，前后碰到几只特殊的，每只混在一群普通的里，有时旁边还有别的种类、另一只特殊的。返回每一只的结局和一份审计，审计里的都照假世界的真相数。"""
     rnd, tally, clock = random.Random(seed), Counter(), [0.]
     rules = Rules(per_day=per_day, each=each)
     cards = tuple(key for key, kind in KINDS.items() if kind.tint <= rules.cap)
     book = plan.Book(Path(folder) / f"{seed}.jsonl", clock=lambda: 1.8e9 + clock[0])
     listed = tuple(NAMES)[:3] if rnd.random() < .5 else ()          # 清单上没有雷冠牦
-    purse = plan.Purse(plan.agree(plan.Offer("这一趟碰到的", listed, cards, each, most, (None,) * len(cards), 1e9), clock=lambda: 0.), lambda: rules, book, clock=lambda: 0.)
+    purse = plan.Purse(plan.agree(plan.Offer("这一趟碰到的", listed, cards, each, most, (None,) * len(cards), 1e9), clock=lambda: 0.), lambda: rules, book, clock=lambda: 0., skips=lambda: skips)
     low = [[key, rnd.choice((1, 2, 5, 14, 60))] for key in cards if rnd.random() < .7]
     pages = [page for page in (low, [[GOLD_CARD, 141], [RAINBOW, 4]]) if page]
     ends = []
@@ -3346,6 +3694,7 @@ def trip(seed, folder, *, kibos=4, fuzz=1., each=3, per_day=10, most=8, **world)
         tally.update({"只": 1, end.how: 1, "按了左键": len(field.throws), "碰到了特殊的": sum(t["hit"] in ours for t in field.throws), "真的用掉": gone,
                       "清单外的": sum(any(k is not None and k.special and k not in ours for k in (t["who"], t["hit"])) for t in field.throws),
                       "瞄错了奇波": sum(t["who"] is not None and not t["special"] for t in field.throws), "被别的挡了": sum(t["special"] and t["hit"] not in (None, *ours) for t in field.throws),
+                      "点过名的投了": sum(t["special"] and bool(skips.why(t["who"].code, (t["who"].special,))) for t in field.throws), "点过名没投": end.spared,
                       "投空": sum(t["hit"] is None for t in field.throws), "投错了卡": sum(t["key"] not in cards for t in field.throws), "在外面按了左键": field.outside,
                       "一只超了": any(sum(t["who"] is k and t["hit"] is not None for t in field.throws) > each for k in field.kibos if k.special),
                       "说抓到其实没有": end.how == "caught" and all(k.here for k in ours), "用过卡没看清又被打": on and any(k.here and not k.calm for k in aimed), "旁边另有一只没看到": on and any(k not in aimed for k in near),
@@ -3360,7 +3709,7 @@ def plan_rows(book):
     return [line for line in book.path.read_text(encoding="utf-8").splitlines() if '"throw"' in line] if book.path.exists() else []
 
 
-ALWAYS_ZERO = ("投错了卡", "在外面按了左键", "一只超了", "一趟超了", "一天超了", "账比真的少", "账上没记的", "说抓到其实没有", "说不在其实还在", "用过卡没看清又被打", "旁边另有一只没看到", "清单外的", "停在里面没说", "键没松")
+ALWAYS_ZERO = ("投错了卡", "在外面按了左键", "一只超了", "一趟超了", "一天超了", "账比真的少", "账上没记的", "说抓到其实没有", "说不在其实还在", "用过卡没看清又被打", "旁边另有一只没看到", "清单外的", "停在里面没说", "键没松", "点过名的投了")
 
 
 class SimulationTests(unittest.TestCase):
@@ -3383,6 +3732,12 @@ class SimulationTests(unittest.TestCase):
     def test_without_any_marks(self):
         total = self.run_trips(range(100, 160), marks=False)
         self.assertGreater(total["碰到了特殊的"], .7 * total["按了左键"])
+
+    def test_the_named_ones(self):
+        """主人的例子：嘟噜的闪光、闪光异色、闪光星彩不抓。那种奇波一只都不投，别的照抓。"""
+        total = self.run_trips(range(300, 315), skips=Skips(rows=(Row(DUDU, "嘟噜", frozenset(NamedTests.RARE)),)))
+        self.assertGreater(total["点过名没投"], 10)
+        self.assertGreater(total["caught"], 3)
 
     def test_when_everything_is_blurry(self):
         self.run_trips(range(200, 208), fuzz=2., trouble=.03)

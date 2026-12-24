@@ -142,7 +142,7 @@ class Whole(Small):
         self.assertEqual(["panel:map"], self.names())
         self.host.dock(frame.page, show=True)
         self.shell.go("home")
-        for key in ("today", "last", "watch"):
+        for key in ("today", "daily_home", "last", "watch"):
             self.bench.set_shown(key, False)
         frame = self.whole("home")                                # 别的都收起来了，也只剩一块
         self.assertEqual(["panel:start"], self.names())
@@ -166,7 +166,7 @@ class Whole(Small):
         self.assertEqual("地图  ↗", name("map"), "正看着首页也一样")
         self.host.dock_all()
         self.size(1280, 800)
-        for key in ("today", "last", "watch"):
+        for key in ("today", "daily_home", "last", "watch"):
             self.bench.set_shown(key, False)
         frame = self.whole("home")
         self.assertEqual("首页  ↗", name("home"))
@@ -350,7 +350,7 @@ class Blocks(Small):
         self.assertTrue(self.bench.set_shown("last", False))
         frame.close()
         env.pump()
-        self.assertEqual([["start"], ["today", "watch", "last"]], self.bench.shape)
+        self.assertEqual([["start"], ["today", "daily_home", "watch", "last"]], self.bench.shape)
         self.assertTrue(self.block("home/last").isVisible())
 
     def test_put_away_while_outside_and_then_the_whole_page_goes_out(self):
@@ -417,11 +417,11 @@ class Blocks(Small):
     def test_goes_back_where_it_was_moved_to(self):
         """在外面的时候，原处那张说明也挪得动，挪到哪放回来就在哪。"""
         frame = self.out(self.block("home/watch"), user=True)
-        self.bench.nudge("watch", "up")
-        self.bench.nudge("watch", "up")
+        for _ in range(3):
+            self.bench.nudge("watch", "up")
         frame.close()
         env.pump()
-        self.assertEqual([["start"], ["watch", "today", "last"]], self.bench.shape)
+        self.assertEqual([["start"], ["watch", "today", "daily_home", "last"]], self.bench.shape)
 
     def test_the_desktop_page_while_connected(self):
         """连着的时候换窗口会不会断，没在真机上试过：不让拿出去，拿出去以后才连上的也不让放回来，都写明白。"""
@@ -1113,7 +1113,7 @@ class Changes(Small):
 
     def test_a_page_that_is_down_to_one_block(self):
         """记着整页在外面，可这一页现在只剩一块了：摆出来的是那一块，记在它名下。放回去就是放回去了，下次不再冒出来。"""
-        for key in ("today", "last", "watch"):
+        for key in ("today", "daily_home", "last", "watch"):
             self.bench.set_shown(key, False)
         spots = self.host.store.spots
         spots["page:home"] = type(self.host.store.spot("panel:today"))(open=True, rect=[500, 300, 700, 600], page="home")

@@ -50,9 +50,30 @@ LIMIT = [(.08, 19), (.14, 0), (.23, 37), (.33, 193), (.42, 242), (.52, 260), (.6
 DRAGON = [6, 6, 156, 187, 371, 542, 550, 550, 550, 550, 550, 550]
 
 
-def watched(trace, roof=True):
-    """拿记下来的移动量，用软件里同一个「画面停住没有」重放一次原地升。返回第几秒判成顶到了东西，没判是 None。"""
-    watch, times, now = HoldWatch(FlightRates(), 1, False, roof=roof), [], [0., N]
+# 停着降，画面慢下来一下就当成碰到了地面：推算高度一次改低 22 米、一次 6 米，之后飞高这么多。后面补的几眼是接着降该看到的
+NOT_LANDED = {
+    "1223 164306 趟 314.6 秒": [(.11, 0, N), (.2, 0, N), (.27, 0, N), (.36, 0, 14.5), (.49, 280, 27.5), (.58, 498, 22.5), (.67, 547, 42.7), (.78, 550, 46.5), (.86, N, 52.7),
+                             (.99, N, 9.1), (1.08, N, 41.8), (1.17, 550, 41.), (1.27, 550, 8.7), (1.36, N, 23.4), (1.52, 550, 39.3), (1.61, 550, 58.), (1.74, N, 9.8), (1.88, N, 53.2),
+                             (1.99, N, 53.5), (2.12, 550, 33.1), (2.25, 550, 10.6), (2.36, N, 13.2), (2.49, N, 14.4), (2.6, 550, 35.), (2.7, 550, 38.)],
+    "1223 141124 趟 783.0 秒": [(.11, 15, N), (.17, 3, N), (.26, 11, N), (.36, 190, 35.8), (.42, N, 57.3), (.51, 366, 48.5), (.58, 374, 29.3), (.7, 418, 16.2), (.8, 529, 9.),
+                             (.89, 548, 8.6), (.98, 550, 13.6), (1.08, 550, 34.), (1.17, 550, 39.)],
+}
+# 真碰到了地面。后两次当时一慢下来就松了键，后面补的几眼照标定飞行里碰到平地的样子
+LANDED = {
+    "1222 标定飞行": [(round(.13 * k, 2), 1024, v) for k, v in enumerate([N, N, 42, 45, 47, 53, 44, 45, 49, 17, 12, 6, 3, 1, 0, 0, 0], 1)],
+    "1223 184030 趟 244.1 秒": [(.11, 0, N), (.2, 0, N), (.27, 0, N), (.33, 0, N), (.39, 0, 27.1), (.49, 171, 45.6), (.58, 572, 74.6), (.67, 672, 28.7), (.77, 697, 5.9), (.86, 858, 14.3),
+                             (.95, 992, 28.2), (1.02, 1017, 28.6), (1.14, 1024, 42.9), (1.2, 1024, 40.6), (1.27, 1024, 36.), (1.36, 1024, 24.5), (1.45, 1024, 16.9), (1.55, 1024, 12.3),
+                             (1.64, 1024, 9.2), (1.73, 1024, 6.), (1.83, 1024, 3.), (1.93, 1024, 1.), (2.03, 1024, 0.), (2.13, 1024, 0.)],
+    "1223 180135 趟 167.6 秒": [(.08, 20, N), (.17, 1, N), (.27, N, N), (.36, 223, 20.9), (.45, 296, 35.9), (.55, 312, 50.3), (.67, 662, 25.8), (.77, 933, 20.5), (.86, 995, 10.7), (.95, 1001, 20.8),
+                             (1.06, 1017, 21.2), (1.14, 1023, 41.1), (1.23, 1024, 39.4), (1.33, 1024, 30.2), (1.42, 1024, 21.), (1.52, 1024, 15.9), (1.66, 1024, 11.4), (1.73, 1024, 10.1),
+                             (1.83, 1024, 8.7), (1.93, 1024, 5.), (2.03, 1024, 2.), (2.13, 1024, .5), (2.23, 1024, 0.)],
+    "落在草上，画面一直停不死": [(round(.1 * k, 2), 1024, v) for k, v in enumerate([N, N, 42, 45, 47, 53, 44, 45, 20, 8, 5, 3, 2.5, 3, 2.2, 2.6, 2.1], 1)],
+}
+
+
+def watched(trace, roof=True, direction=1):
+    """拿记下来的移动量，用软件里同一个「画面停住没有」重放一次原地升降。返回第几秒判成碰到了东西，没判是 None。"""
+    watch, times, now = HoldWatch(FlightRates(), direction, False, roof=roof), [], [0., N]
 
     def shift(_old, _new):
         since = max(t for t in times[:-1] if now[0] - t >= GAP_S)
@@ -61,7 +82,7 @@ def watched(trace, roof=True):
     for t, reading, moved in trace:
         times.append(t)
         now[:] = t, moved
-        if watch.sample(reading, t, scene.feed(np.zeros((8, 8, 3), np.uint8), t), scene.moved):
+        if watch.sample(reading, t, scene.feed(np.zeros((8, 8, 3), np.uint8), t), scene.moved, scene.stopped):
             return t
     return None
 
@@ -174,6 +195,26 @@ class HoldWatchTest(unittest.TestCase):
         watch = HoldWatch(FlightRates(), -1, False)
         watch.sample(1024, 1., .05, True)
         self.assertEqual((False, 0.), (watch.finish(1.).blocked, watch.finish(1.).still_s))
+
+    def test_a_moment_of_slow_picture_is_not_the_ground(self):
+        """停着降，近处的东西晃过去以后画面会慢到刚才的四分之一，下一眼又快起来：不是碰到地面。"""
+        for name, trace in NOT_LANDED.items():
+            with self.subTest(name):
+                self.assertIsNone(watched(trace, direction=-1))
+
+    def test_real_landings_are_all_noticed(self):
+        for name, trace in LANDED.items():
+            with self.subTest(name):
+                self.assertIsNotNone(watched(trace, direction=-1))
+
+    def test_number_dropping_away_means_standing_at_once(self):
+        """画面还没停死，读数已经掉下去了：游戏让人站住了，不多等。刚按下、人还没动起来的 0 不算。"""
+        def press(readings):
+            watch = HoldWatch(FlightRates(), -1, False)
+            return next((round(k * .1, 1) for k, value in enumerate(readings, 1) if watch.sample(value, k * .1, .15 if k >= 5 else 0., True, False)), None)
+        self.assertEqual(.5, press([550, 550, 400, 200, 60, 20]))
+        self.assertIsNone(press([0, 0, 0, 0, 30, 60]))
+        self.assertIsNone(press([550] * 6))
 
     def test_picture_that_never_moved_takes_longer_to_believe(self):
         result, stopped = hold(FlightRates(), 1, [891] * 40, step=.1, still=lambda t: t, moved=False)

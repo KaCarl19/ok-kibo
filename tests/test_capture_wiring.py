@@ -61,7 +61,7 @@ class Hostile(loop_tests.World):
             return replace(look, fighting=False)
         return look
 
-    def over(self, target):
+    def over(self, target, place):
         self.overs.append(target)
 
     def struck(self, index):
@@ -364,6 +364,15 @@ class LoopTests(unittest.TestCase):
                 if loop.phase == "done":
                     self.assertIn("没有地方可以打了", world.told[-1])
                     self.assertFalse(any(row[0] == "set_tier" for row in world.log if isinstance(row, tuple)))
+
+    def test_one_he_named_is_handed_to_him(self):
+        """名单上点过名不抓的：一张没投就退出来，照样停手、交给他，缘故原样说出来；那一处今天不打。"""
+        why = "它头上写着异色加多利，也可能是你点过名的闪光异色，没有抓。"
+        world, loop = self.begin((Outcome("left", why, spared=True, code="500133", kinds=("异色", "闪光异色")), HERE), answers={"yours": "先不管它"})
+        drive(loop, world, until=lambda: loop.meter.visits >= 6)
+        self.assertEqual((["yours"], 1, 0, 0), (world.asked, len(world.rounds), world.hidden_hits, world.struck(1)))
+        self.assertTrue(any(why.rstrip("。") in text for text in world.told), world.told)
+        self.assertEqual(1, len(loop.ledger["off"]))
 
     def test_one_bad_visit_does_not_end_the_night(self):
         """两处里封了一处，另一处有一回重生晚了、没打成：不是没有地方可以打了，接着来。"""

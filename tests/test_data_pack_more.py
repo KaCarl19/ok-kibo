@@ -5,8 +5,10 @@ import json
 import os
 import shutil
 import sqlite3
+import threading
 import time
 import unittest
+import weakref
 import zipfile
 from contextlib import closing, suppress
 from pathlib import Path
@@ -14,7 +16,8 @@ from unittest.mock import patch
 
 import numpy as np
 
-from src.kibo import data_pack, game_data
+from src.kibo import data_pack, exact_ground, game_data
+from src.kibo.colliders import Table
 from tests import test_data_pack as T
 from tools import build_data_pack as builder
 from tools import build_knowledge
@@ -23,7 +26,7 @@ NAME = "ok-kibo-data-{}.zip"
 tearDownModule = T.tearDownModule
 
 
-class PackSafety(T.Folder):
+class Rewrapped(T.Folder):
     def rewrap(self, change, version="35614636"):
         """照真包重写一个：change(清单, 各段) 改完再装回去，sha256 跟着改对。"""
         _, path = self.pack(version)
@@ -37,6 +40,14 @@ class PackSafety(T.Folder):
                 new.writestr(name, raw)
         return path
 
+    @staticmethod
+    def twice(told, parts):
+        """两张图：弗利斯照着新芽再来一份。"""
+        told["regions"]["fls"] = told["regions"]["xysg"]
+        parts.update({"fls/" + name[5:]: raw for name, raw in list(parts.items()) if name.startswith("xysg/")})
+
+
+class PackSafety(Rewrapped):
     def test_names_in_the_pack_never_lead_outside(self):
         def region(told, parts):
             told["regions"]["../x"] = told["regions"].pop("xysg")
@@ -166,6 +177,317 @@ class PackSafety(T.Folder):
                 data_pack._tried.clear()
                 game_data.packages()
                 self.assertEqual(whole, book.read_bytes())
+
+    def test_one_map_is_let_go_before_the_next(self):
+        """上一张图还留着就做下一张，要多占五十来兆。"""
+        held, left, unfold = [], [], data_pack.unfold
+
+        def watched(read, row):
+            left.append([one() is not None for one in held])
+            *grids, solids = got = unfold(read, row)
+            held[:] = [weakref.ref(one) for one in (*grids, solids)]
+            return got
+        with patch.object(data_pack, "unfold", watched):
+            folder = data_pack.install(self.rewrap(self.twice), self.home)
+        self.assertEqual([[], [False] * 4], left)
+        self.assertEqual([], game_data.verify(folder))
+
+
+class PackMend(Rewrapped):
+    """展开好的文件大小没变、里面坏了（蓝屏以后常见）：读不出来时才核一遍，坏了自己重装，一次就好。"""
+
+    def setUp(self):
+        super().setUp()
+        self.pack(petbox="{}")
+        game_data.packages()
+        self.folder = self.home / "35614636"
+        self.addCleanup(exact_ground.forget)
+        exact_ground.forget()
+
+    def both(self):
+        """换成两张图都有的包。"""
+        shutil.rmtree(self.folder)
+        self.rewrap(self.twice)
+        data_pack._tried.clear()
+        self.assertEqual({"xysg", "fls"}, set(game_data.packages()[0][2]["regions"]))
+
+    def refuse(self, *names):
+        """这几个文件正被别的程序占着，换不进去。"""
+        real = os.replace
+
+        def replace(source, target):
+            if Path(target).parent == self.folder and Path(target).name in names:
+                raise PermissionError(13, "占着")
+            return real(source, target)
+        return patch.object(os, "replace", replace)
+
+    def ground(self, region="xysg"):
+        return self.aside(lambda: exact_ground.ground_for(region, 15.))
+
+    def hurt(self, name="xysg-solids.npz"):
+        path = self.folder / name
+        game_data._load.cache_clear()                            # 开着的文件写不进去
+        exact_ground.forget()
+        path.write_bytes(bytes(path.stat().st_size))
+        return path
+
+    def aside(self, work):
+        """跑图、统计都不在界面线程里。"""
+        got = []
+        def run():
+            try:
+                got.append(work())
+            except BaseException as error:
+                got.append(error)
+        thread = threading.Thread(target=run)
+        thread.start()
+        thread.join(60)
+        if isinstance(got[0], BaseException):
+            raise got[0]
+        return got[0]
+
+    def load(self, region="xysg"):
+        return self.aside(lambda: game_data.load(region))
+
+    def test_a_map_full_of_zeros_is_put_back(self):
+        for name in ("xysg-solids.npz", "xysg-surface.npy", "places.json"):
+            data_pack._mended.clear()
+            self.hurt(name)
+            data_pack._tried.clear()
+            with self.subTest(name), self.assertLogs(data_pack.logger, "WARNING") as logged:
+                self.assertFalse(data_pack.prepare(), "大小没变，打开软件时看不出来")
+                self.assertIsNotNone(self.load())
+                self.assertIn("新芽山谷的地形数据坏了，正在重装", logged.output[0])
+                self.assertIn(name, logged.output[0])
+            card = json.loads((self.folder / "pack.json").read_text(encoding="utf-8"))
+            self.assertEqual({}, {n: row for n, row in card["files"].items() if data_pack._print(self.folder / n) != row["sha256"]})
+            self.assertEqual(([], ""), (game_data.verify(self.folder), data_pack.torn()))
+            self.assertEqual([self.folder], list(self.home.iterdir()), "展开用的临时文件夹要收掉")
+
+    def test_the_flight_gets_its_ground_in_the_same_run(self):
+        self.hurt()
+        with self.assertLogs(data_pack.logger, "WARNING"):
+            self.assertIsNotNone(self.aside(lambda: exact_ground.ground_for("xysg", 15.)))
+
+    def test_works_while_the_other_map_is_open(self):
+        """跑图时另一张图的几个文件一直开着，Windows 这时不让改整个文件夹的名字：只换坏了的那几个。"""
+        opened = np.load(self.folder / "xysg-ground.npy", mmap_mode="r")
+        self.hurt()
+        with patch.object(data_pack, "WAITS", ()), self.assertLogs(data_pack.logger, "WARNING"):
+            self.assertIsNotNone(self.load())
+        self.assertGreater(opened.max(), 0)
+
+    def test_nothing_is_added_up_when_all_is_well(self):
+        data_pack._tried.clear()
+        with patch.object(data_pack, "_print", side_effect=AssertionError("平时不核")):
+            self.assertFalse(data_pack.prepare())
+            self.assertIsNotNone(self.load())
+
+    def test_a_sound_file_that_could_not_be_read_is_not_called_broken(self):
+        game_data._load.cache_clear()
+        with patch.object(Table, "load", side_effect=MemoryError), patch.object(data_pack, "install") as install:
+            self.assertIsNone(self.load())
+        install.assert_not_called()
+        self.assertEqual("", data_pack.torn())
+
+    def test_no_memory_to_check_is_still_only_no_data(self):
+        """内存不够，读不出来，核的时候又不够：照没有数据那样飞，不能让这一趟报错停下。"""
+        for hurt in (False, True):
+            data_pack._mended.clear()
+            if hurt:
+                self.hurt()
+            game_data._load.cache_clear()
+            exact_ground.forget()
+            with self.subTest(hurt=hurt), patch.object(Table, "load", side_effect=MemoryError), \
+                    patch.object(data_pack, "_print", side_effect=MemoryError) as check, self.assertLogs(data_pack.logger, "ERROR"):
+                for _ in range(3):
+                    self.assertIsNone(self.load())
+                self.assertIsNone(self.ground())
+                self.assertEqual(1, check.call_count, "核不成也只核一遍")
+                self.assertRegex(data_pack.torn(), "^新芽山谷的地形数据没读出来.*照录制好的路线飞.*内存不够.*再找一次")
+        with self.assertLogs(data_pack.logger, "WARNING"):
+            self.assertTrue(self.aside(data_pack.again))
+        self.assertEqual("", data_pack.torn())
+        self.assertIsNotNone(self.ground())
+
+    def test_adding_up_does_not_take_the_whole_file_into_memory(self):
+        path = self.folder / "xysg-ground.npy"
+        want = hashlib.sha256(path.read_bytes()).hexdigest()
+        with patch.object(Path, "read_bytes", side_effect=MemoryError):
+            self.assertEqual(want, data_pack._print(path))
+
+    def test_all_in_place_but_the_card_is_still_put_right(self):
+        """坏文件都换好了，只差单子没换成：里面的指纹没变，数据是好的，当场就能用，不说没装好。"""
+        self.hurt()
+        with self.refuse("pack.json"), patch.object(data_pack, "WAITS", ()), self.assertLogs(data_pack.logger, "WARNING"):
+            self.assertIsNotNone(self.ground())
+        self.assertEqual(([], ""), (game_data.verify(self.folder), data_pack.torn()))
+
+    def test_a_broken_file_nobody_can_look_at_is_not_called_mended(self):
+        """坏文件被别的程序占住，换不进去，也看不了：不能说装好了。"""
+        path, look = self.hurt(), data_pack._print
+        looked = []
+
+        def seen(one):
+            looked.append(one)
+            if one == path and looked.count(path) > 1:           # 头一回看得到，后来占住了
+                raise PermissionError(13, "占着")
+            return look(one)
+        with self.refuse(path.name), patch.object(data_pack, "_print", seen), patch.object(data_pack, "WAITS", ()), \
+                self.assertLogs(data_pack.logger, "WARNING"):
+            self.assertIsNone(self.load())
+        self.assertRegex(data_pack.torn(), "没能重装好.*占着")
+
+    def test_look_again_after_someone_else_put_it_right(self):
+        """没重装成，后来另一个窗口修好了：点「再找一次」，以前问到的「没有」都不算。"""
+        path = self.folder / "xysg-solids.npz"
+        whole = path.read_bytes()
+        self.hurt()
+        with self.refuse(path.name), patch.object(data_pack, "WAITS", ()), self.assertLogs(data_pack.logger, "WARNING"):
+            self.assertIsNone(self.ground())
+            self.assertIn("没能重装好", data_pack.torn())
+        path.write_bytes(whole)
+        with self.assertLogs(data_pack.logger, "WARNING"):
+            self.aside(data_pack.again)
+        self.assertEqual("", data_pack.torn())
+        self.assertIsNotNone(self.ground())
+
+    def test_the_other_map_being_stuck_does_not_hold_this_one_back(self):
+        """两张图都有坏的，新芽那个正开着换不进去：弗利斯照样修好能用，话里只说新芽。"""
+        self.both()
+        path = self.folder / "xysg-ground.npy"
+        raw = bytearray(path.read_bytes())
+        raw[len(raw) // 2:] = bytes(len(raw) - len(raw) // 2)
+        game_data._load.cache_clear()
+        path.write_bytes(raw)
+        self.hurt("fls-solids.npz")
+        opened = np.load(path, mmap_mode="r")
+        with patch.object(data_pack, "WAITS", ()), self.assertLogs(data_pack.logger, "WARNING"):
+            self.assertIsNotNone(self.ground("fls"))
+        self.assertRegex(data_pack.torn(), "^新芽山谷的地形数据坏了，没能重装好")
+        del opened
+        game_data._load.cache_clear()
+        with self.assertLogs(data_pack.logger, "WARNING"):
+            self.assertTrue(self.aside(data_pack.again))
+        self.assertEqual(([], ""), (game_data.verify(self.folder), data_pack.torn()))
+
+    def test_the_map_asked_for_goes_first(self):
+        """换不进去的一个要等十来秒：先换问的这张图的，后面几个不再等。"""
+        self.both()
+        for name in ("fls-ground.npy", "fls-solids.npz", "fls-surface.npy", "xysg-solids.npz"):
+            self.hurt(name)
+        order, real = [], data_pack._patient
+
+        def patient(call, *args):
+            if call is os.replace and Path(args[1]).parent == self.folder:
+                order.append(Path(args[1]).name)
+            return real(call, *args)
+        with self.refuse("fls-ground.npy", "fls-solids.npz", "fls-surface.npy"), patch.object(data_pack.time, "sleep") as sleep, \
+                patch.object(data_pack, "_patient", patient), \
+                self.assertLogs(data_pack.logger, "WARNING"):
+            self.assertIsNotNone(self.load("xysg"))
+        self.assertEqual(["xysg-solids.npz", "fls-ground.npy", "pack.json", "manifest.json"], order)
+        self.assertEqual(len(data_pack.WAITS), sleep.call_count)
+
+    def test_a_read_only_file_is_put_back_too(self):
+        path = self.hurt()
+        os.chmod(path, 0o444)
+        with patch.object(data_pack, "WAITS", ()), self.assertLogs(data_pack.logger, "WARNING"):
+            self.assertIsNotNone(self.load())
+
+    def test_the_table_both_maps_need_is_said_for_both(self):
+        self.both()
+        self.hurt("places.json")
+        with patch.object(data_pack.shutil, "disk_usage", return_value=(0, 0, 1000)), self.assertLogs(data_pack.logger, "WARNING"):
+            self.assertIsNone(self.load("fls"))
+        self.assertRegex(data_pack.torn(), "^弗利斯城邦、新芽山谷的地形数据坏了")
+
+    def test_a_no_heard_halfway_does_not_stick(self):
+        """换到一半时别的线程来读，记下的「没有」装好以后不算。"""
+        self.hurt("xysg-surface.npy")
+        real = data_pack._slip
+
+        def slip(*args):
+            with patch.object(game_data, "_manifest", return_value=None):
+                self.assertIsNone(game_data._load("xysg", str(self.folder)))
+            real(*args)
+        with patch.object(data_pack, "_slip", slip), self.assertLogs(data_pack.logger, "WARNING"):
+            self.assertIsNotNone(self.load())
+
+    def test_what_could_not_be_put_back_is_said_and_not_tried_over_and_over(self):
+        self.hurt()
+        with patch.object(data_pack.shutil, "disk_usage", return_value=(0, 0, 1000)) as space, self.assertLogs(data_pack.logger, "WARNING"):
+            for _ in range(4):
+                self.assertIsNone(self.load())
+            self.assertEqual(1, space.call_count)
+            self.assertRegex(data_pack.torn(), "^新芽山谷的地形数据坏了，没能重装好.*照录制好的路线飞.*硬盘满了.*再找一次.*重开软件")
+            self.assertFalse(self.aside(data_pack.again), "地方还没腾出来")
+            self.assertIn("硬盘满了", data_pack.torn())
+        exact_ground.ground_for("xysg", 15.)                     # 记着「没有」
+        with self.assertLogs(data_pack.logger, "WARNING"):
+            self.assertTrue(self.aside(data_pack.again), "他点了「再找一次」")
+        self.assertEqual("", data_pack.torn())
+        self.assertIsNotNone(exact_ground.ground_for("xysg", 15.))
+
+    def test_without_the_pack_it_says_what_to_do(self):
+        self.hurt()
+        for path in self.shipped.iterdir():
+            path.unlink()
+        with self.assertLogs(data_pack.logger, "WARNING"):
+            self.assertIsNone(self.load())
+        self.assertRegex(data_pack.torn(), "坏了.*重新装一次软件就好")
+        self.assertNotRegex(data_pack.torn(), "[A-Za-z]")
+
+    def test_what_i_changed_or_made_is_left_alone(self):
+        places = self.folder / "places.json"
+        places.write_text('{"xysg": [,]}', encoding="utf-8")
+        with patch.object(data_pack, "install") as install:
+            self.assertIsNone(self.load())
+            shutil.rmtree(self.folder)
+            game_data._load.cache_clear()
+            T.native(self.home)
+            self.hurt()
+            data_pack._mended.clear()
+            self.assertIsNone(self.load())
+        install.assert_not_called()
+
+    def test_only_the_broken_one_is_written(self):
+        (self.folder / "petbox.json").write_text('{"谁做的": "我"}', encoding="utf-8")
+        before = {p.name: p.stat().st_mtime_ns for p in self.folder.iterdir()}
+        self.hurt()
+        with self.assertLogs(data_pack.logger, "WARNING"):
+            self.load()
+        after = {p.name: p.stat().st_mtime_ns for p in self.folder.iterdir()}
+        self.assertEqual({"xysg-solids.npz", "manifest.json", "pack.json"}, {name for name in before if before[name] != after[name]})
+        self.assertIn("我", (self.folder / "petbox.json").read_text(encoding="utf-8"))
+
+    def test_the_window_never_waits_for_it(self):
+        """界面线程问到坏了的：先当没有，后台去装，装好了再问就有。装的时候设置页写着正在重装。"""
+        go, seen, unpack = threading.Event(), [], data_pack._unpack
+
+        def slow(*args):
+            seen.append((data_pack.torn(), data_pack.busy()))
+            go.wait(5)
+            return unpack(*args)
+        self.both()
+        self.hurt()
+        with patch.object(data_pack, "_unpack", slow), self.assertLogs(data_pack.logger, "WARNING"):
+            began = data_pack.changes()
+            self.assertIsNone(exact_ground.ground_for("xysg", 15.))
+            until = time.monotonic() + 20
+            while not seen and time.monotonic() < until:         # 等它真的开始装
+                time.sleep(.01)
+            self.assertIsNone(game_data.load("xysg"))
+            self.assertIsNotNone(game_data.load("fls"), "好的那张照样有")
+            self.assertTrue(data_pack.busy(), "问另一张图时等它装完了")
+            self.assertEqual(began, data_pack.changes())
+            go.set()
+            until = time.monotonic() + 30
+            while (exact_ground.ground_for("xysg", 15.) is None or data_pack.busy()) and time.monotonic() < until:
+                time.sleep(.02)
+        self.assertEqual([("新芽山谷的地形数据坏了，正在重装，等十来秒。", True)], seen)
+        self.assertGreater(data_pack.changes(), began, "记着「没有」的靠它知道要重问")
+        self.assertIsNotNone(exact_ground.ground_for("xysg", 15.))
 
 
 class PackFetch(T.FetchTest):

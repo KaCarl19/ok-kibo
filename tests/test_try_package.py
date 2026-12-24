@@ -65,5 +65,22 @@ class TryPackageTests(unittest.TestCase):
             self.assertTrue(Path(folder, "ok.txt").is_file())
 
 
+class AloneTests(unittest.TestCase):
+    def test_scripts_started_on_their_own_load_without_the_project(self):
+        """云端拿打好的包试的就是这一步，要等四十分钟才轮到。这里先试：当前文件夹不在软件里，也不在搜索路径上。"""
+        import subprocess
+        import sys
+        import tempfile
+        from pathlib import Path
+        from tools.try_package import ALONE
+        root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as scratch:
+            for name in (name for name, word in ALONE.items() if word is None):
+                with self.subTest(name):
+                    done = subprocess.run([sys.executable, "-X", "utf8", "-B", "-c", f"import runpy; runpy.run_path({str(root / name)!r}, run_name='only_loaded')"],
+                                          cwd=scratch, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120, creationflags=0x08000000)
+                    self.assertEqual(0, done.returncode, done.stdout.decode("utf-8", "replace")[-800:])
+
+
 if __name__ == "__main__":
     unittest.main()

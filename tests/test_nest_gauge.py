@@ -369,6 +369,53 @@ class HeightTests(unittest.TestCase):
         self.assertIsNone(NestGauge(fake(), []).feed("画面", 0., 0., PX, 0., 145., 4.))
 
 
+    def test_far_off_needs_two_different_readings(self):
+        """推算低了 60 米也找得回来；一下子要改这么多，头一眼先不给，读数没变的也不算第二眼。"""
+        spot = (0., 120., 0.)
+        path, height = lambda t: (-100. + 10 * t, 18.), lambda t: 175.
+        gauge = NestGauge(fake(), [spot])
+        waits, feed = [], gauge.feed
+
+        def watch(*args):
+            got = feed(*args)
+            waits.append((gauge.note.get("why") == "差得太远，再看一眼", got is not None, tuple(gauge.note.get("eggs", ()))))
+            return got
+        gauge.feed = watch
+        out = trip(gauge, [spot], path, height, lambda t: 115., 3., until=20.)
+        self.check(out, height, least=3)
+        first = next(k for k, row in enumerate(waits) if row[1])
+        before = next(k for k, row in enumerate(waits) if row[0])
+        self.assertLess(before, first)
+        self.assertNotEqual(waits[before][2], waits[first][2])
+
+    def test_lower_than_thought_is_told_at_once(self):
+        """推算偏高三十米，正往山上撞：一眼就给，不等第二眼。"""
+        spot = (0., 120., 0.)
+        path, height = lambda t: (-100. + 10 * t, 18.), lambda t: 145.
+        gauge, whys = NestGauge(fake(), [spot]), []
+        self.check(trip(gauge, [spot], path, height, lambda t: whys.append(gauge.note.get("why")) or 175., 3., until=20.), height)
+        self.assertNotIn("差得太远，再看一眼", whys)
+
+    def test_real_flights(self):
+        """2026-12-22、23 真记录抄下来的读数。镜头没放平那一段账本低了五十来米，原来只找上下 45 米，一次也没找着；
+        平时那十段，次数、高度都要和原来一样。"""
+        for row in json.loads((ROOT / "tests/nest_records.json").read_text(encoding="utf-8")):
+            floor = {(x, y): low for _, x, y, _, _, _, low in row["rows"]}
+            data = SimpleNamespace(region="", version="0", ground=SimpleNamespace(at=lambda *p: floor[p]), pixel=lambda x, z: (x, z), world=lambda x, y: (x, y))
+            gauge = NestGauge(data, [(x, high, y) for x, y, high in row["nests"]], look=lambda eggs: [(0, 0, m) for m in eggs])
+            got = [gauge.feed(eggs, x, y, row["scale"], t, guess, sigma) for t, x, y, guess, sigma, eggs, _ in row["rows"]]
+            with self.subTest(row["kind"], rows=len(got)):
+                if row["kind"] == "没放平":
+                    off = [new[0] - line[3] for new, line in zip(got, row["rows"]) if new]
+                    self.assertGreater(len(off), 4)
+                    self.assertTrue(all(45. < v < 60. for v in off), off)
+                    continue
+                for new, old in zip(got, row["old"]):
+                    self.assertEqual(old is None, new is None)
+                    if old is not None:
+                        self.assertAlmostEqual(old, new[0], delta=.5)
+
+
 class DataTests(unittest.TestCase):
     def harvest(self, folder):
         world = Path(folder) / "gapfill" / "world" / "world"

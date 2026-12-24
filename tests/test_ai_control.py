@@ -873,7 +873,7 @@ class ErrandTest(FakeTask):
         args, more = enter.call_args
         self.assertEqual((self.task, "设备", 7, self.task._ai_child), (*args[:3], args[4]))
         self.assertEqual((True, False), (more["entry"], more["monthly"]))
-        self.opening(enter, route={"自动启动并进入大世界": False, "自动关闭每日月卡画面": True})      # 用户在跑图设置里定的，这里照办
+        self.opening(enter, route={"自动启动并进入大世界": False, "自动关掉每日月卡和奖励画面": True})      # 用户在跑图设置里定的，这里照办
         self.assertEqual((False, True), (enter.call_args.kwargs["entry"], enter.call_args.kwargs["monthly"]))
 
     def test_reason_for_not_getting_in_is_said_in_words_that_fit(self):

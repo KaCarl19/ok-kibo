@@ -33,6 +33,12 @@ class StillWatchTest(unittest.TestCase):
         _, out = run([45, 46, 27, 43, 29, 24, 35, 27, 25, 13, 13, 14, 13, 20, 22, 14])
         self.assertLess(max(out), .3)
 
+    def test_slower_and_stopped_are_told_apart(self):
+        watch, out = run([42, 45, 47, 53, 44, 45, 9, 8])
+        self.assertGreater(out[-1], 0.)
+        self.assertFalse(watch.stopped)
+        self.assertTrue(run([42, 45, 47, 53, 44, 45, 9, .8])[0].stopped)
+
     def test_nothing_ever_moved(self):
         watch, out = run([0, .3, .5, .2, 0, .1, 0, .2, 0, 0])
         self.assertFalse(watch.moved)

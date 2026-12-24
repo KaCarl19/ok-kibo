@@ -652,6 +652,31 @@ class HomeToolTests(Room):
             self.assertIn("毛团", got.text)
             self.assertNotIn("石墩", got.text)
         self.assertIn("不知道他手里有哪些", got.text)
+
+    def test_scores_grow_with_the_world_level(self):
+        """资料里写的是世界 1 的 10–60。世界等级开得越高，拿到的评分越高：看过他开到第几档就照那一档说，没看过照最高的说，都写明是哪一档。"""
+        got = self.ask("plan_home", place="木工").text
+        self.assertIn("毛团 25–78 分", got)
+        self.assertIn("世界等级开到第 4 档以后", got)
+        kept = {"新芽山谷": {"level": 1, "can": [1, 2], "at": "2026-12-22 05:10:33"}, "弗利斯城邦": {"level": 2, "can": [], "at": "2026-12-22 05:12:01"}}
+        got = self.ask("plan_home", desk=replace(self.desk, tiers=lambda: kept), place="木工").text
+        self.assertIn("毛团 12–63 分", got)
+        self.assertIn("世界等级开到第 2 档", got)
+        self.assertNotIn("第 4 档", got)
+        kept["新芽山谷"]["can"] = [1, 2, 3, 4, 5, 6]
+        got = self.ask("plan_home", desk=replace(self.desk, tiers=lambda: kept), place="木工").text
+        self.assertIn("毛团 25–78 分", got)
+        self.assertIn("第 4 档以后", got)
+
+    def test_fixed_scores_are_ranked_by_what_they_really_are(self):
+        """固定 65 分的不加，排在能到 78 分的后面；不写成「65–65」。"""
+        raw = json.loads(json.dumps(HOME))
+        next(one for one in raw["species"] if one["name"] == "石墩")["labors"] = {"2": [65, 65]}
+        with patch.object(home_data, "load", return_value=home_data.HomeData.from_dict(raw)):
+            got = self.ask("plan_home", place="木工").text
+        self.assertRegex(got, "毛团 25–78 分.*石墩固定 65 分")
+
+    def test_a_place_that_does_not_exist(self):
         got = self.ask("plan_home", place="厕所")
         self.assertEqual("not_found", got.status)
         self.assertIn("木工房", got.text)

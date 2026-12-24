@@ -264,10 +264,10 @@ class Adding(Advanced):
         self.assertEqual([["map", "today"]], self.shapes())
         self.shell.go("home")
         self.whole()
-        self.pull(self.drawer.rows["bag"], QPoint(20, 10), self.at(300, 300), release=False)
+        self.pull(self.drawer.rows["one"], QPoint(20, 10), self.at(300, 300), release=False)
         self.assertEqual("这一页在外面的小窗里，先放回来再加。", self.words())
         self.assertFalse(line.isVisible())
-        self.drop(self.drawer.rows["bag"])
+        self.drop(self.drawer.rows["one"])
 
     def test_looking_for_one(self):
         self.open_drawer()

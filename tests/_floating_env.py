@@ -223,12 +223,12 @@ class Inline:
 
 
 def _no_side_effects() -> None:
-    """会影响这台电脑的一律换成空操作：全局热键、桌面快捷方式、关启动器、退出看门狗、抢前台、推送、看这台电脑上的游戏是哪一版。"""
+    """会影响这台电脑的一律换成空操作：全局热键、桌面快捷方式、关启动器、退出看门狗、抢前台、推送、看这台电脑上的游戏是哪一版、接没接手柄。"""
     from ok.ui.qt import MainWindow as module
     from ok.ui.qt.shell import run_bar
     from ok.util import process, shortcut
     import ok.notification as notification
-    from src.kibo import game_launcher
+    from src.kibo import game_launcher, pads
     module.request_pyappify_shutdown = lambda: None
     module.create_app_shortcut = shortcut.create_app_shortcut = lambda *_a: None
     process.start_exit_watchdog = lambda *_a, **_k: None
@@ -237,6 +237,7 @@ def _no_side_effects() -> None:
     run_bar.RunBar._check_hotkey = lambda self: None
     run_bar.RunBar._release_hotkey = lambda self: self.handler.stop()
     game_launcher.watch_version = lambda *_a: None
+    pads.listed, pads.sticks = lambda: [], lambda: {}
     notification.NotificationManager = lambda *_a, **_k: NS(notify_system=lambda *_a: None, submit=lambda *_a: None, stop=lambda: None)
 
 

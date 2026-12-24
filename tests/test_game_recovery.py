@@ -114,6 +114,22 @@ class GameRecoveryTest(unittest.TestCase):
         self.assertEqual([1, 2], calls)
         self.assertEqual(1, len(t._skipped))
 
+    def test_each_run_may_save_itself_once_from_failed_teleports(self):
+        """上一趟自救过，软件没关，这一趟又连着五次没传送成：照样先自救一次，不能当场停。"""
+        from tests import test_run_summary as full
+
+        def setup(t):
+            t._transfer_recovered = True                                  # 上一趟用掉的
+
+            def walk(*_, **__):
+                t._transfer_failures = 5
+                raise RuntimeError("未确认传送点面板")
+            t._walk_with_transfers.side_effect = walk
+        with patch.object(KiboRouteTask, "_recover_game", return_value=False):
+            t, _ = full.SummaryTests().run_two_maps(setup=setup)
+        said = [call.args[0] for call in t.log_info.call_args_list]
+        self.assertEqual(1, sum(one.startswith("连续五次传送失败：关闭界面") for one in said), "一趟一次")
+
     def test_lost_detection_reads_window_and_screen_words(self):
         t = SimpleNamespace(next_frame=lambda: "frame")
         client = Mock()
