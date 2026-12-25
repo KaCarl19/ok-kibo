@@ -59,6 +59,20 @@ class VersionTests(unittest.TestCase):
         game_version.CHOICE.write_text('{"lang": "别的"}', encoding="utf-8")
         self.assertEqual("", game_version.chosen(), "写坏了的当自动认")
 
+    def test_a_file_back_in_the_same_instant_is_read_again(self):
+        """改回自动以后，同一瞬间又冒出一份，文件时间和删掉的那份一样（云端打包机上碰到过）：照新的，不照删掉的。"""
+        for name, file in (("SERVER", "game_server.json"), ("CHOICE", "game_server_choice.json")):
+            self.enterContext(patch.object(game_version, name, self.root / "user_data" / file))
+        for gone in (lambda: game_version.choose(""), lambda: game_version.CHOICE.unlink()):
+            game_version.choose("ja")
+            at = game_version.CHOICE.stat()
+            self.assertEqual("ja", game_version.chosen())
+            gone()
+            self.assertEqual("", game_version.chosen())
+            game_version.CHOICE.write_text('{"lang": "别的"}', encoding="utf-8")
+            os.utime(game_version.CHOICE, ns=(at.st_atime_ns, at.st_mtime_ns))
+            self.assertEqual("", game_version.chosen())
+
     def test_two_choices_in_the_same_instant(self):
         """连着换两次，文件时间一样（云端打包机上碰到过）：也照后一次的，不能还是前一次读的。"""
         for name, file in (("SERVER", "game_server.json"), ("CHOICE", "game_server_choice.json")):

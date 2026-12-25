@@ -524,7 +524,7 @@ Everything below was tested on one PC only, the author's: mostly 1920×1080, bac
 
 ## Updating
 
-This page describes **1.2.2**. The interface is completely different from 1.0. If you are updating from 1.0, start with [what changes](#coming-from-10). If you still use 1.0.8, read the [1.0.8 guide](https://github.com/KaCarl19/ok-kibo/blob/v1.0.8/README.md) (Chinese).
+This page describes **1.2.3**. The interface is completely different from 1.0. If you are updating from 1.0, start with [what changes](#coming-from-10). If you still use 1.0.8, read the [1.0.8 guide](https://github.com/KaCarl19/ok-kibo/blob/v1.0.8/README.md) (Chinese).
 
 If a run is in progress, stop it first. How the update happens depends on how you open the app:
 

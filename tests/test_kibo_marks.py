@@ -705,6 +705,7 @@ class FusionTests(unittest.TestCase):
             service.set_region("fls")
             before = service.generation
             service.status = "定位中"
+            service._framed = True          # 出过画面以后断了二十秒
             service.frame_at = time.time()-20
             service.poll()
             self.assertEqual(service.generation, before+1)

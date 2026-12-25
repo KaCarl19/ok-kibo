@@ -631,6 +631,83 @@ class MapTests(unittest.TestCase):
             service.poll()
             restart.assert_called_once_with()
 
+    def _slow_pc(self, *events, alive=True):
+        """地图读好以后，头一张画面还没来。"""
+        from src.kibo.map_service import MapService
+        service = MapService(Mock())
+        with patch("src.kibo.map_service.load_apmap") as app, patch("src.kibo.map_service.uses_child_session", return_value=False):
+            service.start()
+        worker = app.return_value.LiveWorker.return_value
+        worker.thread.is_alive.return_value = alive
+        worker.drain = lambda: iter(events)
+        service.status = "定位中"
+        return service
+
+    def test_a_slow_pc_is_given_time_for_its_first_picture(self):
+        """玩家的电脑慢，头一张画面十秒出不来，每十一秒重来一次，一个多小时一次也没认出来（2026-12-26）。"""
+        service = self._slow_pc()
+        with patch.object(service, "_restart_worker") as restart:
+            service.frame_at = time.time() - 40
+            service.poll()
+            restart.assert_not_called()
+            service.frame_at = time.time() - 70
+            service.poll()
+            restart.assert_called_once_with()
+
+    def test_a_dead_locator_does_not_get_the_extra_time(self):
+        service = self._slow_pc(alive=False)
+        with patch.object(service, "_restart_worker") as restart:
+            service.frame_at = time.time() - 11
+            service.poll()
+        restart.assert_called_once_with()
+
+    def test_late_pictures_still_show_the_locator_is_working(self):
+        """画面送到时已经旧了，位置不能用，可线程没卡住，重来只会更慢。"""
+        service = self._slow_pc()
+        late = ("frame", (service.generation, None, "搜索中", 3000., .3, None, service.clock() - 3, False))
+        service.worker.drain = lambda: iter([late])
+        with patch.object(service, "_restart_worker") as restart:
+            service.poll()
+            service.frame_at = time.time() - 40
+            service.poll()
+            restart.assert_not_called()
+            self.assertIsNone(service.fix)
+            service.worker.drain = lambda: iter(())
+            service._beat_at = time.time() - 11
+            service.poll()
+            restart.assert_called_once_with()
+
+    def test_late_pictures_are_written_down_once_a_minute(self):
+        service = self._slow_pc()
+        late = ("frame", (service.generation, None, "搜索中", 3000., .3, None, service.clock() - 3, False))
+        service.worker.drain = lambda: iter([late, late])
+        with self.assertLogs("src.kibo.map_service", "WARNING") as logs:
+            service.poll()
+            service.poll()
+        self.assertEqual(len(logs.output), 1)
+        self.assertIn("3000 毫秒", logs.output[0])
+
+    def test_a_frozen_window_does_not_blame_the_locator(self):
+        """界面自己停了十几秒，队里排着的画面还没来得及收，不能当成定位线程卡住。"""
+        service = self._slow_pc()
+        service._framed = True
+        with patch.object(service, "_restart_worker") as restart:
+            service.poll()
+            service.frame_at, service._polled_at = time.time() - 11, time.perf_counter() - 11
+            service.poll()
+            restart.assert_not_called()
+            service.poll()
+            restart.assert_called_once_with()
+
+    def test_a_map_that_failed_to_load_does_not_eat_into_the_first_wait(self):
+        service = self._slow_pc()
+        service.status, service.frame_at = "正在加载地图", time.time() - 70
+        service.worker.drain = lambda: iter([("status", "地图读取失败：弗利斯城邦")])
+        with patch.object(service, "_restart_worker") as restart:
+            service.poll()
+            service.poll()
+        restart.assert_not_called()
+
 
 class PageTests(unittest.TestCase):
     """「后台桌面」页每两秒看一眼（src/ui/ok_patches.py）。页面是假的，管事的那一个也是假的。"""
