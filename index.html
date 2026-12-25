@@ -195,6 +195,12 @@ button{font:inherit;color:inherit;cursor:pointer}
 .set td{padding:8px 18px;border-top:1px solid var(--line)}
 .set tr:first-child td{border-top:0}
 .set td:last-child{font-weight:700}
+.setbox{overflow-x:auto;margin-top:14px;border:1.5px solid var(--ink);background:#fff}
+.sets{border-collapse:collapse;width:100%;min-width:600px}
+.sets th,.sets td{padding:9px 16px;border-top:1px solid var(--line);text-align:left;vertical-align:top}
+.sets thead th{border-top:0;background:var(--sea)}
+.sets td:nth-child(3){font-weight:700;white-space:nowrap}
+.get .must{grid-column:1/-1}
 .ways{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0;margin-top:30px;border:1.5px solid var(--ink);background:#fff}
 .ways>div{padding:20px 24px 24px}
 .ways>div+div{border-left:1px solid var(--line)}
@@ -287,6 +293,7 @@ button{font:inherit;color:inherit;cursor:pointer}
     <a href="#run">怎么干活</a>
     <a href="#more">能干什么</a>
     <a href="#start">怎么开始</a>
+    <a href="#settings">游戏设置</a>
     <a href="#get">下载</a>
     <a href="#know">风险</a>
     <a class="gh" href="https://github.com/KaCarl19/ok-kibo">GitHub</a>
@@ -313,6 +320,10 @@ button{font:inherit;color:inherit;cursor:pointer}
     <div class="risk">
       <strong class="disp">先看这句：可能封号</strong>
       <p>自动跑图、捡蛋、捡宝箱、打奇波，都是软件替你按键盘、动鼠标，可能违反游戏规则，官方查到了可能封号。<strong>在后台跑也一样。</strong>不想冒这个险，就只看地图，或者用「帮我盯着」，这两样不碰键盘鼠标。</p>
+    </div>
+    <div class="risk must">
+      <strong class="disp">开跑前先看这两项，不对就跑不了</strong>
+      <p>在游戏里按 Esc，点左上角的齿轮。「控制」里的「空中骑乘快捷操作」选<strong>长按跳跃</strong>，没改过的都要改；「其他」里的「小地图锁定模式」选<strong>锁定方向</strong>。别的哪些要开、哪些要关，看<a href="#settings">游戏设置怎么调</a>。</p>
     </div>
   </div>
 </section>
@@ -419,7 +430,7 @@ button{font:inherit;color:inherit;cursor:pointer}
       <figure class="clip" id="clip-egg" data-clip="egg"><video width="960" height="540" muted loop playsinline controls preload="none" data-poster="media/egg.jpg" aria-label="软件飞到蛋巢，把蛋捡起来"><source src="media/egg.webm" type="video/webm"><source src="media/egg.mp4" type="video/mp4"></video><figcaption>实机录像，几段剪在一起。</figcaption></figure>
       <div class="txt">
         <h3>捡蛋</h3>
-        <p>先跑一趟图，路过有蛋的蛋巢，它会记下来。再点首页的「去捡蛋」，它一个一个飞过去捡，一个大约一分钟。</p>
+        <p>先跑一趟图，路过有蛋的蛋巢，它会记下来。再点首页「每天刷新」里蛋那一行的「去捡」，它一个一个飞过去捡，一个大约一分钟。</p>
         <p>作者几趟加起来，去得了的 65 个蛋捡到 59 个。有奇波守着的大蛋巢捡不了。</p>
         <span class="tag hand">会动键盘鼠标，第一次会再问你</span>
       </div>
@@ -430,7 +441,7 @@ button{font:inherit;color:inherit;cursor:pointer}
         <h3>反复打奇波<span class="trial">试验</span></h3>
         <p>选几种奇波，它一处一处轮着打，盼着冒出特殊的。见到特殊的就停手叫你，不管哪一种都不打。</p>
         <ul class="points">
-          <li>只能在后台跑，最长连着打过 22 分钟。</li>
+          <li>后台桌面、你自己的桌面都能打。最长连着打过 33 分钟，是在后台打的。</li>
           <li>出一只特殊的全看运气。两种一起打，平均也要 20 个小时上下。</li>
           <li>角色会真的挨打，挑打得过的。个子高的、飞得高的经常打不完。</li>
           <li>它会先把世界等级调低，停下再调回来。停了以后，自己看一眼大地图左上角。</li>
@@ -462,12 +473,12 @@ button{font:inherit;color:inherit;cursor:pointer}
 
     <ul class="more">
       <li><h3>每天刷新</h3><p>跑图、捡蛋、捡宝箱，每天凌晨 4 点换新的都放在一页，挑几样一起做完。中途停了，下次从停的地方接着做。</p><span class="tag hand">会动键盘鼠标</span></li>
-      <li><h3>捡每日宝箱<span class="trial">试验</span></h3><p>每天换地方的紫色宝箱，它一处一处飞过去看，有就打开。看不清的跳过，碰到宝箱怪就跑开。只能在后台跑。</p><span class="tag hand">会动键盘鼠标，第一次会再问你</span></li>
+      <li><h3>捡每日宝箱<span class="trial">试验</span></h3><p>每天换地方的紫色宝箱，它一处一处飞过去看，有就打开。看不清的跳过，碰到宝箱怪就跑开。后台桌面、你自己的桌面都行，自己的桌面还没实机试过。</p><span class="tag hand">会动键盘鼠标，第一次会再问你</span></li>
       <li><h3>找宝箱</h3><p>要开锁、解谜、打怪的宝箱，三张图 362 处，都标在地图上。开过的你自己打勾。</p><span class="tag">只看画面</span></li>
       <li><h3>帮我盯着</h3><p>你自己玩，它在旁边看画面，见到特殊奇波就替你记下来。不用打勾就能开。</p><span class="tag">只看画面</span></li>
       <li><h3>地图</h3><p>看自己在哪、周围有什么、哪些地方今天看过了。每个游戏号的记录自动分开存。</p><span class="tag">只看画面</span></li>
       <li><h3>配队养成</h3><p>你自己填角色和等级，它算今天刷什么、带哪几个，这样不动键盘鼠标。点「去游戏里看一遍」，让软件替你翻角色和背包，就会动，有封号风险。算出来的没有拿去实战比过。</p><span class="tag hand">去游戏里看会动键盘鼠标</span></li>
-      <li><h3>仓库家园<span class="trial">试验</span></h3><p>去游戏里一页页看一遍，告诉你哪些奇波可以放、家园怎么排。不锁、不放、不派，照着单子自己动手。</p><span class="tag hand">会替你翻页</span></li>
+      <li><h3>仓库家园<span class="trial">试验</span></h3><p>去游戏里一页页看一遍，告诉你哪些奇波可以放、家园怎么排。挺好的、还没锁的，可以让软件替你锁，先给你看清单，点了头才动手。放生和派驻还是照着单子自己来。</p><span class="tag hand">会动键盘鼠标</span></li>
       <li><h3>接自己的 AI<span class="trial">试验</span></h3><p>把你问的话和算好的结果，发给你选的那一家。要你自己有口令（API Key），钱由那一家收。默认关着，点过同意才会发。</p><span class="tag bare">默认关着</span></li>
     </ul>
   </div>
@@ -532,12 +543,13 @@ button{font:inherit;color:inherit;cursor:pointer}
           <li><b>用我现在的桌面</b><p>马上能用。先自己把游戏开到能走动的画面，跑的时候别碰键盘鼠标。</p></li>
           <li><b>我自己玩，只帮我盯着</b><p>软件只看画面，什么都不替你按。</p></li>
         </ul>
-        <p><strong>Windows 家庭版：</strong>后台桌面能不能开，没试过。开不了的，选「用我现在的桌面」，打奇波除外，它只能在后台跑。</p>
+        <p><strong>Windows 家庭版：</strong>后台桌面能不能开，没试过。开不了的，选「用我现在的桌面」，功能一样能用，跑的时候别碰键盘鼠标。</p>
       </div></li>
       <li><span class="pin" aria-hidden="true">2</span><div>
         <h3>去游戏里弄好两样</h3>
-        <p>第一样，在游戏里按 Esc，点左上角的齿轮，改这 5 项。头一项在最下面最左边的「控制」里，<strong>不改的话软件叫不出坐骑，飞不起来</strong>；别的在最右边的「其他」里：</p>
-        <table class="set"><tbody><tr><td>空中骑乘快捷操作</td><td>长按跳跃</td></tr><tr><td>小地图</td><td>锁定方向</td></tr><tr><td>移动方向视角辅助</td><td>关闭</td></tr><tr><td>星结吸附</td><td>开启</td></tr><tr><td>星结吸附强度</td><td>低</td></tr></tbody></table>
+        <p>第一样，在游戏里按 Esc，点左上角的齿轮，看这两项。「控制」在最下面最左边，「其他」在最右边。<strong>不对就跑不了：</strong></p>
+        <table class="set"><tbody><tr><td>控制：空中骑乘快捷操作</td><td>长按跳跃</td></tr><tr><td>其他：小地图锁定模式</td><td>锁定方向</td></tr></tbody></table>
+        <p>别的要开要关的，在<a href="#settings">下面那张表</a>里。</p>
         <p>第二样，骑上蝴蝶坐骑，背包里备好坐骑吃的。软件不会替你换坐骑。</p>
       </div></li>
       <li><span class="pin" aria-hidden="true">3</span><div>
@@ -546,6 +558,20 @@ button{font:inherit;color:inherit;cursor:pointer}
         <p>打完勾，点「开始跑图」。</p>
       </div></li>
     </ol>
+    <h2 style="margin-top:clamp(64px,8vw,104px)" id="settings">游戏设置怎么调</h2>
+    <p class="lead">在游戏里按 Esc，点左上角的齿轮。最下面那排小图标，最左边是「控制」，最右边是「其他」。</p>
+    <div class="risk must" style="margin-top:24px"><strong class="disp">「必须这样」的不对，就不开跑，或者飞不起来</strong><p>每次开游戏后第一次跑之前，软件会自己看一遍，不对的告诉你在哪改。它只看，不替你改。</p></div>
+    <h3 style="margin-top:32px">必须这样</h3>
+    <div class="setbox"><table class="sets"><thead><tr><th>哪一项</th><th>在哪一页</th><th>要选</th><th>不对会怎样</th></tr></thead><tbody><tr><td>空中骑乘快捷操作</td><td>控制</td><td>长按跳跃</td><td>叫不出坐骑，飞不起来。游戏原来是「连续跳跃」</td></tr><tr><td>小地图锁定模式</td><td>其他</td><td>锁定方向</td><td>认不出你在哪</td></tr><tr><td>隐藏HUD右侧按键提示</td><td>控制</td><td>关闭</td><td>不知道落没落地。接了手柄才有这一项</td></tr><tr><td>软件要用的键</td><td>按键</td><td>别改</td><td>软件会按错键，它会说是哪个。只把普攻、反制技、闪避互相调换的不要紧</td></tr></tbody></table></div>
+    <h3 style="margin-top:32px">最好这样</h3>
+    <div class="setbox"><table class="sets"><thead><tr><th>哪一项</th><th>在哪一页</th><th>要选</th><th>为什么</th></tr></thead><tbody><tr><td>移动方向视角辅助</td><td>其他</td><td>关闭</td><td>落地走路可能走偏</td></tr><tr><td>野外BOSS登场演出</td><td>其他</td><td>关闭</td><td>演出可能打断跑图</td></tr><tr><td>奇波对决邀请</td><td>其他</td><td>关闭</td><td>邀请可能挡住画面</td></tr><tr><td>柔和镜头</td><td>控制</td><td>0</td><td>镜头慢半拍，转向可能不准</td></tr><tr><td>镜头水平反转、镜头垂直反转</td><td>控制</td><td>关闭</td><td>镜头可能转反。接了手柄才有</td></tr><tr><td>亮度、饱和度、对比度</td><td>图像</td><td>50</td><td>软件靠颜色认图标，可能认错</td></tr><tr><td>索敌方式</td><td>控制</td><td>镜头方向优先</td><td>打奇波才用到，可能打到旁边那只</td></tr><tr><td>伤害跳字</td><td>图像</td><td>别选「大」</td><td>打奇波才用到，可能盖住血条</td></tr><tr><td>星结瞄准模式准心吸附</td><td>其他</td><td>开启</td><td>让软件抓特殊奇波才用到，卡可能投偏</td></tr><tr><td>准心吸附强度</td><td>其他</td><td>低</td><td>同上</td></tr></tbody></table></div>
+    <h3 style="margin-top:32px">开着关着都行</h3>
+    <ul class="points">
+      <li>战斗镜头自动回正。开着、关着各打过一圈，没看出明显差别。</li>
+      <li>角色技能镜头、奇波技能镜头、奇波召唤镜头表现、奇波合击镜头。</li>
+      <li>镜头灵敏度，软件自己量。画质、帧数、垂直同步，电脑吃力就调低。</li>
+    </ul>
+    <p style="margin-top:14px">画面要 16:9，比如 1920×1080、2560×1440。</p>
   </div>
 </section>
 
@@ -589,8 +615,8 @@ button{font:inherit;color:inherit;cursor:pointer}
         <table class="tbl tried"><tbody>
           <tr><th>两张图连着跑</th><td>完整跑完两趟</td></tr>
           <tr><th>捡蛋</th><td>去得了的 65 个里捡到 59 个</td></tr>
-          <tr><th>捡每日宝箱</th><td>两张图各走过一遍，49 处开了 18 个</td></tr>
-          <tr><th>反复打奇波</th><td>最长连着打了 22 分钟，还没有连着打过几个小时</td></tr>
+          <tr><th>捡每日宝箱</th><td>两张图各走过一遍，56 处开了 26 个</td></tr>
+          <tr><th>反复打奇波</th><td>最长连着打了 33 分钟，还没有连着打过几个小时</td></tr>
           <tr><th>「去这里」</th><td>试了一次，飞到了</td></tr>
           <tr><th>换游戏号</th><td>换过一次，记录没有混</td></tr>
         </tbody></table>
@@ -603,7 +629,7 @@ button{font:inherit;color:inherit;cursor:pointer}
           <li>Windows 家庭版能不能开后台桌面。</li>
           <li>4K 屏幕。21:9 这类超宽画面不支持。</li>
           <li>接自己的 AI，还没在真软件里从头用过一遍。</li>
-          <li>「用我现在的桌面」这种跑法，新版里只试了一小段。</li>
+          <li>「用我现在的桌面」试得还少：打奇波打完过一整圈，捡宝箱还没试过。</li>
         </ul>
         <h3 style="margin-top:32px">已知的毛病</h3>
         <ul class="points">
@@ -621,7 +647,7 @@ button{font:inherit;color:inherit;cursor:pointer}
         <details><summary>会往外传东西吗？</summary><p>发现记录、截图、录像都只存在你自己的电脑里。接自己的 AI、把通知发到手机，都要你自己打开、点过同意才发。查新版本、下载新版本时会连 GitHub；便携版连不上的时候，会去 Mirror酱 问一句最新的是几，发过去的只有软件的版本号和系统是 Windows。填了 Mirror酱 CDK 的，查新版先问它；点「保存」、下载新版时会把 CDK 和版本号发给它。</p></details>
         <details><summary>没有蝴蝶坐骑怎么办？</summary><p>贴着地面飞的话，别的会飞的坐骑试过几只，能用，次数不多。只能滑翔的不行。</p></details>
         <details><summary>点了开始，人在原地不飞？</summary><p>多半是游戏里有一项没改：按 Esc，点左上角的齿轮，最下面最左边的「控制」里，「空中骑乘快捷操作」选「长按跳跃」。</p></details>
-        <details><summary>后台桌面登录不进去，或者没有密码？</summary><p>先重启一次电脑，再点「启动」，不用填密码，多半就好了。以前填过密码的，先在「后台桌面」页左下角的「设置」里，把「已保存的密码」点「忘记」。提示里代码 516 的，和密码没关系，是 Windows 的远程桌面服务没开。每种代码怎么办，看<a href="https://github.com/KaCarl19/ok-kibo#后台登录不进去">说明书</a>。</p></details>
+        <details><summary>后台桌面登录不进去，或者没有密码？</summary><p>先重启一次电脑，再点「启动」，不用填密码，多半就好了。以前填过密码的，先在「后台桌面」页左下角的「设置」里，把「已保存的密码」点「忘掉」。提示里代码 516 的，和密码没关系，是 Windows 的远程桌面服务没开。每种代码怎么办，看<a href="https://github.com/KaCarl19/ok-kibo#后台登录不进去">说明书</a>。</p></details>
         <details><summary>认不出我在哪怎么办？</summary><p>关掉游戏里的菜单，让左上角的小地图整个露出来。小地图要设成「锁定方向」，画面要是 16:9。别停在水面上。</p></details>
         <details><summary>电脑要什么样的？</summary><p>Windows 10 或 11，64 位。游戏自己就要 9 GB 以上内存，16 GB 会比较紧。游戏画面用 1920×1080 或 2560×1440。</p></details>
         <details><summary>怎么卸载？</summary><p>安装版在 Windows 的「设置」里点「应用」，找到 ok-kibo 卸载，设置和记录会留在原来的文件夹里。便携版删掉整个文件夹就是。</p></details>
@@ -642,7 +668,7 @@ button{font:inherit;color:inherit;cursor:pointer}
 
 <footer class="foot">
   <div class="wrap cols">
-    <p>ok-kibo 是玩家自己做的，不是官方软件，和《蓝色星原：旅谣》的开发商、运营商没有关系。这一页写的是 1.2.1。</p>
+    <p>ok-kibo 是玩家自己做的，不是官方软件，和《蓝色星原：旅谣》的开发商、运营商没有关系。这一页写的是 1.2.2。</p>
     <ul>
       <li><a href="https://github.com/KaCarl19/ok-kibo/blob/main/docs/index.md">使用指南</a></li>
       <li><a href="https://github.com/KaCarl19/ok-kibo/blob/main/docs/zh-TW/index.md" lang="zh-TW">繁體中文</a></li>
