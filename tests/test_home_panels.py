@@ -434,7 +434,9 @@ class Small(Board):
         panel.likely.clicked.emit()
         self.assertEqual(("see_likely", None), self.did()[-1])
         self.feed(panel, facts(likely=2), today=some, doubted=1)
-        self.assertEqual((False, True), (panel.likely.isVisible(), panel.doubted.isVisible()), "简易里不提没看清的，软件自己会去看；可能看错的照样写")
+        self.assertTrue(panel.likely.isVisible(), "跑完了还在的，就是没看成")
+        self.feed(panel, facts(phase="run", likely=2), today=some, doubted=1)
+        self.assertEqual((False, True), (panel.likely.isVisible(), panel.doubted.isVisible()), "简易里跑着的时候不提没看清的，软件自己会去看；可能看错的照样写")
         self.asked.clear()
         for width in (460, 300):                                 # 标过的照样算只数，另写还在几只。最窄的一栏也写得下
             panel.setGeometry(0, 0, width, 340)

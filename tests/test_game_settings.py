@@ -173,9 +173,11 @@ class Board:
         if text.startswith("长按 "):
             box(.784, y - .029, .7912, y - .016, (240, 200, 110))                       # 长按的那种，键帽上头有个蓝三角
             text = text[3:]
-        if text in ("左键", "右键"):
-            x = .7845 if text == "左键" else .7905
-            box(x - .0022, y - .008, x + .0022, y + .001, (240, 205, 110))
+        if text in ("左键", "右键"):                                                       # 一只鼠标：灰蓝的边，按哪边哪边是青的，和真图一样大
+            left, top = round(.7875 * W) - 8, round(y * H) - 10
+            cv2.rectangle(image, (left, top), (left + 16, top + 22), (165, 155, 145), 1)
+            cv2.line(image, (left + 8, top), (left + 8, top + 9), (165, 155, 145), 1)
+            image[top + 1:top + 10, slice(left + 1, left + 8) if text == "左键" else slice(left + 9, left + 16)] = (255, 220, 132)
         else:
             box(.782, y - .012, .793, y + .012, self.code(text))
 
@@ -238,6 +240,44 @@ class ReadTests(unittest.TestCase):
         got = look(owner(), "按键", 1.347)
         self.assertEqual(("mouse_left", "e", "r", "q", "mouse_right", "shift"),
                          tuple(got[name] for name in ("普攻", "星鸣技", "星决技", "奇波技能", "反制技", "冲刺/闪避")))
+
+    def test_a_mouse_button_is_read_from_the_mouse_not_from_the_screen(self):
+        """玩家反馈：没改过按键，却说普攻是鼠标右键。整张画面横着偏几个像素，原来看的是青色那块在画面哪里，左键就成了右键。"""
+        board = Board(owner(), "按键", 1.347)
+        frame, rows = board.frame(), gs.rows(board.words())
+        for shift in range(-20, 21, 4):
+            got = gs.read(np.roll(frame, shift, 1), board.words(), reader(board), "按键", rows)
+            self.assertEqual(("mouse_left", "mouse_right"), (got.get("普攻"), got.get("反制技")), shift)
+
+    def test_half_a_mouse_is_not_guessed(self):
+        """看得到青色，可是说不准在鼠标哪一边：当没看清，也不拿去认字。"""
+        board = Board(owner(), "按键", 1.347)
+        frame, rows = board.frame(), gs.rows(board.words())
+        y = round(rows["普攻"] * H)
+        frame[y - 20:y + 20, 1490:1535] = 252
+        frame[y - 9:y, 1508:1516] = (255, 220, 132)                         # 光有一块青的，没有鼠标的边
+        self.assertNotIn("普攻", gs.read(frame, board.words(), lambda part: [NS(name="D")], "按键", rows))
+        frame = np.roll(board.frame(), 72, 1)                               # 偏得太多，找不到那只鼠标的中线
+        self.assertNotIn("普攻", gs.read(frame, board.words(), lambda part: [NS(name="D")], "按键", rows))
+
+    def test_the_wheel_is_still_told_apart(self):
+        """普攻换到中键上，「锁定」就到了左键上：照平常按只会一直锁定。要看得出来，要拦。"""
+        board = Board(owner(), "按键", 1.347)
+        frame, rows = board.frame(), gs.rows(board.words())
+        y = round(rows["普攻"] * H)
+        frame[y - 9:y, 1505:1520] = 252
+        frame[y - 7:y - 1, 1510:1515] = (255, 220, 132)
+        got = gs.read(frame, board.words(), reader(board), "按键", rows)
+        self.assertEqual("mouse_middle", got["普攻"])
+        self.assertEqual([("普攻", True)], [(p.name, p.stop) for p in gs.problems(got, (gs.HUNT,))])
+
+    def test_a_tinted_cap_is_not_a_mouse(self):
+        """画面偏蓝、颜色调浓了，键帽底下那条淡紫的边也发蓝：那是字母，不是鼠标。"""
+        board = Board(owner(), "按键", 1.347)
+        frame, rows = board.frame(), gs.rows(board.words())
+        y = round(rows["冲刺/闪避"] * H)
+        frame[y + 6:y + 10, 1496:1528] = (240, 195, 160)
+        self.assertEqual("shift", gs.read(frame, board.words(), reader(board), "按键", rows)["冲刺/闪避"])
 
     def test_hold_mark_above_the_cap_is_not_a_mouse(self):
         got = look(owner(), "按键", .9)
@@ -389,6 +429,63 @@ class ProblemTests(unittest.TestCase):
         whole = {p.name: p.stop for p in gs.problems(seen)}                  # 单独看设置时全说：背包只有看仓库那些作业才用，不拦
         self.assertEqual({"地图": True, "交互": True, "普攻": True, "背包": False}, whole)
         self.assertIn("鼠标左键", next(p.want for p in gs.problems(seen) if p.name == "普攻"))
+
+    def test_swapped_fight_buttons_are_followed_not_refused(self):
+        """玩家把普攻、反制、闪避这三个键互相调换了：软件照着按，不用他改回来。"""
+        mine = self.whole(owner())
+        left, right, shift = "mouse_left", "mouse_right", "shift"
+        self.assertEqual({}, gs.fight_keys(mine))
+        self.assertEqual({}, gs.fight_keys({}))
+        for (hit, block, dash), want in (((right, left, shift), {"attack": right, "heavy_attack": right, "counter": left}),
+                                         ((left, shift, right), {"counter": shift, "dodge": right}),
+                                         ((right, shift, left), {"attack": right, "heavy_attack": right, "counter": shift, "dodge": left})):
+            seen = {**mine, "普攻": hit, "反制技": block, "冲刺/闪避": dash}
+            with self.subTest(seen=(hit, block, dash)):
+                self.assertEqual(want, gs.fight_keys(seen))
+                for doing in ((gs.HUNT,), (gs.RUN,), ()):
+                    self.assertEqual([], gs.problems(seen, doing))
+                self.assertEqual(gs.as_tested(mine, (gs.HUNT,)), gs.as_tested(seen, (gs.HUNT,)), "首页那张清单也不能说它不对")
+
+    def test_a_swap_that_does_not_add_up_is_still_refused(self):
+        """换到别的键上的、两样撞在一起的、有一样没看清的，按错了就是乱挥，仍旧请他改回来。"""
+        mine = {name: key for name, key in self.whole(owner()).items() if name not in gs.FIGHT}
+        for keys in (("mouse_right", None, "shift"), ("mouse_right", "k", "shift"), ("mouse_right", "mouse_right", "shift"), ("mouse_middle", "mouse_right", "shift"),
+                     ("mouse_right", "mouse_left", None), ("mouse_right", "mouse_left", "k"), ("shift", "mouse_right", "mouse_left"), (None, "shift", "mouse_right")):
+            seen = mine | {name: key for name, key in zip(gs.FIGHT, keys) if key}
+            with self.subTest(keys=keys):
+                self.assertEqual({}, gs.fight_keys(seen))
+                self.assertTrue(any(p.name in gs.FIGHT for p in gs.problems(seen, (gs.HUNT,))))
+
+    def test_two_actions_on_one_button_is_a_doubt_not_a_stop(self):
+        """游戏里两样不会同一个键：普攻读成右键、反制也是右键（或者没看清），多半是软件看错了。说一声，照跑，照平常的键按。"""
+        mine = {name: key for name, key in self.whole(owner()).items() if name not in gs.FIGHT}
+        same, unread = {**mine, "普攻": "mouse_right", "反制技": "mouse_right", "冲刺/闪避": "shift"}, {**mine, "普攻": "mouse_right", "冲刺/闪避": "shift"}
+        faded = {**mine, "普攻": "0", "反制技": "c", "冲刺/闪避": "shift"}                # 颜色太淡，看不出青色，那只鼠标认成了一个字母
+        for seen, doing in ((same, (gs.HUNT,)), (same, (gs.HUNT, gs.CATCH)), (unread, (gs.HUNT,)), (faded, (gs.HUNT,)), (faded, (gs.HUNT, gs.CATCH))):
+            found = gs.problems(seen, doing)
+            self.assertEqual({"普攻"} | ({"反制技"} if seen is faded else set()), {one.name for one in found})
+            self.assertFalse(any(one.stop for one in found), (seen, doing))
+            self.assertIn("本来就是鼠标左键的，不用管", next(one.say for one in found if one.name == "普攻"))
+            self.assertEqual({}, gs.fight_keys(seen))
+        (one,) = gs.problems({**mine, "普攻": "mouse_right", "反制技": "k", "冲刺/闪避": "shift"}, (gs.HUNT,))[:1]
+        self.assertEqual(("普攻", True), (one.name, one.stop), "反制真的让开了，普攻就是真的换过")
+
+    def test_a_letter_that_really_took_the_mouse_place_is_a_change(self):
+        """普攻换到 Q，游戏会把奇波技能放到左键上：那个 Q 不是看错。左键、右键真的对调了，普攻又认成字母的也一样。"""
+        mine = self.whole(owner())
+        for change_, doing in (({"普攻": "q", "奇波技能": "mouse_left"}, (gs.HUNT,)), ({"普攻": "c", "角色": "mouse_left"}, (gs.HUNT, gs.CATCH)),
+                               ({"普攻": "0", "反制技": "mouse_left"}, (gs.RUN, gs.CATCH)), ({"反制技": "q", "奇波技能": "mouse_right"}, (gs.HUNT,))):
+            self.assertTrue(any(one.stop for one in gs.problems({**mine, **change_}, doing)), change_)
+
+    def test_catching_does_not_follow_a_swap(self):
+        """投卡按的也是左键，对调以后投卡是哪个键没试过：要自己抓的，还得改回来。"""
+        seen = {**self.whole(owner()), "普攻": "mouse_right", "反制技": "mouse_left"}
+        for doing, told in (((gs.HUNT, gs.CATCH), ["普攻", "反制技"]), ((gs.RUN, gs.CATCH), ["普攻"])):          # 抓的时候不按反制
+            self.assertEqual([(name, True) for name in told], [(p.name, p.stop) for p in gs.problems(seen, doing)])
+            self.assertIn("普攻", gs.as_tested(seen, doing)["g.keys"])
+            for gone in ("普攻", "反制技"):                                       # 有一样没看清，说不准是不是真的换过：要投卡的不赌
+                part = {name: key for name, key in seen.items() if name != gone}
+                self.assertEqual([True], [p.stop for p in gs.problems(part, doing)], (doing, gone))
 
     def test_keys_told_to_the_software_are_respected(self):
         """在「我改过游戏按键」里说过的，就照说的比。"""
@@ -585,6 +682,12 @@ class ErrandTests(unittest.TestCase):
         self.assertEqual((got.value, "aaaa1111"), (saved["settings"], saved["who"]))
         self.assertLess(sum(one[0] == "pull" for one in self.game.sent if isinstance(one, tuple)), 10)
 
+    def test_a_swap_is_mentioned(self):
+        book = owner()
+        change(book, "普攻", "右键")
+        change(book, "反制技", "左键")
+        self.assertIn("打架的键换过：普攻是鼠标右键、反制技是鼠标左键", self.go(book).text)
+
     def test_the_default_player_is_told_what_to_change(self):
         got = self.go(stock())
         self.assertTrue(got.ok)
@@ -775,6 +878,147 @@ class BeforeRunTests(unittest.TestCase):
         self.assertTrue(task._settings_fit((gs.RUN,)))
         self.assertEqual(["settings"] * 2, self.did)
 
+    def test_swapped_fight_buttons_do_not_stop_a_hunt(self):
+        task = fit()
+        self.seen = {"普攻": "mouse_right", "反制技": "mouse_left", "冲刺/闪避": "shift"}
+        self.assertTrue(task._settings_fit((gs.HUNT,)))
+        self.assertEqual([], self.loud(task), "照着按就行，不用弹出来")
+        self.assertIn("普攻是鼠标右键、反制技是鼠标左键", self.said(task))
+        task.log_info.reset_mock()
+        self.assertTrue(task._settings_fit((gs.RUN,)))
+        self.assertNotIn("普攻", self.said(task), "不打架的不用提")
+        self.assertFalse(task._settings_fit((gs.HUNT, gs.CATCH)))
+        self.assertIn("改回 鼠标左键", self.loud(task)[-1])
+
+    def test_a_reread_that_fails_keeps_what_was_seen_this_game(self):
+        """照着换过的键打过一回，再打时没看成、没看清：照这次开游戏时看到的按，说一声；下一回还要重看。"""
+        task = fit()
+        swapped = {"普攻": "mouse_right", "反制技": "mouse_left", "冲刺/闪避": "shift"}
+        self.seen = swapped
+        self.assertTrue(task._settings_fit((gs.HUNT,)))
+        want = gs.fight_keys(swapped)
+        for self.report in (work.Report(False, "没能打开游戏的设置。"), work.Report(True, "看完了", {"普攻": "mouse_right"})):
+            task.log_info.reset_mock()
+            self.assertTrue(task._settings_fit((gs.HUNT,)))
+            self.assertEqual(want, gs.fight_keys(task._settings_now))
+            self.assertIn("照上次看到的按", self.loud(task)[0])
+        self.report, self.seen = None, {"普攻": "mouse_left", "反制技": "mouse_right", "冲刺/闪避": "shift"}
+        self.assertTrue(task._settings_fit((gs.HUNT,)))
+        self.assertEqual({}, gs.fight_keys(task._settings_now))
+        self.assertEqual(4, self.did.count("settings"))
+
+    def test_what_was_read_this_time_beats_what_was_read_before(self):
+        """拦下来以后他改回去了，重看时只有闪避没看清：看清的那两样说了算，不能又说他没改。"""
+        swapped = {"普攻": "mouse_right", "反制技": "mouse_left", "冲刺/闪避": "shift"}
+        for doing in ((gs.HUNT, gs.CATCH), (gs.HUNT,)):
+            task, self.seen = fit(), swapped
+            self.assertEqual(gs.CATCH not in doing, task._settings_fit(doing))
+            self.seen = {"普攻": "mouse_left", "反制技": "mouse_right"}
+            self.assertTrue(task._settings_fit(doing))
+            self.assertEqual({}, gs.fight_keys(task._settings_now))
+        task, self.seen = fit(), swapped
+        self.assertTrue(task._settings_fit((gs.HUNT,)))
+        self.seen = {"普攻": "mouse_middle", "冲刺/闪避": "shift"}
+        self.assertFalse(task._settings_fit((gs.HUNT,)), "又换到中键上了")
+
+    def test_a_refusal_stands_until_the_page_says_otherwise(self):
+        """说过要改的，再点一次开始时设置页没打开：不能就这么放过去投卡。话里也不能又说照常开跑。"""
+        task = fit()
+        self.seen = {"普攻": "mouse_right", "冲刺/闪避": "shift"}
+        self.assertFalse(task._settings_fit((gs.HUNT, gs.CATCH)))
+        task.log_info.reset_mock()
+        self.report = work.Report(False, "没能打开游戏的设置。")
+        self.assertFalse(task._settings_fit((gs.HUNT, gs.CATCH)))
+        self.assertNotIn("照常开跑", self.said(task))
+        (text,) = self.loud(task)
+        self.assertIn("说的是上次看到的", text)
+        self.assertEqual("setting", classify(text))
+
+    def test_a_failed_look_lifts_no_refusal(self):
+        """拦过的，不管是哪一项、靠哪一行认出来的，没看到改好以前都还拦。"""
+        for first, second, doing in (({"普攻": "q", "奇波技能": "mouse_left", "反制技": "mouse_right", "冲刺/闪避": "shift"}, None, (gs.HUNT,)),
+                                     ({"普攻": "q", "奇波技能": "mouse_left", "反制技": "mouse_right", "冲刺/闪避": "shift"}, {"普攻": "q"}, (gs.HUNT, gs.CATCH)),
+                                     ({"普攻": "k", "冲刺/闪避": "shift"}, {"反制技": "mouse_right", "冲刺/闪避": "shift"}, (gs.HUNT,)),
+                                     ({"召唤坐骑": "k"}, None, (gs.RUN,)),
+                                     ({"切换角色1": "x", "切换角色2": "2", "切换角色3": "3"}, {"切换角色2": "2", "切换角色3": "3"}, (gs.RUN,)),
+                                     ({"普攻": "k", "反制技": "mouse_left", "冲刺/闪避": "shift"}, {"反制技": "mouse_right"}, (gs.HUNT,))):
+            task, self.report, self.seen = fit(), None, first
+            self.assertFalse(task._settings_fit(doing))
+            self.report, self.seen = None if second else work.Report(False, "没能打开游戏的设置。"), second
+            self.assertFalse(task._settings_fit(doing), (first, second))
+            self.assertEqual("普攻" not in (second or {}), "说的是上次看到的" in self.loud(task)[-1], "这回自己看到的就不这么说")
+            self.report, self.seen = None, {**{name: name[-1] if name in gs.SWAPS else gs.KEYS[name][0] for name in first}, "反制技": "mouse_right"}
+            self.assertTrue(task._settings_fit(doing), "看到改好了就放行")
+
+    def test_a_row_that_went_away_with_the_controller_is_not_kept(self):
+        """接着手柄才有的那一行：拔了手柄，页上就没有了，不能还照上次的拦。整页没看成的不算。"""
+        task, self.seen = fit(), {"隐藏HUD右侧按键提示": ON}
+        self.assertFalse(task._settings_fit((gs.RUN,)))
+        self.report = work.Report(False, "没能打开游戏的设置。")
+        self.assertFalse(task._settings_fit((gs.RUN,)))
+        self.report, self.seen = None, {"地图": "m"}
+        self.assertTrue(task._settings_fit((gs.RUN,)))
+
+    def test_what_was_seen_earlier_is_not_told_as_new(self):
+        """建议改的他改了，再看时没看成：不再照上次的说一遍。不知道是哪个窗口的，一样都不留。"""
+        task, self.seen = fit(), {"移动方向视角辅助": ON}
+        self.assertTrue(task._settings_fit((gs.RUN,)))
+        self.notes.look_again(True)
+        self.report = work.Report(False, "没能打开游戏的设置。")
+        task.log_info.reset_mock()
+        self.assertTrue(task._settings_fit((gs.RUN,)))
+        self.assertNotIn("移动方向视角辅助", self.said(task))
+        self.window, self.report, self.seen = {}, None, {"召唤坐骑": "k"}
+        self.assertFalse(task._settings_fit((gs.RUN,)))
+        self.report = work.Report(False, "没能打开游戏的设置。")
+        self.assertTrue(task._settings_fit((gs.RUN,)))
+
+    def test_a_doubt_about_a_fight_key_is_said_even_when_it_is_old(self):
+        """要投卡的拦过一回，他改成不投卡再点，设置页没打开：可以打，但是要说反制上次看到的是左键。"""
+        task, self.seen = fit(), {"反制技": "mouse_left", "冲刺/闪避": "shift"}
+        self.assertFalse(task._settings_fit((gs.HUNT, gs.CATCH)))
+        self.report = work.Report(False, "没能打开游戏的设置。")
+        task.log_info.reset_mock()
+        self.assertTrue(task._settings_fit((gs.HUNT,)))
+        (text,) = self.loud(task)
+        for words in ("「反制技」", "上次看到的"):
+            self.assertIn(words, text)
+
+    def test_filled_in_keys_do_not_count_as_read(self):
+        """第一回都是默认的，后来他换了，重看时没看清：下一回开打还要看，不能一直当成默认的。"""
+        plain, swapped = {name: gs.KEYS[name][0] for name in gs.FIGHT}, {"普攻": "mouse_right", "反制技": "mouse_left", "冲刺/闪避": "shift"}
+        task, self.seen = fit(), plain
+        self.assertTrue(task._settings_fit((gs.HUNT,)))
+        self.assertTrue(task._settings_fit((gs.HUNT,)))
+        self.assertEqual(1, self.did.count("settings"))
+        self.notes.look_again(True)
+        self.seen = {"冲刺/闪避": "shift"}
+        self.assertTrue(task._settings_fit((gs.HUNT,)))
+        self.seen = swapped
+        self.assertTrue(task._settings_fit((gs.HUNT,)))
+        self.assertEqual("mouse_right", gs.fight_keys(task._settings_now)["attack"])
+
+    def test_keys_not_read_are_looked_at_again_before_the_next_hunt(self):
+        task = fit()
+        self.report = work.Report(False, "没能打开游戏的设置。")
+        self.assertTrue(task._settings_fit((gs.HUNT,)))
+        self.report, self.seen = None, {"普攻": "mouse_right", "反制技": "mouse_left", "冲刺/闪避": "shift"}
+        self.assertTrue(task._settings_fit((gs.HUNT,)))
+        self.assertEqual("mouse_right", gs.fight_keys(task._settings_now)["attack"])
+        self.assertTrue(task._settings_fit((gs.RUN,)))
+        self.assertEqual(2, self.did.count("settings"), "跑图不按这几个键，不为它们重看")
+
+    def test_a_swap_undone_between_two_hunts_is_seen(self):
+        """照着换过的键打过一回，他又在游戏里改回去了：同一次开的游戏，再打也要重新看，不能照旧的按。"""
+        task = fit()
+        self.seen = {"普攻": "mouse_right", "反制技": "mouse_left", "冲刺/闪避": "shift"}
+        self.assertTrue(task._settings_fit((gs.HUNT,)))
+        self.seen = {"普攻": "mouse_left", "反制技": "mouse_right", "冲刺/闪避": "shift"}
+        self.assertTrue(task._settings_fit((gs.HUNT,)))
+        self.assertEqual({}, gs.fight_keys(task._settings_now))
+        self.assertTrue(task._settings_fit((gs.HUNT,)))
+        self.assertEqual(["settings"] * 2, self.did, "没换过的，同一次开的游戏还是只看一回")
+
     def test_a_hint_is_said_once_and_the_run_goes_on(self):
         task = fit()
         self.seen = {"奇波对决邀请": ON}
@@ -933,6 +1177,11 @@ class RealPictureTests(unittest.TestCase):
     def test_mouse_buttons(self):
         got = gs.read(self.load("按键_4"), [], lambda part: [], "按键", {"普攻": .364, "星鸣技": .432, "反制技": .636, "冲刺/闪避": .702})
         self.assertEqual({"普攻": "mouse_left", "反制技": "mouse_right"}, got)
+        whole = self.load("按键_4")
+        for wide in (1366, 1920, 2560):
+            for shift in (-14, -7, 7, 14):
+                frame = cv2.resize(np.roll(whole, shift, 1), (wide, round(wide * 9 / 16)), interpolation=cv2.INTER_AREA if wide < 1920 else cv2.INTER_LINEAR)
+                self.assertEqual({"普攻": "mouse_left", "反制技": "mouse_right"}, gs.read(frame, [], lambda part: [], "按键", {"普攻": .364, "反制技": .636}), (wide, shift))
         self.assertEqual({}, gs.read(self.load("按键_3"), [], lambda part: [], "按键", {"坐骑轮盘": .412, "奇波轮盘": .479, "召唤坐骑": .344}))
 
 

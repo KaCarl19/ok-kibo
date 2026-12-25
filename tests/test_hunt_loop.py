@@ -536,6 +536,86 @@ class PinnedTests(unittest.TestCase):
             with self.subTest(cured=cured):
                 self.assertEqual((1, "fight" if cured else "done"), (len(away), loop.phase))
 
+    def refused_at_the_end(self, moved=True, cured=True, **more):
+        """打起来以后，换等级一律说「战斗中」；cured 是传送走以后就让换了。返回 (世界, 流程, 传送走了几回)。"""
+        world = World(make_plan(n=3), unsure=0., blink=0.)
+        loop, real, away = start(world.plan, world, rules=dict(hours=.05), **more), world._do_set_tier, []
+        world._do_escape = lambda place: (away.append(place), Result(moved))[1]
+        drive(loop, world, until=lambda: loop.phase == "fight")
+        world._do_set_tier = lambda tier: real(tier) if away and cured else Result(False, None, tiers.CHASED)
+        return world, loop, away
+
+    def test_the_level_is_put_back_even_when_the_game_says_we_are_fighting(self):
+        """实机 20261225_065351：打完收尾，画面上谁也没有，游戏却说「战斗中」，原地试三次就算了，世界等级留在最低档。先传送走再调，只传送一回。"""
+        for moved, cured in ((True, True), (True, False), (False, False)):
+            for stopped in (False, True):
+                world, loop, away = self.refused_at_the_end(moved, cured)
+                loop._shaken = True                          # 开头也为这个传送过一回的，收尾照样有一回
+                if stopped:
+                    loop.stop()
+                phases = set()
+                def over():
+                    if loop._cleaning:
+                        phases.add(loop.phase)
+                    return loop.phase == "done"
+                drive(loop, world, until=over)
+                with self.subTest(moved=moved, cured=cured, stopped=stopped):
+                    self.assertEqual(1, len(away))
+                    self.assertLessEqual(phases, {"clean", "done"}, "收尾时哪也不去：不接着刷、不去抓奇波，首页一直写着正在收尾")
+                    self.assertEqual(cured, "没调回" not in world.told[-1])
+                    self.assertEqual(moved, "已经传送到别处" in world.told[-1])
+
+    def test_a_special_one_where_we_land_is_asked_about_first(self):
+        """收尾传送过去的地方正好有一只，或者要走的时候旁边冒出来一只：不去抓，也不能一声不响就调等级、扔下它走，先问；最后也提一句还有一只没处理。"""
+        for landed in (True, False):
+            world, loop, away = self.refused_at_the_end()
+            look = world.look
+            world.look = lambda: replace(look(), head="异色", place=(900., 900.)) if (away if landed else loop._parting) else look()
+            loop.stop()
+            drive(loop, world, until=lambda: loop.phase in ("ask", "done"))
+            with self.subTest(landed=landed):
+                self.assertEqual(("ask", "keep"), (loop.phase, loop.question and loop.question.key))
+                loop.reply("先不调，我自己处理")
+                drive(loop, world, until=lambda: loop.phase == "done")
+                self.assertEqual(int(landed), len(away))
+                self.assertIn("还有一只异色奇波没处理", world.told[-1])
+
+    def test_never_leaves_one_that_is_still_waiting(self):
+        """旁边有一只没处理，他选了调回去，游戏又说「战斗中」：原地再试，不扔下它传送走。"""
+        world, loop, away = self.refused_at_the_end()
+        loop._found_one("异色", (0., 0.))
+        loop.stop()
+        drive(loop, world, until=lambda: loop.phase in ("ask", "done"))
+        self.assertEqual("ask", loop.phase)
+        loop.reply("调回去")
+        drive(loop, world, until=lambda: loop.phase == "done")
+        self.assertEqual([], away)
+        self.assertIn("没调回", world.told[-1])
+        self.assertIn("还有一只异色奇波没处理", world.told[-1])
+
+    def test_a_pause_while_leaving_at_the_end_does_not_start_it_again(self):
+        world, loop, away = self.refused_at_the_end()
+        loop.stop()
+        drive(loop, world, until=lambda: loop._parting == "go")
+        loop.pause()
+        phases = {(loop.step(), loop.phase)[1] for _ in range(3)}
+        self.assertLessEqual(phases, {"clean", "done"})
+        loop.resume()
+        drive(loop, world, until=lambda: loop.phase == "done")
+        self.assertEqual((1, True), (len(away), "没调回" not in world.told[-1]))
+
+    def test_calling_it_off_twice_is_not_a_second_press(self):
+        """坐骑饿了，软件自己叫停；收尾传送时又说一次饿了：不能当成他按了第二下，当场放手、等级不调。"""
+        world, loop, _ = self.refused_at_the_end()
+        loop.call_off("坐骑饱腹不足")
+        loop.call_off("坐骑饱腹不足")
+        self.assertEqual(1, loop._quit)
+        drive(loop, world, until=lambda: loop._cleaning)
+        loop.call_off("别的缘故")
+        drive(loop, world, until=lambda: loop.phase == "done")
+        self.assertIn("坐骑饱腹不足", world.told[-1])
+        self.assertNotIn("没调回", world.told[-1])
+
     def test_the_refusal_flashed_by_unseen(self):
         """电脑卡，游戏那句「战斗中」一闪就过、没看到，只当按钮点不动：一样传送走再换一次。话是 tier.py 真说的那一句。"""
         job, away = tiers.SetTier(1, "新芽山谷", consent=True), []

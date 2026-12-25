@@ -1536,6 +1536,57 @@ class TroubleTests(Bench):
         self.go()
         self.assertIn(f"没调回「{TIERS[4]}」", loop.message)
 
+    def leaving(self):
+        """打过一场以后叫停，游戏一直说「战斗中」，要传送走了才让换。返回 (端口, 流程, 飞了几回)。"""
+        port, loop = self.begin(World(n=2, gap=150.))
+        self.go(lambda: self.world.fought)
+        world, real, away = self.world, port.fly, []
+        world.drive_says["SetTier"] = tier.Done(False, None, "", tier.CHASED)
+
+        def gone(*args):
+            away.append(world.at)
+            world.drive_says.pop("SetTier", None)
+            return real(*args)
+        port.fly = gone
+        return port, loop, away
+
+    def test_teleports_away_once_when_the_game_says_still_fighting(self):
+        """实机 20261225_065351。按了停止的、自己到时间的都一样：只传送一回，骑上去就停，等级调回来。"""
+        for pressed in (True, False):
+            port, loop, away = self.leaving()
+            loop.stop() if pressed else loop._clean("打够时间了")
+            self.go()
+            with self.subTest(pressed=pressed):
+                self.assertEqual((1, 5, "moved"), (len(away), self.world.tier, loop._parting))
+                self.assertLess(math.dist(away[0], self.world.at), 10., "骑上去就停，不往下一处飞")
+                self.assertNotIn("没调回", loop.message)
+
+    def test_paused_just_before_teleporting_away(self):
+        """交代了传送、还没做就按了暂停：继续以后照样传送，不能当成传过、没传成。"""
+        port, loop, away = self.leaving()
+        loop.stop()
+        self.go(lambda: port.job and port.job[0] == "escape")
+        self.task.paused = True
+        with patch.object(self.task, "sleep", lambda seconds: setattr(self.task, "paused", False)):
+            hunt_hands._wait(self.task, loop)
+        self.go()
+        self.assertEqual((1, 5), (len(away), self.world.tier))
+
+    def test_a_hungry_mount_while_leaving(self):
+        """收尾传送时坐骑饿了：不算他又按了一次停止，等级照样调回来，也不说骑着。"""
+        port, loop, away = self.leaving()
+
+        def hungry(*args):
+            away.append(self.world.at)
+            self.world.at, self.world.mounted = (900., 900.), False
+            self.world.drive_says.pop("SetTier", None)
+            raise LaunchPaused("坐骑饱腹不足")
+        port.fly = hungry
+        loop.stop()
+        self.go()
+        self.assertEqual((1, 5, 1), (len(away), self.world.tier, loop._quit))
+        self.assertIn("已经传送到别处", loop.message)          # 没骑上，可人确实换了地方
+
     def test_cannot_get_there(self):
         port, loop = self.begin(World(n=3, gap=45.))
         self.world.fly_says = False, "补飞受阻"
@@ -3088,6 +3139,23 @@ class RouteHandsTests(unittest.TestCase):
         with patch.object(hunt_hands._Hands, "quick", lambda hands, keys: hands.task._ai_child):
             self.assertEqual("助手", self.hands.quick())
         self.assertNotIn("_ai_child", vars(self.task))
+
+    def test_swapped_keys_come_from_what_this_run_read(self):
+        """普攻、反制在游戏里对调过的照他的按。只信这一趟核对时读到的：没核对的照平常按，投卡的、自己说了按哪个的不管。"""
+        asked = []
+        swapped = {"普攻": "mouse_right", "反制技": "mouse_left", "冲刺/闪避": "shift"}
+        want = {"attack": "mouse_right", "heavy_attack": "mouse_right", "counter": "mouse_left"}
+        with patch.object(hunt_hands._Hands, "quick", lambda hands, keys=None, **more: asked.append(keys)), \
+                patch("src.kibo.game_settings.last", lambda *_: ("2026-12-24 20:00:00", "", swapped)):
+            self.hands.quick()
+            self.task._settings_now = {}
+            self.hands.quick()
+            self.task._settings_now = swapped
+            self.hands.quick()
+            self.hands.quick({"counter": "x"})
+            self.hands.quick(table={"throw": ("mouse_left", "投卡")})
+        self.assertEqual([{}, {}, want, {"counter": "x"}, None], asked)
+        self.assertEqual(["mouse_right", "mouse_left", "shift"], [play.key_for(name, want) for name in ("attack", "counter", "dodge")])
 
     def test_reopening_the_game_is_the_routes_own_business(self):
         self.hands.open()

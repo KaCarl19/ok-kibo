@@ -1,4 +1,5 @@
 import tempfile
+import time
 import unittest
 from contextlib import ExitStack
 from itertools import product
@@ -6,11 +7,12 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest.mock import Mock, patch
 
+from src.kibo import run_index
 from src.kibo.coverage import Coverage
 from src.kibo.apmap_client import MapState
 from src.kibo.route import Route, Waypoint, Stuck
 from src.kibo.route_design import NO_TIME
-from src.kibo.run_summary import FOUND, KEPT, LOOK_S, SPARE_S, TIME_UP, BackfillEnd, RunSummary
+from src.kibo.run_summary import FOUND, KEPT, LOOK_S, SPARE_S, TIME_UP, BackfillEnd, Look, RunSummary
 from src.tasks.KiboRouteTask import AUTO_PLAN, FOLLOW_SWITCH, KiboRouteTask, FULL_MAP, SENSITIVITY
 
 
@@ -152,6 +154,74 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual([9, 7, 50], [x for x, _ in calls])                 # 没跑的那张图不去
         self.assertEqual(["没看清的特殊奇波"] * 2, [label for _, label in calls[:2]])
         self.assertIn("仍未确认", s.maps["fls"].attempts[2])
+
+    def test_unclear_ones_are_looked_at_even_with_the_refill_off(self):
+        """主人 2026-12-25：补漏关着，跑完说没遇到特殊奇波，其实小地图边上看到过四处。补漏关了也去看，只看它们；没看成的，总结里要说。"""
+        s, b, calls = RunSummary(), book((50, 50)), []
+        s.maps["fls"].targets.update(b.targets)
+        s.maps["fls"].segments["第 1 段"] = "到段尾"
+        s.gap("fls", "第 1 段", 3, Waypoint(30, 30), "受阻")
+        def nav(region, point, label):
+            calls.append((point.x, label))
+            return point.x != 9, "受阻" if point.x == 9 else "已到达"
+        s.backfill(0, {"fls": b}, nav, Waypoint, ("fls", 0, 0), None, looks=[Look("fls", 9, 9, "甲"), Look("fls", 7, 7, "乙"), Look("xysg", 1, 1, "丙")])
+        self.assertEqual([(9, "没看清的特殊奇波"), (7, "没看清的特殊奇波")], calls)
+        now, marks = time.time() + 1, Mock()
+        marks.likely.side_effect = lambda region: [dict(id="甲", last=now), dict(id="乙", last=now), dict(id="旧", last=now - 3600)]
+        s.count_unsure(marks)                                               # 飞到跟前看过的、这一趟没看到过的不算
+        self.assertEqual((1, ["fls"]), (s.unsure, [call.args[0] for call in marks.likely.call_args_list]), "没跑的那张图不算")
+        self.assertIn("这趟没发现特殊奇波，有 1 个点没飞到，可能还有 1 只没看清", s.headline({}))
+        self.assertIsNotNone(run_index.head_numbers(s.headline({})))
+        quiet = RunSummary()
+        quiet.maps["fls"].targets.update(b.targets)
+        quiet.backfill(0, {"fls": b}, Mock(side_effect=AssertionError("没有要看的就不飞")), Waypoint, ("fls", 0, 0), None)
+        self.assertEqual("已关闭补飞", quiet.outcome)
+
+    def test_one_noticed_on_the_last_flight_is_looked_at_too(self):
+        """2026-12-23 实飞：最后一程补漏时小地图边上又冒出一只，那时已经看完一轮，就没人去了。看过的位置会挪，照编号认；挨着的另一只照样去。"""
+        s, calls = RunSummary(), []
+        s.maps["fls"].targets = set()
+        s.backfill(20, {"fls": book()}, lambda region, point, label: calls.append(point.x) or (True, "已到达"), Waypoint, ("fls", 0, 0), None,
+                   looks=[Look("fls", 100, 0, "甲")], more=lambda: [Look("fls", 140, 0, "甲"), Look("fls", 160, 0, "乙"), Look("xysg", 1, 1, "丙")])
+        self.assertEqual([100, 160], calls)
+
+    def test_one_found_on_the_way_is_not_said_to_be_left(self):
+        """发现了就停的，去看的那只看准了：不能又说它没来得及去。时间到了才停的，照样算没去成。"""
+        for why, left in ((FOUND, 0), (TIME_UP, 1)):
+            s = RunSummary()
+            s.maps["fls"].targets = set()
+            s.backfill(0, {}, lambda *_: s.stop(why), Waypoint, ("fls", 0, 0), None, looks=[Look("fls", 9, 9, "甲")])
+            self.assertEqual(left, s.unseen, why)
+
+    def looks_flown(self, before=lambda task: None, **more):
+        """整趟跑一遍，补漏关着，弗利斯和新芽各有一处没看清。返回专程去看了哪几处、最后那句话。"""
+        mark = lambda x: dict(id=x, x=x, y=x, last=time.time() + 60)
+
+        def rig(task):
+            task.config["跑完后补飞(分钟)"] = 0
+            self.service.kibo_marks.likely.side_effect = lambda region: [mark(900 if region == "fls" else 700)]
+            before(task)
+        task, _ = self.run_two_maps(rig=rig, **more)
+        said = [call.args[1] for call in task.info_set.call_args_list if call.args[0] == "跑图状态"][-1]
+        return [call.args[1].waypoints[0].x for call in task._backfill_point.call_args_list], said
+
+    def test_only_a_whole_map_run_goes_back_to_look(self):
+        """画一条短线去飞、回放一条录制的，补漏是特意关的：不满地图地去看，只在最后说一声。"""
+        went, said = self.looks_flown()
+        self.assertEqual({900, 700}, {round(x, -2) for x in went})
+        self.assertIn("可能还有 1 只没看清", said)                            # 新芽那处没飞到，弗利斯那处看过了
+
+        def line(task):
+            walk = task._walk_with_transfers.side_effect
+            task._walk_with_transfers.side_effect = lambda *args, **more: setattr(task, "_replay_plan", "画的线") or walk(*args, **more)
+        went, said = self.looks_flown(line)
+        self.assertEqual([], went)
+        self.assertIn("可能还有 2 只没看清", said)
+
+    def test_a_run_stopped_halfway_mentions_them(self):
+        went, said = self.looks_flown(early=True)
+        self.assertEqual([], went)
+        self.assertIn("可能还有", said)
 
     def test_one_map_is_finished_before_changing_to_the_next(self):
         """两张图都跑，人在弗利斯：弗利斯看完、补完，再换到新芽看和补，只换一次图。换一次要四五十秒。

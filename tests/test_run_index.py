@@ -167,6 +167,8 @@ class LeftTests(Folder):
         self.assertEqual((15, True), self.index.left("xysg", 1, 40, fill=20))
         self.assertEqual((9, True), self.index.left("xysg", 1, 40, fill=20, filling=6))
         self.assertEqual((0, True), self.index.left("xysg", 1, 40, fill=20, filling=18))
+        self.assertEqual((None, False), self.index.left("xysg", 1, 40, fill=0, filling=3), "补漏关着，是去看没看清的特殊奇波")
+        self.assertEqual((2, 0, 0), tuple(map(run_index.unsure, ("跑完了：新芽山谷，用时 9 分钟，这趟没发现特殊奇波，可能还有 2 只没看清。", "跑完了", None))))
 
     def test_carrying_on_from_the_middle(self):
         """从第 3 段接着跑：前面的不是这趟飞的，不能拿来算这趟有多快。"""

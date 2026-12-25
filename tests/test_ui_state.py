@@ -495,6 +495,23 @@ class ViewTests(unittest.TestCase):
         self.check(facts(ai="换下一只奇波"), "ai", "link", "AI 正在帮你操作：换下一只奇波", "AI 正在帮你操作", line="它选了：换下一只奇波。按键由软件来按。",
                    main=("停止　F9", "stop_all"), small="停下以后，权限自动退回「只给建议」。")
 
+    def test_a_finished_run_with_unclear_ones_does_not_say_none(self):
+        """跑完了，还有几只只在小地图边上看到过：不能说没遇到。"""
+        done = over("done", found=0, likely=4, unsure=3, maps=("fls",), reached=(11, 11), missed=0, carry=None)
+        got = view(done)
+        self.assertEqual("跑完了，弗利斯城邦，可能有 3 只没看清", got.notify)
+        self.assertEqual("跑完了，这趟没遇到特殊奇波", view(replace(done, unsure=0)).title, "以前那几趟的、别的图上的，不算在这一趟头上")
+        self.assertEqual("跑完了，这趟没遇到特殊奇波", view(replace(done, likely=0)).title, "后来都看清了")
+        for ending in ("stopped", "help:stuck"):
+            shown = view(over(ending, found=0, likely=1, unsure=1))
+            self.assertIn("可能有 1 只没看清", shown.line + shown.small)
+            self.assertNotIn("没遇到", shown.line + shown.small)
+        self.assertEqual("跑完了，可能有 3 只没看清", got.title)
+        self.assertEqual(("see_likely", ("fls",)), (got.main.do, got.main.arg))
+        self.assertIn("发现 1 只，都存好了，可能还有 1 只没看清", view(over("stopped", found=1, likely=1, unsure=1)).line)
+        self.assertIn("去这里", got.small)
+        self.assertIn("另外可能还有 3 只", view(replace(done, found=1)).small)
+
     def test_other_reminders(self):
         self.assertEqual(("reopen", "第 1 次，最多 2 次。打开以后从第 2 段接着跑，不用管它。"),
                          (lambda one: (one.kind, one.line))(view(running(doing="reopen")).alerts[0]))
@@ -1026,7 +1043,7 @@ class WordsTests(unittest.TestCase):
     def everything(self):
         yield from (facts(**more) for more in OrderTests.MAKES.values())
         yield from (running(doing=doing, where=where, fresh=(STAR,), maybe=STAR, flash=flash, recent=("14:28", "found"))
-                    for doing in ("", "dodge", "portal", "locate", "backfill", "reopen", "rejoin") for where in ("back", "desk") for flash in (True, False))
+                    for doing in ("", "dodge", "portal", "locate", "backfill", "look", "reopen", "rejoin") for where in ("back", "desk") for flash in (True, False))
         yield from (over(f"help:{case}", where=where) for case in HELP for where in ("back", "desk"))
         yield from (over(ending, caught=STAR, reached=(3, 3), missed=0) for ending in ("done", "stopped", "taken", "found"))
         yield from (facts(out=kicked.Out(kind, said), **more) for kind in kicked.STOPS for said in ("", "客户端环境异常，请检查客户端完整性") for more in ({}, dict(last=last()), dict(risk=False)))

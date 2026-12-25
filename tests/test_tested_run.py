@@ -611,6 +611,24 @@ class RecordTests(Start):
         seen = self.noted()
         self.assertEqual((3, td.BACK), (seen["g.smooth"], seen["p.where"]))
 
+    def test_a_run_that_follows_swapped_keys_says_so(self):
+        """清单上不算不对，记录里要看得出来：对调过的号没实机打过，玩家说打不着的时候先看这里。"""
+        task = Task()
+        from src.kibo import game_settings as gs
+        task._settings_now = {**{name: key for name, (key, _jobs) in gs.KEYS.items()}, **dict(zip(gs.SWAPS, "123")), "普攻": "mouse_right", "反制技": "mouse_left"}
+        for doing, said in (((td.HUNT,), "照着按：普攻是鼠标右键、反制技是鼠标左键"), ((td.RUN,), td.NO_KEY_CHANGED)):
+            task._recorder = Mock()
+            KiboRouteTask._note_conditions(task, doing)
+            self.assertEqual(said, task._recorder.flight.call_args.kwargs["conditions"]["g.keys"])
+        task._settings_now, task._settings_old = {"柔和镜头": 3, "移动方向视角辅助": "开启"}, frozenset({"移动方向视角辅助"})
+        task._recorder = Mock()
+        KiboRouteTask._note_conditions(task, (td.RUN,))
+        seen = task._recorder.flight.call_args.kwargs["conditions"]
+        self.assertEqual((3, False), (seen["g.smooth"], "g.assist" in seen), "这回没看清的不能写成这一趟的")
+        task._settings_now, task._settings_old = {"地图": "m", "反制技": "mouse_left"}, frozenset({"反制技"})
+        KiboRouteTask._note_conditions(task, (td.HUNT,))
+        self.assertNotIn("g.keys", task._recorder.flight.call_args.kwargs["conditions"], "有键没看清，不能说都是默认的")
+
     def test_settings_read_for_an_earlier_run_are_not_this_ones(self):
         """上一趟核对过，这一趟没去看（关了核对、外服、自己的桌面）：那时读到的不能写成这一趟的。"""
         for self.back in (True, False):
