@@ -92,6 +92,18 @@ class SentenceTests(unittest.TestCase):
                 with self.subTest(key=key, word=word):
                     self.assertNotIn(word, text)
 
+    def test_nothing_says_only_the_background_will_do(self):
+        """主人 2026-12-25：每一样两种桌面都能用。留着一句「只能在后台跑」，用自己桌面的人就不去点了。只有让别的 AI 动手（door.desk）还只在后台。"""
+        only = re.compile("只能在后台|只能这样跑|不能这样跑|只有在后台跑|要在后台跑[：，。]|只在后台跑的时候|奇波」?不行")
+        self.assertEqual([], [key for key, words in texts.TEXTS.items() if only.search(words)])
+        for key in ("start.where_none", "start.back_no", "child.none", "child.on_no", "trouble.pass.4", "trouble.login.9"):
+            self.assertIn("打奇波", texts.t(key), key)
+
+    def test_my_own_desktop_says_what_to_mind(self):
+        """选「用我现在的桌面」的地方，写清切走了会怎样、等多久。"""
+        for key in ("first.where_desk_note", "daily.desk_note", "tip.hunt_desk"):
+            self.assertRegex(texts.t(key), "鼠标键盘.+3 分钟", key)
+
     def test_risk_box_is_word_for_word(self):
         """风险勾旁边的字一个都不改，和任务设置里的键一样。"""
         self.assertEqual("我已了解键鼠模拟的封号风险", texts.t("first.risk_box"))

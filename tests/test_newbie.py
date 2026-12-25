@@ -157,6 +157,8 @@ class TipTests(unittest.TestCase):
     def test_farming_on_my_own_desktop(self):
         self.assertEqual(texts.t("tip.hunt_desk"), newbie.tip("hunt", facts(where="desk")).words)
         self.assertEqual(texts.t("tip.hunt"), newbie.tip("hunt", facts(where="back")).words)
+        for words in ("别碰鼠标键盘", "3 分钟", "不是出错"):
+            self.assertIn(words, texts.t("tip.hunt_desk"))
 
     def test_no_empty_words_and_no_promises(self):
         mine = [key for key in texts.TEXTS if key.startswith(("guide.", "tip.", "trouble.", "more.", "help.send_"))]

@@ -17,7 +17,7 @@ INPUT_ALLOWED = {
 LOCAL_ARCHIVES = {"ai/AIControlTask.bak.py", "ai/AIControlTask.pre_child.py", "ai/bridge/probe.py"}
 INPUT_LIBS = {"pydirectinput", "pyautogui", "interception", "pynput", "mouse", "keyboard"}
 WIN_INPUT = {"SendInput", "keybd_event", "mouse_event", "SetCursorPos"}
-BACKENDS = {"ChildInputClient", "SendInputBackend"}
+BACKENDS = {"ChildInputClient", "SendInputBackend", "OwnInput", "OwnBackend"}
 INPUT_COMMANDS = {"tap", "key_up", "key_down", "click", "drag", "move_relative", "release_all", "card_page"}
 VM = {"ReadProcessMemory", "WriteProcessMemory", "NtReadVirtualMemory", "NtWriteVirtualMemory"}
 OK_INPUT = set("""send_key send_key_down send_key_up click click_relative click_box click_box_if_name_match
@@ -154,7 +154,8 @@ def violations(source, filename):
                     report(node, "OpenProcess 含虚拟内存权限或权限不可确认")
             if not allowed:
                 fake_client = (filename == "tests/test_camera_agent.py" and
-                               {"project_dir", "conn_file"} <= {k.arg for k in node.keywords})
+                               ({"project_dir", "conn_file"} <= {k.arg for k in node.keywords} or
+                                tail == "OwnInput" and any(k.arg == "backend" for k in node.keywords)))      # 自己造的假后端
                 if tail in BACKENDS and not fake_client:
                     report(node, "输入后端 " + fn)
                 if tail in {"SendMessage", "SendMessageW", "SendMessageA", "PostMessage",
@@ -241,11 +242,21 @@ class SecurityBoundaryTests(unittest.TestCase):
                         "task.interaction.click(1, 2)", "self.send_key('w')",
                         "self.move(1, 2)", "device.scroll(4)", "other.mouse_down()",
                         "proxy.call('key_down', key='w')", "agent.ChildInputClient()",
+                        "agent.OwnInput(hwnd)", "agent.OwnInput(hwnd, backend=own)", "agent.OwnBackend(hwnd)",
+                        "from src.kibo.camera_agent import OwnInput", "from src.kibo.camera_agent import OwnBackend as B",
                         "user.PostMessageW(h, WM_KEYDOWN, k, 0)", "camera.move_mouse_relative(1)",
                         "k['SendInput'](1, data, size)", "dispatch(win32api.mouse_event)",
                         "a = task.click\na(1, 2)", "importlib.import_module('pymem')"):
             with self.subTest(snippet=snippet):
                 self.assertTrue(violations(snippet, "apmap/bsm/future.py"))
+
+    def test_the_door_on_his_own_desktop_is_made_in_one_place(self):
+        """自己桌面的输入口只在 AIControlTask.own_input() 里造：该不该造、造之前查什么，都在那一处。"""
+        made = [path.relative_to(ROOT).as_posix() for path in (ROOT / "src").rglob("*.py")
+                for node in ast.walk(ast.parse(path.read_text(encoding="utf-8-sig")))
+                if isinstance(node, ast.Call) and ast.unparse(node.func).split(".")[-1] == "OwnInput"]
+        self.assertEqual(["src/tasks/AIControlTask.py"], made)
+        self.assertTrue(violations("agent.OwnInput(7)", "tests/test_camera_agent.py"), "测试里不许用真的后端")
 
     def test_memory_is_prohibited_even_in_input_backends(self):
         for s in ("import pymem", "kernel.ReadProcessMemory(h, p, b, n, 0)",

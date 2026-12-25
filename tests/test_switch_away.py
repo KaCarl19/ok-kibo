@@ -1,4 +1,5 @@
 """用自己的桌面跑，传送做到一半切出去：等人回来从头再传，不算失败，也不拿切出去以前认出来的位置接着点。"""
+import threading
 import types
 import unittest
 from unittest import mock
@@ -7,7 +8,8 @@ import numpy as np
 
 import src.kibo.map_service  # noqa: F401  把 bsm 的位置加进搜索路径
 from src.tasks import KiboRouteTask as module
-from src.tasks.KiboRouteTask import KiboRouteTask
+from src.tasks.KiboRouteTask import KiboRouteTask, LaunchPaused
+from tests.test_standing import DeskBench
 
 W, H, PIN = 200, 100, (2000, 2000)
 WORLD, MAP, PANEL, LOADING, MENU = "大世界", "大地图", "传送面板", "加载", "主菜单"
@@ -321,6 +323,136 @@ class RequireFrontTests(unittest.TestCase):
             task._map_title_visible, task.send_key = lambda: next(shown), mock.Mock()
             task._close_map_ui()
         task.send_key.assert_not_called()
+
+
+class HandsOffTests(DeskBench):
+    """借 AI 出口的那几下、停下来问他的时候。框架是真的：游戏不在最前面，它就一直睡。"""
+
+    def setUp(self):
+        super().setUp()
+        self.window.bring_to_front = mock.Mock(side_effect=AssertionError("把游戏拽到他正用的窗口上面了"))
+        self.task._refresh_guard = mock.Mock()
+
+    def test_a_picture_for_the_guarded_door_lets_go_and_waits(self):
+        """_execute、打群落平常那一眼都从 _new_frame 要画面：以前直接叫框架，一直睡到他回来，键没松。"""
+        self.executor._frame, self.shot_at = None, self.clock.now
+        self.executor.device_manager.capture_method.get_frame = lambda busy_wait=0: np.ones((9, 16, 3), np.uint8) if self.clock.now - self.shot_at > 1 else None
+        self.front, self.task._holding, begun = False, True, self.clock.now
+        self.at(40., front=True)
+        self.assertIsNotNone(self.task._new_frame(.6))
+        self.assertGreater(self.clock.now - begun, 39)
+        self.task._force_release.assert_any_call("w")
+        self.executor.device_manager.capture_method.get_frame = lambda busy_wait=0: None
+        begun = self.clock.now
+        self.assertIsNone(self.task._new_frame(.6))
+        self.assertLess(self.clock.now - begun, 2, "没有新画面就是 None，不接着等")
+
+    def test_it_never_pulls_the_game_over_his_window(self):
+        self.front = False
+        with self.assertRaisesRegex(ValueError, "未在前台"):
+            self.task._front()
+        self.front = True
+        self.task._front()
+        self.task.hwnd.bring_to_front.assert_not_called()
+        self.task._took_over, self.front = False, False           # 开跑接管以前，许切过来一次
+        self.window.bring_to_front = mock.Mock(side_effect=lambda: setattr(self, "front", True))
+        with mock.patch("src.tasks.AIControlTask.time.sleep"):
+            self.task._front()
+        self.window.bring_to_front.assert_called_once_with()
+
+    def test_a_side_thread_never_waits_for_him(self):
+        """认付费的字、看门狗都在旁线：进来等的话，等完还会按键。"""
+        self.front = False
+        self.task._wait_front = mock.Mock(side_effect=AssertionError("旁线不许等"))
+        got = []
+        for ask in (self.task._see_front, lambda: self.task.ocr(frame="一张")):
+            one = threading.Thread(target=lambda: got.append(ask()))
+            one.start()
+            one.join(5)
+        self.assertEqual([False, ["一张"]], got)
+
+    def asking(self, phase):
+        self.task.hunt = types.SimpleNamespace(phase=phase)
+        self.task._stall = mock.Mock(fired=False, stopped=False)
+
+    def test_while_it_asks_him_he_may_stay_away_as_long_as_he_likes(self):
+        """问着他、停着等他：切走四分钟也照样往下转，不等、不按键、不看月卡（那要画面）。"""
+        for phase in ("ask", "paused"):
+            self.asking(phase)
+            self.front, begun, sent = False, self.clock.now, len(self.let_go)
+            self.lines.clear(), self.task._refresh_guard.reset_mock(), self.task._force_release.reset_mock(), self.task.send_key_down.reset_mock()
+            for _ in range(240):
+                self.assertTrue(self.task.sleep(1.))
+            with self.subTest(phase):
+                self.assertAlmostEqual(240, self.clock.now - begun, delta=15)
+                self.assertEqual([], self.lines, "首页要一直写着那一问，不能换成「你切出来了」")
+                self.task._refresh_guard.assert_not_called(), self.task._force_release.assert_not_called(), self.task.send_key_down.assert_not_called()
+                self.assertEqual(sent, len(self.let_go))
+                self.task._stall.stopped = True
+                with self.assertRaises(LaunchPaused):
+                    self.task.sleep(1.)                          # 停了照样听得见
+            self.clock.now, self.front = 100., True
+
+    def test_stopped_from_another_window_while_paused(self):
+        """暂停着、人在浏览器里按了停止键：这时候要收尾，得等他切回来。等也只等 3 分钟，看门狗要照数，不然永远停不下来。"""
+        for still, counted in ((True, False), (False, True)):
+            self.asking("paused")
+            self.task.hunt.still = still
+            self.front = False
+            self.at(20., front=True)
+            self.task._require_front()
+            self.assertEqual(counted, not self.task._stall.beat.called)
+
+    def test_a_window_half_off_the_screen_is_waited_for_before_a_key(self):
+        """窗口有一截出了屏幕：游戏还在最前面，软件却被框架停着。按键以前也要等，不然一件事一秒里就白白重来五回。问着他的时候照旧不等。"""
+        self.out(0., 30., front=True)
+        self.clock.sleep(.1)
+        begun = self.clock.now
+        self.assertTrue(self.task._require_front())
+        self.assertGreater(self.clock.now - begun, 29)
+        self.assertFalse(self.executor.paused)
+        self.asking("ask")
+        self.out(0., 30., front=True)
+        self.clock.sleep(.1)
+        begun = self.clock.now
+        self.task.sleep(1.)
+        self.assertLess(self.clock.now - begun, 2)
+        self.task._refresh_guard.assert_not_called()
+
+    def test_at_any_other_time_it_waits_and_says_so(self):
+        self.asking("fight")
+        self.front = False
+        self.at(30., front=True)
+        self.task.sleep(1.)
+        self.assertTrue(self.lines[0].startswith("游戏不在前台："))
+        self.task._stall.beat.assert_not_called()                # 看门狗照数，满三分钟照停
+        self.asking("ask")                                       # 要按键的那一步自己走到了等的地方：问着他的，看门狗不数
+        self.front = False
+        self.at(30., front=True)
+        self.task._require_front()
+        self.assertTrue(self.task._stall.beat.called)
+
+    def test_a_key_that_changes_the_game_is_not_pressed_after_he_came_back(self):
+        """捡起来、关掉奖励的那一下：等过他回来的，前面看清的都不作数，不按。"""
+        self.task._execute = mock.Mock(return_value=("完成", {}))
+        self.front = False
+        self.at(5., front=True)
+        with self.assertRaisesRegex(ValueError, "切出去过，没有按"):
+            self.task._guarded_key("f")
+        self.task._execute.assert_not_called()
+        self.assertEqual(("完成", {}), self.task._guarded_key("f"))
+
+    def test_three_minutes_away_names_the_right_button(self):
+        for hunt, said in ((None, "「开始跑图」"), (types.SimpleNamespace(phase="fight"), "「开始打」")):
+            task = self.task
+            task.hunt, task._took_over, self.front, task._recorder = hunt, True, False, None
+            task._stall = mock.Mock(reason="", wait_stopped=lambda seconds: True)
+            task.disable, task.info_set, task.notification, task._jot = mock.Mock(), mock.Mock(), mock.Mock(), mock.Mock()
+            with self.subTest(said), mock.patch.object(KiboRouteTask, "_jot", mock.Mock()):
+                task._on_stall(180.)
+                text = task.notification.call_args.args[0]
+                self.assertIn("你切出去满 3 分钟了", text)
+                self.assertIn(said, text)
 
 
 if __name__ == "__main__":

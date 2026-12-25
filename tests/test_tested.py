@@ -414,6 +414,10 @@ class SayTests(unittest.TestCase):
                 self.assertTrue(why and ask)
                 self.assertEqual(text, plain(text))
                 self.assertEqual(kinds.get(text, "other"), classify(text))
+        for text in (td.stop_mount(lang, known) for lang in ("ja", "zh-TW", None) for known in (None, "连续跳跃", "长按跳跃")):
+            with self.subTest(text):
+                self.assertTrue(all(_spoken(text)))
+                self.assertEqual((text, "mount"), (plain(text), classify(text)))
         self.assertEqual(("size", "cut", "admin"), (pc_kind(shapes[0]), pc_kind(td.STOPS["p.cut"]), pc_kind(td.STOPS["p.admin"])))
         self.assertIn("1920×1200", shapes[0])
         self.assertIn("不是「全屏」", shapes[0])

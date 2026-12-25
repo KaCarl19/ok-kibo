@@ -85,7 +85,7 @@ class LocaleTests(unittest.TestCase):
                          ["zh-CN", "zh-TW", "ja", "ja", None, "zh-CN", None])
         task = SimpleNamespace()
         locale.observe(task, ["キボ", "キポ", "開啟"])
-        locale.observe(task, ["地图"] * 8)
+        locale.observe(task, ["地图", "编队", "骑乘", "开启骑乘轮盘", "星结奇波", "动作表情", "唤回奇波", "任务"])
         self.assertEqual(task._game_lang, "zh-CN")  # 两个日文框占比太低，不翻成日服
         locale.observe(task, ["キボに乗る", "エモート管理", "キボとスターリンク", "冒険マップ"])
         self.assertEqual(task._game_lang, "ja")
@@ -99,6 +99,32 @@ class LocaleTests(unittest.TestCase):
             locale.observe(task, ["编队", "骑乘", "开启骑乘轮盘 长按", "星结奇波", "动作表情", "唤回奇波"])
         locale.observe(task, ["體力", "能カ", "後"])
         self.assertEqual(task._game_lang, "zh-CN")
+
+    def test_a_name_in_traditional_characters_is_one_vote(self):
+        """玩家 2026-12-25：国服一直被说成繁中服。名字里带繁体字的，一直挂在画面上：看多少眼都只算一票。"""
+        task = SimpleNamespace()
+        for _ in range(30):
+            locale.observe(task, ["淚之龍"])
+        self.assertIsNone(getattr(task, "_game_lang", None))
+        locale.observe(task, ["编队", "骑乘"])
+        for _ in range(30):
+            locale.observe(task, ["淚之龍"])
+        self.assertEqual("zh-CN", task._game_lang)
+
+    def test_a_wrong_guess_is_taken_back(self):
+        """头几眼正好都是别人的繁体名字：先认成了繁中服，看到国服的菜单就改回来。真的繁中服、日服不会被带回去。"""
+        home = ["编队", "骑乘", "开启骑乘轮盘 长按", "星结奇波", "动作表情", "唤回奇波", "任务", "设置", "图鉴", "传送点", "奇波小屋", "家园中枢", "战斗信息", "装备强化", "点击空白处关闭"]
+        task = SimpleNamespace()
+        locale.observe(task, ["淚之龍", "夢裡花開", "無憂"])
+        self.assertEqual("zh-TW", task._game_lang)
+        for name in home:
+            locale.observe(task, [name])
+        self.assertEqual("zh-CN", task._game_lang)
+        abroad = SimpleNamespace()
+        locale.observe(abroad, "幫助 心得 家園中樞 離開家園 背包 星臨圖志 星源之庭 成就 設定 編隊 騎乘 傳送點 戰鬥 裝備強化 點擊空白處關閉".split())
+        for name in home:
+            locale.observe(abroad, [name])
+        self.assertEqual("zh-TW", abroad._game_lang, "外服的字一直在两成以上，不改")
 
     def test_traditional_menu_flips(self):
         task = SimpleNamespace()
@@ -158,7 +184,7 @@ class LocaleTests(unittest.TestCase):
             pass
 
         task = Task()
-        boxes = [SimpleNamespace(name="召喚出奇波") for _ in range(3)]  # 至少 3 个繁体框才认定繁中服
+        boxes = [SimpleNamespace(name=name) for name in ("召喚出奇波", "離開家園", "開啟地圖")]  # 至少 3 块不一样的繁体字才认定繁中服
         task.fix_texts(boxes)
         self.assertEqual((task._game_lang, boxes[0].name), ("zh-TW", "召出奇波"))
 

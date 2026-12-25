@@ -757,8 +757,9 @@ class Alerts(Shelled):
         from src.kibo import game_version
         shell = self.shell
         with TemporaryDirectory() as folder, patch.object(game_version, "STORE", Path(folder) / "game_version.json"), \
-                patch.object(game_version, "SERVER", Path(folder) / "game_server.json"), patch.object(shell, "look_at_data") as look, patch("src.kibo.data_pack.busy", return_value=False) as busy:
-            shell._version_at = 0
+                patch.object(game_version, "SERVER", Path(folder) / "game_server.json"), patch.object(game_version, "CHOICE", Path(folder) / "choice.json"), \
+                patch.object(shell, "look_at_data") as look, patch("src.kibo.data_pack.busy", return_value=False) as busy:
+            shell._version_at = (0, 0, 0)
             shell.beat()
             look.assert_not_called()
             game_version.STORE.write_text('{"version": 8}', "utf-8")
@@ -773,6 +774,10 @@ class Alerts(Shelled):
             shell.beat()
             shell.beat()
             self.assertEqual(2, look.call_count)
+            game_version.choose("zh-CN")                 # 他自己选了是哪个服，也算变了
+            shell.beat()
+            shell.beat()
+            self.assertEqual(3, look.call_count)
 
     def test_new_version(self):
         with patch.object(type(self.window), "_update_to_version") as update:
@@ -1461,6 +1466,87 @@ class Hunts(Shelled):
             env.pump()
             self.assertEqual(["它已经不在等这一句了，看看现在写着什么。"], self.says())
 
+    def test_a_click_on_my_own_desktop_brings_the_game_up(self):
+        """答完了、停止还要收尾、接着跑暂停着的那一趟：点的那一下就把游戏切到最前面，他不用再找。只在点击里做：
+        在后台跑的、停止键、定时器、任务自己在走的，一次都不许把游戏拽到他正用的窗口上面。"""
+        from src.ui import actions
+        from src.ui.ui_state import Button as Press
+        shell = self.shell
+        up = self.enterContext(patch.object(shell, "_to_game"))
+        answer, resume = Press("", "answer_hunt", ("sweep", "不扫了，直接刷")), Press("", "resume_run")
+        self.enterContext(patch.object(actions, "just_started", return_value=False))
+        with patch.object(actions, "answer_hunt", return_value=True) as answered, patch.object(actions, "stop_all", return_value=[]), patch.object(actions, "closing_hunt", return_value=True) as closing, \
+                patch.object(actions, "resume_run", return_value="") as resumed, patch.object(actions, "on_hold", return_value=True) as hold:
+            clicks = {"答完": lambda: shell.do(answer), "大按钮上的停止": lambda: shell.do(Press("", "stop_all")), "状态条、小窗、右下角图标上的停止": shell.stop, "接着跑": lambda: shell.do(resume),
+                      "状态条上的继续": shell.toggle_pause}
+            for where in ("desk", "back"):
+                for name, click in clicks.items():
+                    with self.subTest(name, where=where):
+                        self.hunt(ask=self.ASK)
+                        shell.state.facts = replace(shell.state.facts, where=where)
+                        shell.now = replace(shell.now, pause="resume")
+                        up.reset_mock()
+                        click()
+                        self.assertEqual(int(where == "desk"), up.call_count)
+            shell.state.facts = replace(shell.state.facts, where="desk")
+            up.reset_mock()
+            answered.return_value, closing.return_value, hold.return_value = False, False, False
+            shell.do(answer)                                   # 那一问已经过去了
+            shell.do(Press("", "stop_all"))                    # 当场就停好了，不用收尾
+            shell.stop()
+            shell.do(Press("", "resume_run", 3))               # 另开一趟的，开跑时任务自己接管
+            resumed.return_value = "hotkey"
+            hold.return_value = True
+            shell.do(resume)                                   # 没接上
+            self.window.run_bar.toggle_requested.emit()        # 停止键
+            closing.return_value = True
+            self.window.run_bar.toggle_requested.emit()
+            shell.beat()
+            shell.refresh()
+            up.assert_not_called()
+
+    def test_leaving_while_hunting_on_my_own_desktop(self):
+        """「停下并退出」也是点了我们窗口上的停止：不切到游戏，世界等级调不回去，只会干等两分钟。"""
+        from src.ui import actions
+        self.hunt(tier="灵之星流")
+        self.shell.state.facts = replace(self.shell.state.facts, where="desk")
+        with patch.object(self.shell, "_to_game") as up, patch.object(actions, "stop_all", return_value=[]), patch.object(actions, "closing_hunt", return_value=True), patch.object(self.shell, "_leave"):
+            self.shell.quit()
+        up.assert_called_once_with()
+
+    def test_stops_on_other_pages_bring_the_game_up_too(self):
+        """AI 那一页的「停止」、设置里收回同意：要收尾的也得切到游戏，不然世界等级调不回去。不用收尾的、在后台跑的不切。"""
+        from src.ui import actions
+        from src.ui.ui_state import Button as Press
+        self.hunt(tier="灵之星流")
+        for where, closing, times in (("desk", True, 1), ("desk", False, 0), ("back", True, 0)):
+            self.shell.state.facts = replace(self.shell.state.facts, where=where)
+            with self.subTest(where, closing=closing), patch.object(self.shell, "_to_game") as up, patch.object(actions, "closing_hunt", return_value=closing):
+                self.shell.do(Press("", "game_up"))
+                self.assertEqual(times, up.call_count)
+
+    def test_bringing_the_game_up_presses_nothing(self):
+        """只换前台窗口：最小化着的先还原。没有窗口可切的说没切成。"""
+        from src.ui.panels import shell as module
+        user = MagicMock()
+        user.IsIconic.return_value = True
+        window = self.env.devices.hwnd_window
+        with patch.object(module, "native", env.NS(live=lambda: True, user32=lambda: user)):
+            self.assertFalse(self.shell._to_game())
+            self.assertEqual([], user.mock_calls)
+            window.hwnd = 77
+            self.addCleanup(setattr, window, "hwnd", 0)
+            self.assertTrue(self.shell._to_game())
+        self.assertEqual(["IsIconic", "ShowWindow", "SetForegroundWindow"], [call[0] for call in user.mock_calls])
+
+    def test_away_while_closing_says_let_go_everywhere(self):
+        """用自己的桌面，点了停止、还没切回游戏：大按钮是「切到游戏」，状态条、小窗上的停止要写「马上放手」，不然再点多少下都没反应。"""
+        frame = self.out(self.page("MapTab"))
+        self.hunt(tier="灵之星流", closing=True)
+        self.now(phase="stopping", flown="hunt", where="desk", live="covered", hunt=self.shell.state.facts.hunt)
+        self.assertEqual("go_game", self.shell.state.view.main.do)
+        self.assertEqual(["马上放手"] * 3, [button.text() for button in (self.shell.strip.stop, frame.stop_strip.stop_button, self.shell.tray.stop)])
+
     def test_the_stop_button_changes_its_word_everywhere(self):
         """收尾时再点一下是马上放手，等级就留在低的那一档了。哪里的按钮上都要写清楚，不能还写着「停止」。"""
         frame = self.out(self.page("MapTab"))
@@ -1502,13 +1588,14 @@ class Hunts(Shelled):
         helped = dict(flown="hunt", ending="help:desk", hunt=Hunting("甲", tier="灵之星流", region="xysg"), left_low=LOW)
         with patch.object(hunt_hands, "read_order", lambda: order), patch.object(shell, "_do_start_hunt") as start, \
                 patch.object(shell, "_today", found("a")), patch.object(shell.state, "dismiss") as dismiss:
-            for name, bad, where, words in (("没有地形", {"xysg": "none"}, "back", "没有新芽山谷的地形"), ("换成用自己的桌面了", {}, "desk", "只能在后台桌面里打")):
+            for name, bad, where, words in (("没有地形", {"xysg": "none"}, "back", "没有新芽山谷的地形"), ("还没选在哪里跑", {}, None, "先回首页选一个"), ("用自己的桌面、游戏没开", {}, "desk", "先自己打开游戏")):
                 with self.subTest(name), patch.object(p_hunt, "grounds", lambda: bad):
-                    self.now(where=where)
+                    link = "none" if where == "desk" else "on"
+                    self.now(where=where, link=link)
                     again()
                     self.assertEqual("hunt", shell.bench.current, "带回单子那一页，那里写着为什么")
                     self.assertIn(words, shell.bench.shells["hunt"].content.refused)
-                    self.now(where=where, **helped)
+                    self.now(where=where, link=link, **helped)
                     again()
                     self.assertEqual("home", shell.bench.current, "停在要你帮忙的不翻走，他还要回来点")
                     self.assertIn(words, self.says()[-1])

@@ -261,7 +261,9 @@ class TellTests(unittest.TestCase):
                 (f"有一只特殊的加多利没抓成，留给你：飞过去没再看到它。{self.WHERE}", self.one("left", kinds=(), why="飞过去没再看到它。")),
                 (f"有一只特殊的加多利没抓成，留给你：飞过去没再看到它。{self.WHERE}用掉 1 张卡。", self.one("left", kinds=(), why="飞过去没再看到它", thrown=1)),
                 (f"有一只特殊奇波没抓成，留给你。{self.WHERE}", self.one("left", name="", kinds=())),
-                (f"投出去一张，没看清抓没抓到，请到奇波小屋里看一眼。{self.WHERE}", self.one("unsure", thrown=1))):
+                (f"投出去一张，没看清抓没抓到，请到奇波小屋里看一眼。{self.WHERE}", self.one("unsure", thrown=1)),
+                (f"抓到了一只小岩蹄，用掉 1 张卡。游戏里不写它是不是闪光的，请到奇波小屋里看一眼是不是那只特殊的。{self.WHERE}",
+                 self.one("unsure", thrown=1, why="抓到了一只小岩蹄，是头一次抓到的，可是没看清是不是特殊的那只。先停下，请到奇波小屋里看一眼。"))):
             with self.subTest(told):
                 self.assertEqual(told, tell(one))
 

@@ -104,11 +104,10 @@ class ButtonTests(unittest.TestCase):
 
 class GateTests(unittest.TestCase):
     def test_why_one_cannot_be_done(self):
-        fine = dict(back=True, ground=True, abroad=False, ready=True)
+        fine = dict(ground=True, abroad=False, ready=True)
         self.assertEqual(["", "", ""], [barred(kind, **fine) for kind in ALL])
-        self.assertEqual(["", "back", ""], [barred(kind, **{**fine, "back": False}) for kind in ALL])
         self.assertEqual(["", "ground", "ground"], [barred(kind, **{**fine, "ground": False}) for kind in ALL])
-        self.assertEqual(["", "abroad", "abroad"], [barred(kind, **{**fine, "abroad": True, "back": False, "ground": False}) for kind in ALL])
+        self.assertEqual(["", "abroad", "abroad"], [barred(kind, **{**fine, "abroad": True, "ground": False}) for kind in ALL])
         self.assertEqual(["", "ready", ""], [barred(kind, **{**fine, "ready": False}) for kind in ALL])
 
     def test_what_must_be_asked_first(self):

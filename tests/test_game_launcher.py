@@ -472,6 +472,17 @@ class LauncherTests(unittest.TestCase):
                     allow_entry=False, sleep=lambda _: None)
         click.assert_not_called()
 
+    def test_switched_off_does_not_even_open_the_launcher(self):
+        """主人 2026-12-25：「自动启动游戏」关掉，软件就不替他开。以前还会打开启动器，只是不点按钮。"""
+        from src.kibo import game_launcher
+        manager = Mock()
+        agent = manager.child_session_client.return_value
+        agent.call.return_value = dict(exists=False, session=29, foreground=False, hwnd=0)
+        with patch.object(game_launcher, "start_via_launcher") as start, self.assertRaises(game_launcher.LaunchPaused) as got:
+            prepare(manager, 29, Mock(), Mock(), Mock(), read_text=Mock(return_value=()), press_launcher=Mock(), allow_entry=False, sleep=lambda _: None)
+        start.assert_not_called()
+        self.assertEqual(game_launcher.BY_HIM, str(got.exception))
+
     def test_finds_newest_launcher_next_to_game(self):
         import tempfile, os
         from src.kibo.game_launcher import launcher_path

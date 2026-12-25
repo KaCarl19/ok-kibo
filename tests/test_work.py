@@ -1569,6 +1569,26 @@ class FightTests(unittest.TestCase):
         kind = work.KINDS["fight"]
         self.assertEqual(("打眼前这一群", True, ("minutes",)), (kind.title, kind.changes, kind.options))
 
+    def test_only_icons_during_fight(self):
+        from src.kibo.kibo_marks import KiboMarks
+        store = KiboMarks(Path(self.enterContext(TemporaryDirectory())) / "marks.json")
+        screen = SimpleNamespace(held=0)
+        for _ in range(2):
+            store.observe("xysg", 1000., 1000., True, source="只有画面标记", radius=30.)
+        during = []
+
+        def run():
+            during.append(screen.held)
+            return self.end
+
+        with (patch.dict("sys.modules", apmap_app=SimpleNamespace(kibo_screen=screen)),
+              patch.object(KiboMarks, "shared", return_value=store),
+              patch.object(self.play, "Play", return_value=SimpleNamespace(run=run))):
+            self.assertFalse(work.special_near(self.service))
+            self.assertTrue(self.fight().ok)
+        self.assertEqual([1], during)
+        self.assertEqual(0, screen.held)
+
     def test_goes_to_the_world_then_fights_and_tells_how_it_went(self):
         got = self.fight(minutes=5)
         self.assertTrue(got.ok, got.text)

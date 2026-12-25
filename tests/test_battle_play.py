@@ -124,7 +124,7 @@ def foe(size=29., x=960., hp=100., kind="小怪", locked=False, y=400, star=None
 class Eyes:
     """假的读数：画面就是一个字典，写了什么就读到什么。"""
     FULL = dict(in_battle=True, active=1, hp=(100, 100, 100), skill=False, ultimate=False, kibo=False, coop=False, alerts=(), foes=(), hurt=False,
-                star=None, tags=(), dodge=3)        # tags 是几块名牌：(画面上哪里, 写着什么)；dodge 是还能闪几次
+                star=None, tags=(), dodge=3)        # tags 是几块名牌：(画面上哪里, 写着什么)，plate 是它们放大到几倍，不写是一倍；dodge 是还能闪几次
 
     def __init__(self):
         self.hud = SimpleNamespace(foes=(), star=None, value=lambda name: None)
@@ -146,16 +146,17 @@ class Eyes:
     def tags(self, frame):
         if not isinstance(frame, dict):
             return ()
-        return None if frame.get("tags", ()) is None else tuple(Tag(x - 22, y, 1., .9) for (x, y), _ in frame.get("tags", ()))
+        size = frame.get("plate", 1.)
+        return None if frame.get("tags", ()) is None else tuple(Tag(x - 22 * size, y, size, .9) for (x, y), _ in frame.get("tags", ()))
 
     def label(self, frame, tag, ocr):
-        return frame.get("plate_level", 9), next(text for (x, y), text in frame["tags"] if (x - 22, y) == (tag.x, tag.y))
+        return frame.get("plate_level", 9), next(text for (x, y), text in frame["tags"] if (x - 22 * tag.size, y) == (tag.x, tag.y))
 
     def special(self, frame, one):
-        """rare 是哪几处头上写着 SPECIAL：横在画面上哪里。血条贴着画面最上边的，那一行在画面外面：和真的读数一样说看不到，不说没有。"""
-        if hasattr(one, "box") and one.box[1] < 3.64 * play.where(one)[1]:
+        """rare 是哪几处头上写着 SPECIAL：横在画面上哪里。血条、放大了的名牌贴着画面最上边的，那一行在画面外面：和真的读数一样说看不到，不说没有。"""
+        if (one.y < 22.6 * one.size if isinstance(one, Tag) else one.box[1] < 3.64 * play.where(one)[1]):
             return False
-        x = one.x + 22 if isinstance(one, Tag) else (one.box[0] + one.box[2]) / 2
+        x = one.x + 22 * one.size if isinstance(one, Tag) else (one.box[0] + one.box[2]) / 2
         return (.7, (round(x), 300)) if isinstance(frame, dict) and any(abs(x - at) < 5 for at in frame.get("rare", ())) else None
 
     def words_due(self, t):
@@ -269,6 +270,32 @@ class FingerTests(unittest.TestCase):
         self.assertTrue(.04 <= freed - pressed <= .09, "太短游戏收不到，太长会变成重击")
         self.assertEqual("attack", self.told[0][0])
         self.assertAlmostEqual(pressed, self.told[0][1], delta=.002)
+
+    def test_a_tap_the_game_ignores_is_not_a_blow(self):
+        """连点里游戏不理的那一下：键照样点了，可不算又挥了一刀。"""
+        answers = iter((None, False, None))
+        self.brain.pressed = lambda intent, t: next(answers)
+        counts = []
+        for k in range(3):
+            self.give("attack")
+            self.until(.2 * (k + 1))
+            counts.append((self.hand.count, self.hand.idle == self.hand.last["attack"]))
+        self.assertEqual([(1, False), (1, True), (2, False)], counts)
+        self.assertEqual(3, len(self.port.pressed("attack")))
+
+    def test_a_stall_does_not_glue_two_taps_together(self):
+        """连点时程序卡了 0.15 秒：该松的和该按的赶在一起。松开以后至少隔一两帧再按，不然游戏当成一直按着，过了四分之一秒就是重击。"""
+        self.give("attack")
+        while not self.port.sent:               # 刚点下去，还按着
+            self.hand.tick()
+            self.port.t += .001
+        self.give("attack", at=100.2)
+        self.port.t = 100.23
+        self.until(.4)
+        (_, _, _), (freed, way, _), (again, _, _) = self.port.sent[:3]
+        self.assertEqual("up", way)
+        self.assertGreaterEqual(again - freed, play.APART - .002, self.port.sent)
+        self.assertEqual(2, len(self.port.pressed("attack")), "晚一点，不是不按了")
 
     def test_no_two_taps_are_alike(self):
         for k in range(12):
@@ -540,6 +567,28 @@ class LookoutTests(unittest.TestCase):
         far.glance(plain, 1.)
         far.far(marker(minimap(Screen(3)), 28).img, 1.05)
         self.assertEqual([1.05], list(far.marked))
+
+    def test_only_what_is_inside_the_ring_is_an_icon(self):
+        """实机 20261225_065351：圆圈外面画面里的紫色光点，两回当成小地图图标，停手飞回去白看了一趟。图标最远到半径的八成多。圈外有个更像的，也不能把圈里真的挡住。"""
+        from apmap.bsm import special_kibo
+        x, y, r = CIRCLE
+        size = round(38 * r / 123)
+        icon = cv2.resize(special_kibo.load_template(), (size, size), interpolation=cv2.INTER_AREA)
+
+        def drawn(*spots):
+            img = minimap(Screen(3)).img
+            for far, turn, pale in spots:
+                left, top = round(x + far * r * math.cos(turn) - size / 2), round(y + far * r * math.sin(turn) - size / 2)
+                img[top:top + size, left:left + size] = cv2.addWeighted(icon, 1 - pale, img[top:top + size, left:left + size], pale, 0)
+            return img
+        for turn in (.46, .84, 2.3):
+            for spots, says in ((((1.1, turn, 0),), play.NONE), (((1.06, turn, 0),), play.NONE), (((.84, turn, 0),), play.MAYBE),
+                                (((1.1, turn, 0), (.8, turn + 1.6, .25)), play.MAYBE)):
+                look = play.Lookout()
+                with self.subTest(turn=turn, spots=spots):
+                    self.assertEqual(says, look.glance(drawn(*spots), 1.))
+                    if says == play.MAYBE:
+                        self.assertLess(math.dist(look.clue[2], CIRCLE[:2]), .9 * r)
 
     def test_shape_alone_does_not_make_a_marker(self):
         """真截图里认出的 10 处，6 处是头发、树叶、地图花纹和队伍栏上的图标：形状像，颜色不像。队伍栏一直在，会把每一场都误停掉。"""
@@ -1002,6 +1051,26 @@ class PlateTests(unittest.TestCase):
             with self.subTest(gone=gone, x=x):
                 self.assertEqual([7 if kept else 1], [head.clean for head in self.plates.all])
 
+    def test_a_look_that_cannot_see_the_line_does_not_count(self):
+        """写 SPECIAL 的那一行在画面外面：是没看到，不算看过一眼。"""
+        for said, clean in ((None, 5), (False, 0)):
+            self.setUp()
+            self.reader.special = lambda frame, tag, said=said: said
+            for k in range(5):
+                self.look(1. + .1 * k, 800.)
+            with self.subTest(said=said):
+                self.assertEqual([clean], [head.clean for head in self.plates.all])
+
+    def test_the_big_letters_left_by_a_bar_are_not_a_plate(self):
+        """血条半秒前还在，这一眼没认出来，只剩放大了的「Lv.31」：以前只管 155 点以内的血条，会凭空多出来一块没名字的名牌。字的大小和血条配不上的是真名牌：站在后面的小，贴近的大。"""
+        for wide, kind, size, kept in ((120, "小怪", 1., 0), (200, "小怪", 1.6, 0), (240, "小怪", 1.9, 0), (200, "精英", 1.12, 0), (200, "小怪", 1., 1), (80, "小怪", 2.3, 1)):
+            self.setUp()
+            self.plates.bars = ((600, 400, wide, 1., kind),)
+            self.reader.tags = lambda frame, wide=wide, size=size: [hud.Tag(600 + .2 * wide, 400 - .2 * wide, size, .9)]
+            self.look(1.5)
+            with self.subTest(wide=wide, kind=kind, size=size):
+                self.assertEqual(kept, len(self.plates.all))
+
     def test_what_the_letters_say(self):
         says = heads.Names(("嘟噜",), ("嘟噜", "叶冠驼", "嘟嘟鸟"))
         self.assertEqual([2, 1, -2, -1, 0, 0], [says(text) for text in ("嘟噜", "嘟墙", "叶冠驼", "叶冠驰", "", "石头")])
@@ -1041,6 +1110,22 @@ class PlateTests(unittest.TestCase):
                 with self.subTest(text=text, anyone=names.anyone):
                     self.assertEqual(odd, names.hinted(text))
                     self.assertTrue(not odd or names(text) <= 0)
+
+    def test_the_one_in_the_middle_is_read_again_first(self):
+        """星灭过、名字要从头再认：锁着的那只在正中，早认出来过，不能排在旁边几块怎么都认不出的后面，一等好几秒。没说从头认的，认出过的照旧让一让。"""
+        for again, first in ((True, 960), (False, 700)):
+            one, order, reader = heads.Heads(heads.Names(("嘟噜",), ("嘟噜",), anyone=True)), [], Eyes()
+            frame = dict(tags=(((960, 340), "嘟噜"), ((700, 350), "石"), ((1300, 350), "石")))
+            one.take(frame, 1., reader)
+            for head in one.all:
+                head.told, head.reads = head.x == 960, 5
+            if again:
+                one.again(1.05)
+            reader.label = lambda frame, tag, ocr: (order.append(tag.x + 22), (9, ""))[1]
+            one.take(frame, 1.5, reader)
+            one.read(reader, None)
+            with self.subTest(again=again):
+                self.assertEqual([first], order)
 
     def test_everybody_is_read_once_even_when_anyone_will_do(self):
         """普通的都打，也要先认出过一遍名字才动手：上面写没写着异色、闪光、星彩。镜头转了从头再认的不用再等；怎么都认不出的，认五回就算了；认出过其中一个字的，等它说清楚。"""
@@ -2031,9 +2116,20 @@ class FightTests(unittest.TestCase):
         for _ in range(20):
             before = port.t
             self.assertIsNone(one.strike())
-            self.assertLessEqual(port.t - before, .4)
+            self.assertLessEqual(port.t - before, .3 + play.LAST + .075, "刚定下来的那一刀等它按下去、按够，再久就不行")
             self.assertEqual({}, port.held, "交回去的时候手上不能还按着攻击键")
         self.assertTrue(port.strikes())
+        downs, ups = ([t for t, way, name in port.sent if (way, name) == (what, "attack")] for what in ("down", "up"))
+        self.assertGreater(min(up - down for down, up in zip(downs, ups)), .04, "一段到点了也要按够再松：太短，游戏收不到")
+        for slice_s in (.1, .11, .2, .3):               # 段末正好赶上刚定下来的那一刀：以前每一刀都作废，0.1 秒一段的头一刀以后再没挥出去过
+            port = Desk(still_shown(foes=(foe(),)))
+            one = play.Play(port, seed=1, lookout=Watch(), reader=Eyes())
+            while port.t - port.start < 8.:
+                one.strike(slice_s)
+            late = [b - a for a, b in zip(port.strikes(), port.strikes()[1:])]
+            with self.subTest(slice_s=slice_s):
+                self.assertLess(max(late), .9, late)
+                self.assertGreater(len(late), 8)
         far = Desk(still_shown(foes=(foe(size=10),)))
         walker = play.Play(far, seed=1, lookout=Watch(), reader=Eyes())
         for _ in range(6):
@@ -2241,6 +2337,7 @@ class Meadow:
     锁着的时候再按是解开；挨了一下不倒的才冒出血条，旁边的也跟着冒，上面的圆标近了才认得出；名牌上的字比它挂的地方固定高出二十几个像素；
     个子高的名牌、血条挂得高，近了就在画面外面，血条比星高出太多的，读数的也认不出星是它的。锁没锁着，一秒都走四米四；闪一下窜出去四米多，接着按住就一直快跑。会飞的在天上飘，飘得高了刀够不着。"""
     LOCK_M, TAG_M, HIT_M, TOP_M, TEXT = 32., 18., 5., 1.2, 27.
+    SWING_S = .3                    # 一刀要这么久，这中间再点，不多挥一刀
     BADGE = 960 / 7.4 * 1.1         # 血条上的圆标离镜头一米时有多大。真的是 play.BADGE（120），量远近的测试换成它
 
     def __init__(self, *mobs, blow=100., yaw=0., names=("嘟噜",), misread=lambda t, text: text, lockable=True, jumps=False, elite=None, bite=4.,
@@ -2260,7 +2357,7 @@ class Meadow:
         self.blow, self.yaw, self.misread, self.lockable, self.jumps = blow, yaw, misread, lockable, jumps
         self.at, self.t, self.walking, self.lock, self.lit = (0., 0.), 0., None, None, math.inf
         self.ditch = math.inf                                       # 往前走到这么远就过不去了
-        self.fallen, self.hits, self.wasted = [], [], 0
+        self.fallen, self.hits, self.wasted, self.swung = [], [], 0, -math.inf
         self.port = Desk(self.scene, **more)
         self.port.touched, turn = self.touch, self.port.turn
         self.port.turn = lambda degrees: (turn(degrees), setattr(self, "yaw", self.yaw + degrees * (self.lock is None or self.lock.hp <= 0)))[0]
@@ -2346,6 +2443,9 @@ class Meadow:
             self.lock = None if self.lock and self.lock.hp > 0 else min(near, key=lambda mob: math.hypot(math.dist(mob.at, self.at), self.up(mob))) if near and self.lockable else None
             self.lit = t + .5
         elif name == "attack" and down:
+            if t - self.swung < self.SWING_S:
+                return
+            self.swung = t
             near = [mob for mob in self.mobs if mob.hp > 0 and mob.shown <= t and math.dist(mob.at, self.at) <= self.HIT_M and self.up(mob) <= self.TOP_M and abs((self.side(mob) + 180) % 360 - 180) < 60]
             if not near:
                 self.wasted += 1
@@ -2366,6 +2466,59 @@ class Meadow:
     def play(self, *, run=True, watch=None, **more):
         self.one = play.Play(self.port, seed=1, lookout=watch or Watch(), reader=Eyes(), names=self.names, **{"tall": self.tall, **more})
         return (self.one.run() if run else self.one), self.port
+
+
+class RousedTests(unittest.TestCase):
+    """捡东西被缠上：只打已经顶着血条的小怪（Play 的 roused）。"""
+
+    def meadow(self, *mobs, **more):
+        field = Meadow(*mobs, **more)
+        every = {"嘟噜", "菇噜噜", "加多利", "萤萤", "叶冠驼"}
+        field.names = heads.Names(every, every, anyone=True)
+        return field
+
+    def test_beats_the_one_that_bites_and_leaves_the_rest(self):
+        field = self.meadow(((0., 5.), "嘟噜"), ((14., 9.), "加多利"), blow=40.)
+        biter, other = field.mobs
+        biter.bar = True
+        end, port = field.play(roused=True, minutes=.5)
+        self.assertEqual(("won", 1), (end.why, end.kills))
+        self.assertEqual({id(biter)}, {id(mob) for _, mob in field.hits})
+        self.assertEqual((100., False), (other.hp, other.bar))
+
+    def test_never_an_elite(self):
+        field = self.meadow(((14., 9.), "加多利"), elite=(0., (0., 6.)), bite=6.)
+        end, port = field.play(roused=True, minutes=.2)
+        self.assertEqual([], field.hits, "咬得再疼也不还手")
+
+    def test_far_too_strong_is_known_before_the_first_blow(self):
+        """字认得慢：认清几级以前一刀不挥。守着大蛋巢的有八十多级（2026-12-22 实机）。"""
+        field = self.meadow(((0., 5.), "嘟噜"), blow=40.)
+        field.mobs[0].bar, real = True, field.port.scene
+        field.port.scene = lambda t: ({**real(t)[0], "level": 82 if t > 3. else None}, True)
+        end, port = field.play(roused=True, minutes=.5, level=60)
+        self.assertEqual(("strong", []), (end.why, field.hits))
+
+    def test_a_level_nobody_can_read_does_not_hold_it_up_for_ever(self):
+        field = self.meadow(((0., 5.), "嘟噜"), blow=40.)
+        field.mobs[0].bar = True
+        end, _ = field.play(roused=True, minutes=.5, level=60)
+        self.assertEqual(("won", 1), (end.why, end.kills))
+        self.assertGreaterEqual(field.hits[0][0], play.RANKS)
+
+    def test_nobody_biting_ends_it_soon(self):
+        field = self.meadow(((3., 9.), "嘟噜"))
+        end, port = field.play(roused=True, minutes=.5)
+        self.assertEqual(("none", []), (end.why, field.hits))
+        self.assertLess(port.t - port.start, 10.)
+
+    def test_the_level_of_a_bystander_does_not_count(self):
+        """旁边没招惹过的写着 80 级，咬人的那只不是：照打。"""
+        field = self.meadow(((0., 5.), "嘟噜"), ((14., 9.), "加多利"), blow=40., level=80)
+        field.mobs[0].bar = True
+        end, _ = field.play(roused=True, minutes=.5, level=40)
+        self.assertNotEqual("strong", end.why)
+        self.assertTrue(field.hits)
 
 
 class Team(Meadow):
@@ -2810,6 +2963,41 @@ class WhoTests(unittest.TestCase):
             with self.subTest(who=who):
                 self.assertEqual([want], [name for t, name in port.pressed("counter", "dodge") if t < 4.])
 
+    def test_clicks_away_while_it_will_not_fall_yet(self):
+        """主人 2026-12-25：「打的时候就是疯狂左键平a」。锁稳、看清了，隔 0.2 秒一下；每一下都松开过，不会按成重击。
+        快倒的时候慢下来，每一下等看到上一刀以后的画面：提前点的那一下会记着，它一倒就挥到锁定刚跳过去的那只身上。"""
+        field, end, port = self.fight(((0, 9), "嘟噜"), blow=4., minutes=.6)
+        self.assertEqual("won", end.why, end)
+        strikes = port.strikes()
+        gaps = [b - a for a, b in zip(strikes, strikes[1:])]
+        middle = sorted(gaps[len(gaps) // 4:len(gaps) // 2])
+        self.assertTrue(.17 < middle[len(middle) // 2] < .3, gaps)
+        self.assertGreater(min(gaps), .15)
+        self.assertGreater(min(gaps[-3:]), .3, "快倒了")
+        downs, ups = ([t for t, way, name in port.sent if (way, name) == (what, "attack")] for what in ("down", "up"))
+        holds = [up - down for down, up in zip(downs, ups)]
+        self.assertTrue(.04 < min(holds) and max(holds) < .2, holds)
+        self.assertEqual({"attack"}, {name for _, name in port.pressed(*STRIKES)}, "只普攻")
+
+    def test_clicking_away_stops_at_once(self):
+        """连点的时候看着像有特殊奇波、锁定跑到了别处：这一眼就停。"""
+        field, end, port = self.fight(((0, 9), "嘟噜"), blow=2., minutes=.3, watch=Watch(lambda t: play.NONE if t < 7. else play.MAYBE if t < 8. else play.FOUND))
+        self.assertEqual("special", end.why)
+        self.assertTrue([t for t in port.strikes() if 6.5 < t < 7.])
+        self.assertLess(port.strikes()[-1], 7.15)
+        port = Desk(lambda t: (dict(foes=(foe(hp=100 - 3 * t, locked=t < 7., star=(960, 520) if t < 7. else None),), star=None if t < 7.6 else (1400, 560)), True))
+        team, policy = play.careful()
+        one = play.Play(port, team, policy, minutes=.17, seed=1, lookout=Watch(), reader=Eyes(), names=heads.Names(UnprovokedTests.KINDS, UnprovokedTests.KINDS, anyone=True))
+        one.run()
+        quick = [b - a for a, b in zip(port.strikes(), port.strikes()[1:]) if b < 7.]
+        self.assertLess(sorted(quick)[len(quick) // 2], .3, quick)
+        self.assertEqual([], [t for t in port.strikes() if t > 7.9], "星在一只没看过的身上")
+        port = Desk(lambda t: (dict(foes=(foe(x=900, hp=100 - 3 * t, locked=True, star=(900, 520)), *((foe(x=1300),) if t >= 7. else ()))), True))
+        play.Play(port, team, policy, minutes=.17, seed=1, lookout=Watch(), reader=Eyes(), names=heads.Names(UnprovokedTests.KINDS, UnprovokedTests.KINDS, anyone=True)).run()
+        self.assertTrue([t for t in port.strikes() if 6.7 < t < 7.1])
+        self.assertEqual([], [t for t in port.strikes() if 7.25 < t < 7.7], "旁边冒出来一条没看过的血条：约好的那一刀也作废")
+        self.assertTrue([t for t in port.strikes() if t > 8.5], "看够了接着打")
+
     def test_slow_is_said(self):
         """一直有血掉、可是照这样一只要打半分钟以上：说一声。打得快的、一滴血没掉的（多半没打着）不说。"""
         for blow, said in ((.6, ["slow"]), (1.2, ["slow"]), (12., []), (100., [])):
@@ -2847,7 +3035,7 @@ class UnprovokedTests(unittest.TestCase):
         self.assertLessEqual(field.wasted, 2, "走到跟前才打")
         self.assertEqual(3, len(field.fallen))
         self.assertGreaterEqual(field.hits[0][0], 2., "先看清两秒有没有特殊奇波")
-        self.assertLess(port.t - port.start - field.fallen[-1][0], 3., "打够了数就走，不用再转一整圈")
+        self.assertLess(port.t - port.start - field.fallen[-1][0], 6.5, "打够了数，原地转完一圈、按一下锁定就走")
         self.assertLess(field.fallen[-1][0], 20.)
         self.assertEqual({}, port.held)
 
@@ -2897,12 +3085,14 @@ class UnprovokedTests(unittest.TestCase):
     def test_too_high_is_waited_for_then_let_go(self):
         """2026-12-23 14:11 那趟，两只悬在天上的，对着空气挥了 31 刀。够不着的一下都不挥，跟过去，停在它前面几米等着，八秒还不下来就放过，话说清楚。"""
         for start, up in (((0, 10), 2.), ((6, 9), 2.), ((0, 1), 2.), ((0, 10), 3.)):
-            field = Meadow((start, "嘟噜"), flies={0: lambda t: up + .2 * math.sin(3 * t)})
-            end, port = field.play(minutes=1., count=1, clear=lambda way, metres: True)
+            field, rows = Meadow((start, "嘟噜"), flies={0: lambda t: up + .2 * math.sin(3 * t)}), []
+            end, port = field.play(minutes=1., count=1, clear=lambda way, metres: True, diary=SimpleNamespace(row=lambda **row: rows.append(row), picture=lambda *_: None, clip=lambda *_: None, folder=None, close=lambda: None))
             with self.subTest(start=start, up=up):
                 self.assertEqual(("high", [], 0), (end.why, port.strikes(), end.kills))
                 self.assertIn("飞得太高", end.text)
-                self.assertTrue(8. <= port.t - port.start <= 18., port.t - port.start)
+                let_go, = [row["t"] for row in rows if "spare" in row]          # 只等、只放过这一回
+                self.assertTrue(8. <= let_go <= 16., let_go)
+                self.assertLess(port.t - port.start - let_go, 4., "放过以后，原地转一圈就走")
                 self.assertTrue(1.5 <= math.dist(field.at, field.mobs[0].at) <= 2.5 + 1.6 * up, field.at)          # 越高停得越远，名牌才留在画面里
 
     def test_coming_down_is_struck_at_once(self):
@@ -2917,8 +3107,8 @@ class UnprovokedTests(unittest.TestCase):
 
     def test_waiting_for_something_else_is_not_waiting_for_it_to_come_down(self):
         """像是有特殊奇波，停着看了四秒半：本来就不许挥，不能算成「它飞得太高，等了四秒半」。"""
-        for doubt, end_is in (((3., 7.5), "won"), ((99., 99.), "high")):
-            field = Meadow(((0, 9), "嘟噜"), flies={0: lambda t: 3. if t < 13. else .3})
+        for doubt, down, end_is in (((3., 7.5), 13., "won"), ((99., 99.), 17., "high")):          # 没停过手的，十来秒就放过了，再转一圈才走
+            field = Meadow(((0, 9), "嘟噜"), flies={0: lambda t, down=down: 3. if t < down else .3})
             end, port = field.play(minutes=1., count=1, clear=lambda way, metres: True, watch=Watch(lambda t: play.MAYBE if doubt[0] <= t < doubt[1] else play.NONE))
             with self.subTest(doubt=doubt):
                 self.assertEqual(end_is, end.why)
@@ -2952,13 +3142,196 @@ class UnprovokedTests(unittest.TestCase):
         self.assertEqual((0, True), (one.tally.kills, one.prey.high))
 
     def test_one_on_the_ground_one_in_the_air(self):
-        """地上那只照打；天上那只等过了放掉。两只都有着落了，不再转圈找。"""
+        """地上那只照打；天上那只等过了放掉。两只都有着落了，原地转一圈就走，转头又看到天上那只也不再等一遍。"""
         field = Meadow(((0, 9), "嘟噜"), ((4, 19), "嘟噜"), flies={1: lambda t: 2.})
         end, port = field.play(minutes=1., count=2, clear=lambda way, metres: True)
         self.assertEqual(("won", 1, 1), (end.why, end.kills, len(field.fallen)))
         self.assertIn("够不着", end.text)
-        self.assertLess(port.t - port.start, 22.)
-        self.assertLessEqual(sum(abs(turn) == 72 for _, turn in port.turned), 1, port.turned)
+        self.assertLess(port.t - port.start, 26.)
+        self.assertLessEqual(sum(abs(turn) == 72 for _, turn in port.turned), 4, port.turned)
+
+    # ---- 只数够了，也看看旁边（玩家 2026-12-25：「打一只就跑，周围还有也不管」）----
+
+    def test_the_one_behind_is_fought_although_the_count_is_full(self):
+        """资料里只有一只的地方，背后还站着一只：打够了数也转完一圈，看到了接着打。"""
+        for exact in (False, True):
+            field = self.anyone(((0, 9), "嘟噜"), ((0, -7), "嘟噜"))
+            end, port = field.play(minutes=1., count=1, exact=exact)
+            with self.subTest(exact=exact):
+                self.assertEqual(("won", 2), (end.why, len(field.fallen)), end)
+
+    def test_one_circle_and_nothing_more_when_the_count_is_full(self):
+        """旁边什么都没有：每一面真看过一眼，转回来按一下锁定，没亮就走，不多耗。"""
+        for exact in (False, True):
+            field = self.anyone(((0, 9), "嘟噜"))
+            end, port = field.play(minutes=1., count=1, exact=exact)
+            fell = field.fallen[-1][0]
+            with self.subTest(exact=exact):
+                self.assertEqual("won", end.why)
+                self.assertEqual([72.] * 5, [abs(turn) for t, turn in port.turned if t > fell])
+                self.assertEqual(set(range(play.FACES)), field.one.search.seen)
+                self.assertEqual(1, len([t for t, _ in port.pressed("target") if t > fell]), "整处只按这一下，不每一面都按")
+                self.assertLess(port.t - port.start - fell, 6.5)
+
+    def test_the_lock_is_asked_once_more_when_the_count_is_full(self):
+        """主人 2026-12-25：「可以利用索敌」。够数、转完一圈都没看到：按一下锁定，名牌看不到的远处还有一只，星亮了就走过去，认清了才打。"""
+        for exact in (False, True):
+            field = self.anyone(((0, 9), "嘟噜"), ((2, 30), "嘟噜"))
+            end, port = field.play(minutes=1., count=1, exact=exact)
+            with self.subTest(exact=exact):
+                self.assertEqual(("won", 2), (end.why, len(field.fallen)), end)
+                self.assertEqual(1, len([t for t, _ in port.pressed("target") if t > field.fallen[0][0]]), "打倒以后又转一圈，不再按")
+
+    def test_whoever_the_lock_finds_is_still_looked_at_first(self):
+        """锁到的是特殊奇波：走近看到了就停手，一下不挨。是单子外的精英：认出来就解开，不理。"""
+        field = self.anyone(((0, 9), "嘟噜"), ((2, 30), "嘟噜"))
+        field.mobs[1].rare = True
+        end, port = field.play(minutes=1., count=1, watch=quiet())
+        self.assertEqual(("special", []), (end.why, [t for t, mob in field.hits if mob is field.mobs[1]]))
+        field = self.listed(((0, 9), "嘟噜"), ((2, 30), "加多利"))
+        end, port = field.play(minutes=1., count=1)
+        self.assertEqual(("won", {"嘟噜"}, None), (end.why, {mob.name for _, mob in field.hits}, field.lock))
+        self.assertEqual(2, len([t for t, _ in port.pressed("target") if t > field.fallen[0][0]]), "锁上一下、解开一下")
+
+    def test_when_the_lock_is_better_left_alone(self):
+        """够数以后那一下不按：按过了，放过了飞得高的、够不着的，不该打的刚露过面，星刚灭。"""
+        for change, may in (({}, True), ({"probed": True}, False), ({"lofty": 1}, False), ({"beyond": 1}, False), ({"company_at": 95.}, False), ({"company_at": 75.}, True),
+                            ({"mark": (0., 99.5)}, False), ({"mark": (0., 98.)}, True)):
+            one = play.Play(Desk(still_shown()), lookout=Watch(), reader=Eyes(), count=1)
+            for name, value in change.items():
+                setattr(one, name, value)
+            with self.subTest(change=change):
+                self.assertEqual(may, one._may_probe(100.))
+
+    def test_no_circle_once_it_has_looked_long_enough(self):
+        """找够了 EXTRA_S 秒：看一眼没有就走。填 0 就是以前的样子。"""
+        field = self.anyone(((0, 9), "嘟噜"))
+        with patch.object(play, "EXTRA_S", 0.):
+            end, port = field.play(minutes=1., count=1)
+        self.assertEqual(("won", []), (end.why, [turn for t, turn in port.turned if t > field.fallen[-1][0]]))
+
+    def test_a_special_one_found_in_that_circle_is_not_touched(self):
+        """多转的这一圈里看到头上写着 SPECIAL 的：一下都不打，停手叫人。"""
+        field = self.anyone(((0, 9), "嘟噜"), ((0, -7), "嘟噜"))
+        field.mobs[1].rare = True
+        end, port = field.play(minutes=1., count=1, watch=quiet())
+        self.assertEqual(("special", []), (end.why, [t for t, mob in field.hits if mob is field.mobs[1]]))
+
+    def test_being_bitten_in_that_circle_is_still_finished(self):
+        """够数以后转着看的时候挨了打、又看不到是谁：这一群照样是打完了，不能说成没打成。名牌一直看不了的，转完一圈也就走。"""
+        field = self.anyone(((0, 9), "嘟噜"))
+        show = field.port.scene
+        field.port.scene = lambda t: ({**show(t)[0], "tags": None, "hurt": True}, True) if field.fallen else show(t)
+        end, port = field.play(minutes=1., count=1)
+        self.assertEqual(("won", 1), (end.why, end.kills))
+        self.assertGreater(port.t - port.start - field.fallen[-1][0], 3., "转了两秒以上，挨打才作数")
+
+    def test_no_circle_with_somebody_on_our_heels(self):
+        """够数了，单子外的精英正追着咬：活已经干完，不站在原地转那一圈，免得挨咬多了去还手。"""
+        field = self.listed(((0, 9), "嘟噜"), elite=(1., (6, 6)), bite=3., badges={"野猪": (9,)})
+        end, port = field.play(minutes=1., count=1, clear=lambda way, metres: True, grand=True, badges=[(2, 8)])
+        self.assertEqual("won", end.why, end)
+        self.assertEqual([], [mob for _, mob in field.hits if mob is field.elite])
+        self.assertEqual([], [turn for t, turn in port.turned if t > field.fallen[-1][0] and abs(turn) == 72])
+        self.assertEqual([], [t for t, _ in port.pressed("target") if t > field.fallen[-1][0]])
+
+    def test_one_off_the_list_is_named_before_it_counts_as_found(self):
+        """够数以后转到一只单子外的，名字过了 0.8 秒才认出来：先等名字，不锁它，也不把转到一半的那一圈从头来。转完再按的那一下，是转回开始那一面按的。"""
+        since = []
+        field = self.listed(((0, 9), "嘟噜"), ((0, -7), "菇噜噜"), big=(), misread=lambda t, text: text if text == "嘟噜" or since.append(t) or t - since[0] > .8 else "")
+        end, port = field.play(minutes=1., count=1)
+        fell = field.fallen[0][0]
+        self.assertTrue(since and since[0] > fell, "是转圈的时候才看到它的")
+        self.assertEqual(("won", {"嘟噜"}), (end.why, {mob.name for _, mob in field.hits}))
+        self.assertEqual([port.turned[-1][0]], [at for at, turn in port.turned if any(at < t < at + .5 for t, _ in port.pressed("target") if t > fell)])
+        self.assertEqual(1, len([t for t, _ in port.pressed("target") if t > fell]))
+        self.assertEqual(5, sum(abs(turn) == 72 for t, turn in port.turned if t > fell), port.turned)
+
+    def test_an_extra_one_that_gets_away_does_not_spoil_it(self):
+        """该有的打够了，旁边多出来的那只没打成：照样算打完。没打够的、一只没倒的、不知道该有几只的，和看到特殊奇波、要撤的，照旧。"""
+        for why in ("stuck", "miss", "busy", "mixed", "hidden", "timeout", "special", "boss", "unsure", "downs", "retreat", "blind", "halted", "strong"):
+            for count, kills in ((1, 1), (2, 1), (1, 0), (0, 1)):
+                one = play.Play(Desk(still_shown()), lookout=Watch(), reader=Eyes(), count=count)
+                one.tally.kills = kills
+                one._finish(why)
+                with self.subTest(why=why, count=count, kills=kills):
+                    self.assertEqual("won" if (count, kills) == (1, 1) and why in ("stuck", "miss", "busy", "mixed", "hidden", "timeout") else why, one.end.why)
+
+    def test_enough_once_is_enough(self):
+        """放过一只、打倒一只算够数；转圈时放过的那块名牌对不上号、被忘掉了，不能又变成没够。打倒的往回改了才算没够。"""
+        one = play.Play(Desk(still_shown()), lookout=Watch(), reader=Eyes(), count=2)
+        one.tally.kills = one.lofty = 1
+        one.heads.all = [heads.Head(0., 960., 100., 0., 0., waived=True)]
+        self.assertTrue(one._enough())
+        one.full_at, one.heads.all = 100., []
+        self.assertTrue(one._enough())
+        one.tally.kills = 0
+        self.assertFalse(one._enough())
+        one.tally.kills, one.full_at = 1, None
+        self.assertFalse(one._enough(), "还没够过的，不能拿忘掉的来凑")
+
+    def test_the_extra_ones_are_told_apart(self):
+        """够数以后又找到、打倒的有几只：头一圈还没转完又多数出来的，是最后那只数了两遍，不算。"""
+        one = play.Play(Desk(still_shown()), lookout=Watch(), reader=Eyes(), count=1)
+        one.port.ui_at = math.inf
+        self.assertEqual(0, one.more())
+        one.tally.kills = 1
+        one._search(100., True)
+        one.tally.kills = 2
+        one._search(100.1, True)
+        self.assertEqual(0, one.more())
+        one.search, one.tally.kills = None, 3       # 找到了一只，打倒了
+        self.assertEqual(1, one.more())
+        one._search(103., True)
+        self.assertEqual((1, True), (one.more(), one.full()))
+        one.tally.kills = 0
+        self.assertEqual((0, False), (one.more(), one.full()))
+
+    def test_steps_back_when_the_line_cannot_be_seen(self):
+        """写 SPECIAL 的那一行让画面的边、图标挡着：往后退几步，露出来了、看够了，接着打。背后走不过去的、说不准的不退，也不挥。"""
+        for clear, steps in ((lambda way, metres: True, True), (None, True), (lambda way, metres: False, False), (lambda way, metres: None, False)):
+            port = Desk(lambda t: (dict(foes=(foe(size=34., locked=True, star=(960, 500)),), plate=2.8, tags=(((1300, 300 if port.pressed("back") else 60), "嘟噜"),)), True))
+            one = play.Play(port, minutes=.12, seed=1, lookout=Watch(), reader=Eyes(), names=heads.Names(self.KINDS, self.KINDS, anyone=True), clear=clear)
+            while one.end is None:
+                one.strike(.3)
+            backs = [t for t, _ in port.pressed("back")]
+            with self.subTest(steps=steps):
+                self.assertEqual((steps, steps), (bool(backs), bool(port.strikes())))
+                self.assertTrue(not steps or len(backs) == 1 and backs[0] < port.strikes()[0], port.sent)
+
+    def test_does_not_step_back_forever(self):
+        """怎么退都露不出来：退三回就不退了，十几秒没法动手，走人。"""
+        port = Desk(still_shown(foes=(foe(size=34., locked=True, star=(960, 500)),), tags=(((1300, 60), "嘟噜"),), plate=2.8))
+        one = play.Play(port, seed=1, lookout=Watch(), reader=Eyes(), names=heads.Names(self.KINDS, self.KINDS, anyone=True))
+        while one.strike(.3) is None:
+            self.assertLess(port.t - port.start, 25.)
+        self.assertEqual(("busy", []), (one.end.why, port.strikes()))
+        self.assertEqual(play.PEELS, len(port.pressed("back")))
+
+    def test_the_low_one_is_fought_after_one_in_the_air_was_let_go(self):
+        """12-25 08:29 那场：放过一只天上的、打倒一只，就算够数走了，旁边还有一只低的没人理。低的要打；转头又看到天上那只，不从头再等一遍。
+        隔得远的，飞得高的名牌也会落到 240 行以下（第二种），一样不等。"""
+        for up, sees in ((4., 18.), (3., 26.)):
+            field = self.anyone(((0, 9), "嘟噜"), ((4, 19), "嘟噜"), ((-8, 3), "嘟噜"), flies={1: lambda t, up=up: up})
+            field.TAG_M = sees
+            end, port = field.play(minutes=1., count=2, clear=lambda way, metres: True)
+            with self.subTest(up=up):
+                self.assertEqual(("won", {0, 2}, 1), (end.why, {field.mobs.index(mob) for _, mob in field.hits}, field.one.lofty), end)
+                self.assertLess(port.t - port.start, 35.)
+
+    def test_a_big_plate_whose_line_is_out_of_the_picture_holds_the_hand(self):
+        """脚边那只的名牌放大到近三倍、贴着画面上边，写 SPECIAL 的那一行在画面外面：等于还没看过，刀会带到它，一下都不挥。看得到那一行的照打。"""
+        for size, free in ((1., True), (2.8, False)):
+            port = Desk(still_shown(foes=(foe(size=34., locked=True, star=(960, 500)),), tags=(((1300, 60), "嘟噜"),), plate=size))
+            one = play.Play(port, minutes=.1, seed=1, lookout=Watch(), reader=Eyes(), names=heads.Names(self.KINDS, self.KINDS, anyone=True))
+            one.run()
+            with self.subTest(size=size):
+                self.assertEqual((free, [free]), (bool(port.strikes()), [head.clean > 0 for head in one.heads.all]))
+
+    def test_a_big_plate_high_in_the_picture_is_not_in_the_air(self):
+        """贴近的那只，名牌本来就在画面上头：不能照一倍大的那样，看高低就说它飞在天上。"""
+        one = play.Play(Desk(still_shown()), lookout=Watch(), reader=Eyes())
+        self.assertEqual([2, 1, 0], [one._lift(heads.Head(0., 960., y, 0., 0., size=size)) for y, size in ((150., 1.), (150., 2.3), (400., 1.))])
 
     def test_does_not_wait_for_each_one_all_over_again(self):
         """三只都飞得高：头一只等满八秒，加起来等满十二秒，后面的每只只等两秒。放过了的，找的时候又锁到它，也不再从头等一遍。"""
@@ -3326,7 +3699,7 @@ class UnprovokedTests(unittest.TestCase):
             end, port = field.play(minutes=1., count=count, clear=lambda way, metres: True)
             with self.subTest(count=count):
                 self.assertEqual(("won", count or 2), (end.why, end.kills))
-                self.assertLess(port.t - port.start - field.fallen[-1][0], 6.)
+                self.assertLess(port.t - port.start - field.fallen[-1][0], 7.)
 
     def test_goes_on_to_where_they_live_after_a_fight_on_the_way(self):
         """同一场：往站位走到一半去打了一只，回来接着走，头一眼就说「到了，还差 16 米」：走没走动是照打架以前那一眼算的。"""
@@ -3514,7 +3887,7 @@ class UnprovokedTests(unittest.TestCase):
                 self.assertEqual([x], [math.copysign(1, turn) for t, turn in port.turned if t > field.fallen[0][0]][:1], port.turned)
 
     def test_the_lock_helps_once_after_the_whole_circle(self):
-        """五面都没有名牌、只数又没够，才让锁定帮忙找一次：名牌十几米内才有，锁定到三十米（082030 那趟 924 秒那次就是靠它找回来的）。只数够了就不按：锁到的多半是单子外的。"""
+        """五面都没有名牌、只数又没够，才让锁定帮忙找一次：名牌十几米内才有，锁定到三十米（082030 那趟 924 秒那次就是靠它找回来的）。"""
         field = Meadow(((0, 26), "嘟噜"))
         one, port = field.play(run=False)
         while not one.scout(.1) and port.t - port.start < 12.:
@@ -3756,6 +4129,312 @@ class UnprovokedTests(unittest.TestCase):
         while one.strike(.3) is None:
             self.assertLess(port.t - port.start, 40.)
         self.assertEqual(1, len(field.fallen), one.end.text)
+
+    @staticmethod
+    def unlit(field):
+        """锁着也认不出星：蓝身子把红晕压没了。血条上也不说锁着谁。"""
+        show = field.port.scene
+
+        def scene(t):
+            row, ui = show(t)
+            return {**row, "star": None, "foes": tuple(replace(one, locked=False, star=None) for one in row["foes"])}, ui
+        field.port.scene = scene
+        return field
+
+    def test_a_star_nobody_can_make_out_is_not_unlocked(self):
+        """12-24、25 八趟，水灵仔按了锁定、星认不出来，一秒多以后又按一下，等于自己解开，人从它身边走过去。现在 3.5 秒里不再按，照着名牌走过去打。"""
+        field = self.unlit(self.anyone(((0, 12), "嘟噜"), ((4, 15), "嘟噜")))
+        end, port = field.play(minutes=1., count=2)
+        self.assertEqual(2, len(field.fallen), end)
+        self.assertLess(port.strikes()[0], 4.)
+        self.assertEqual(1, len([t for t, _ in port.pressed("target") if t < port.strikes()[0]]), port.pressed("target"))
+
+    def test_a_star_nobody_can_make_out_on_a_special_one(self):
+        """星认不出来、照着名牌走过去的，头上写没写 SPECIAL 一样要看：一下都不打。"""
+        field = self.unlit(self.anyone(((0, 14), "嘟噜")))
+        field.mobs[0].rare = True
+        end, port = field.play(minutes=1., count=1, watch=quiet())
+        self.assertEqual(("special", []), (end.why, port.strikes()))
+
+    def test_a_plate_that_turns_into_a_bar_has_not_fallen(self):
+        """星认不出来、照着名牌打的那只，挨了一下没掉多少血，名牌就在原地换成了血条：是它自己。以前当成一下倒了，数多一只，那条血条反倒成了来历不明的。"""
+        for anyone in (False, True):
+            field = self.unlit(self.anyone(((0, 10), "嘟噜"), blow=4.) if anyone else Meadow(((0, 10), "嘟噜"), blow=4.))
+            end, port = field.play(minutes=.2, count=2)
+            with self.subTest(anyone=anyone):
+                self.assertGreater(len(field.hits), 5, end)
+                self.assertEqual((0, [False]), (end.kills, [row.skip for row in field.one.tally.rows]))
+
+    def test_an_elite_nearer_than_ours_is_not_risked(self):
+        """没看到锁着谁，刀由游戏自己挑近的：单子外的精英比要打的还近、差不多近又更靠正中、正顶着血条追着人的，都先不挥，绕开。站得明显远的不管。"""
+        one = play.Play(Desk(still_shown()), lookout=Watch(), reader=Eyes(), names=heads.Names(self.KINDS, self.KINDS, anyone=True, first=("嘟噜",), big=("加多利",)))
+        own = heads.Head(0., 1000, 340, 9., 100., yes=4, named="嘟噜")
+        for x, y, name, ago, want in ((1300, 330, "加多利", 0., 1300), (980, 350, "加多利", 0., 980), (1300, 350, "加多利", 0., None), (980, 380, "加多利", 0., None),
+                                      (1300, 330, "菇噜噜", 0., None), (1300, 330, "加多利", 3., None)):
+            one.heads.all = [own, heads.Head(5., x, y, 9., 100. - ago, yes=4, named=name)]
+            with self.subTest(x=x, y=y, name=name, ago=ago):
+                self.assertEqual(want, one._beside(own, 100.))
+        one.heads.all, one.seen_t, one.company_at = [own], 100., 99.
+        self.assertEqual(1000, one._beside(own, 100.), "正追着人的，看不到在哪也算")
+
+    def test_locked_on_the_wrong_one_without_a_star(self):
+        """按「锁定它」，游戏锁上的是旁边那只，星又认不出来：镜头推不动，要打的一直转不到正中。以前一直推到时间用完，一下都没打。推了两回名牌都没动，就按一下解开。"""
+        field = self.unlit(self.anyone(((-1.75, 8.9), "嘟噜"), ((1.39, 12.95), "嘟噜"), jumps=True, blow=15., dark=.68, wakes=.87))
+        end, port = field.play(minutes=1., count=2, clear=lambda way, metres: True)
+        self.assertEqual(2, len(field.fallen), end)
+        self.assertLess(port.t - port.start, 30.)
+
+    def test_an_elite_whose_plate_hangs_higher_is_not_nearer(self):
+        """精英的名牌本来就挂得高：站在后面几米，看着也比前面的高。先换算成身子在哪一行再比；挂得低的精英站在前面，名牌看着低，也一样算它近。"""
+        names, far = heads.Names(self.KINDS, self.KINDS, anyone=True, first=("嘟噜",), big=("加多利",)), lambda up, metres: 443 - 960 * up / metres
+        for ours, elite, metres, want in ((.93, 1.5, 11., None), (.93, 1.5, 6., 1300), (1.5, .75, 6., 1300), (1.5, .75, 11., None)):
+            one = play.Play(Desk(still_shown()), lookout=Watch(), reader=Eyes(), names=names, tall={"嘟噜": ours, "加多利": elite})
+            own = heads.Head(0., 960, far(ours, 7.), 9., 100., yes=4, named="嘟噜")
+            one.heads.all = [own, heads.Head(5., 1300, far(elite, metres), 9., 100., yes=4, named="加多利")]
+            with self.subTest(ours=ours, elite=elite, metres=metres):
+                self.assertEqual(want, one._beside(own, 100.))
+
+    def test_an_elite_further_back_does_not_save_ours(self):
+        """星认不出来，名牌挂得高的精英站在要打的后面几米：以前光看名牌谁高，当它更近，绕几回就把要打的放过了。"""
+        for behind, side in itertools.product((3., 5.), (0., 2.5)):
+            field = self.unlit(self.listed(((0, 9), "嘟噜"), ((side, 9 + behind), "加多利"), tall={"嘟噜": .9, "加多利": 1.5}, badges={"加多利": (9,), "嘟噜": (2, 8)}))
+            end, port = field.play(minutes=1., count=1, clear=lambda way, metres: True, grand=True, badges=[(2, 8)])
+            with self.subTest(behind=behind, side=side):
+                self.assertEqual(["嘟噜"], [mob.name for _, mob in field.hits], end)
+
+    def test_a_low_plated_elite_in_front_is_not_struck(self):
+        field = self.unlit(self.listed(((0, 11), "嘟噜"), ((.8, 7.5), "加多利"), tall={"嘟噜": 1.5, "加多利": .75}, badges={"加多利": (9,), "嘟噜": (2, 8)}))
+        end, port = field.play(minutes=1., count=1, clear=lambda way, metres: True, grand=True, badges=[(2, 8)])
+        self.assertEqual([], [round(t, 1) for t, mob in field.hits if mob.name == "加多利"], end)
+
+    def test_locks_again_after_stepping_away_from_the_elite(self):
+        """旁边有单子外的精英，没锁着不敢挥：绕开以后从头再锁一次。绕两回还不行先放下，过一会儿再来一次，再不行才不去；都不算「够不着」，不会因为这个整处就不打了。"""
+        one = play.Play(Desk(still_shown()), lookout=Watch(), reader=Eyes(), names=heads.Names(self.KINDS, self.KINDS, anyone=True, first=("嘟噜",), big=("加多利",)))
+        own, got = heads.Head(0., 960, 340, 9., 100., yes=4, named="嘟噜", asked=2), []
+        one.prey = play._Prey(960, 412, 100., 9., False, head=own)
+        one._dodge(own, 1300, 100.)
+        self.assertEqual((2, 100. + play.SIDLE + play.CLOSER), (own.asked, one.prey.push), "一直没认出过星的：再锁也不知道锁的是谁，绕开以后走近些再看")
+        own.dodged = 0
+        for k in range(6):
+            own.asked, one.mark = 2, (0., 99. + 10 * k)
+            one.prey = play._Prey(960, 412, 100., 9., False, head=own)
+            self.assertFalse(one._dodge(own, 1300, 100. + 10 * k))
+            got.append((own.asked, one.sidle == (100. + 10 * k + play.SIDLE, "left"), own.wait > 100. + 10 * k, own.out, one.prey is None))
+        self.assertEqual([(0, True, False, False, False), (0, True, False, False, False), (0, False, True, False, True),
+                          (0, True, False, False, False), (0, True, False, False, False), (0, False, False, True, True)], got)
+        self.assertEqual((0, 1), (one.beyond, one.balked))
+        one._conclude()
+        self.assertEqual("mixed", one.end.why)
+
+    def test_ours_with_a_star_is_felled_beside_a_chasing_elite(self):
+        """精英顶着血条贴在旁边，头两下锁定都挑中了它；星认得出来的要打的，绕开、重新锁上以后照样打倒，精英一下都不挨。"""
+        field = self.listed(((-1, 9), "嘟噜"), ((3, 7.5), "加多利"), badges={"加多利": (9,), "嘟噜": (2, 8)})
+        field.mobs[1].bar = True
+        end, port = field.play(minutes=1., count=1, clear=lambda way, metres: True, grand=True, badges=[(2, 8)])
+        self.assertEqual(["嘟噜"], [mob.name for _, mob in field.hits], end)
+
+    def test_a_push_that_moved_nothing(self):
+        """推了镜头，名牌全在原地，连着两回才算；动了的、只推了一点的、旁边没有名牌的都不算。"""
+        for shift, way, plates, want in ((0, 20, 1, True), (3, 20, 2, True), (170, 20, 1, False), (0, 5, 1, False), (0, 20, 0, False)):
+            one, said = play.Play(Desk(still_shown()), lookout=Watch(), reader=Eyes()), []
+            for k in range(2):
+                one.heads.at, one.heads.all = 100. + k, [heads.Head(0., 900 + 300 * n, 340, 90., 100. + k) for n in range(plates)]
+                one.port.t = 100. + k
+                one._turn(way)
+                one.heads.at, one.heads.all = 100.5 + k, [heads.Head(0., 900 + 300 * n - shift, 340, 90., 100.5 + k) for n in range(plates)]
+                said.append(one._yoked(100.6 + k))
+            with self.subTest(shift=shift, way=way, plates=plates):
+                self.assertEqual([False, want], said)
+
+    def test_ours_fell_with_the_elite_right_there(self):
+        """要打的刚倒下、一时看不见，眼前只剩单子外那只精英的血条：没锁着谁，再接着挥就全落在它身上。"""
+        for every, blow, dark, wakes, mobs in (
+                (.055, 15., .49, .04, (((3.54, 11.4), "嘟噜"), ((-1.06, 12.42), "嘟噜"), ((1.66, 12.2), "加多利"))),
+                (.12, 40., .48, .17, (((.18, 7.02), "嘟噜"), ((-4.55, 8.78), "嘟噜"), ((4.5, 14.4), "嘟噜"), ((-1.78, 9.97), "加多利"))),
+                (.12, 15., .68, .66, (((1.39, 12.8), "嘟噜"), ((.33, 8.22), "加多利")))):
+            field = self.listed(*mobs, blow=blow, jumps=True, dark=dark, wakes=wakes, badges={"加多利": (9,), "嘟噜": (2, 8)})
+            field.port.EVERY = every
+            end, port = field.play(minutes=1., count=len(mobs) - 1, clear=lambda way, metres: True, grand=True, badges=[(2, 8)])
+            with self.subTest(mobs=len(mobs), blow=blow):
+                self.assertEqual({"嘟噜": len(mobs) - 1}, dict(Counter(name for _, name in field.fallen)), end)
+                self.assertEqual([], [round(t, 1) for t, mob in field.hits if mob.name == "加多利"])
+
+    def test_a_slow_computer_and_a_bar_at_the_edge(self):
+        """电脑慢，画面边上一直看得到的那条血条，两眼隔了 0.35 秒：不是断开过。以前每一眼都从头数，眼前的也跟着不许挥。"""
+        field = self.unlit(self.anyone(((-1.08, 13.84), "嘟噜"), ((2.54, 12.51), "嘟噜"), ((-1.77, 8.54), "嘟噜"), jumps=True, blow=40., dark=.56, wakes=.57))
+        field.port.EVERY = .35
+        end, port = field.play(minutes=1., count=3, clear=lambda way, metres: True)
+        self.assertEqual(3, len(field.fallen), end)
+
+    def test_a_slow_computer_still_fells_them(self):
+        """电脑慢，0.4 秒才看得到一眼：两眼本来就隔这么久，不是星灭过。以前每一眼都从头认、从头看，一下都挥不出去，每一处都以「一直没法动手」收场。"""
+        for every, blow in ((.35, 100.), (.4, 100.), (.4, 40.), (.5, 100.)):
+            field = self.anyone(((0, 10), "嘟噜"), ((3, 12), "嘟噜"), jumps=True, blow=blow)
+            field.port.EVERY = every
+            end, port = field.play(minutes=1.5, count=2)
+            with self.subTest(every=every, blow=blow):
+                self.assertEqual(2, len(field.fallen), end)
+
+    def test_a_slow_computer_does_not_start_over_after_every_blow(self):
+        """电脑慢，要挨六七下的：以前每挥一刀都从头看十八眼，八九秒才挥一下。星没灭、血条在原处接着往下掉，就还是它。"""
+        for every, blow in ((.35, 15.), (.4, 15.), (.4, 30.), (.5, 15.)):
+            field = self.anyone(((0, 10), "嘟噜"), ((3, 12), "嘟噜"), jumps=True, blow=blow)
+            field.port.EVERY = every
+            end, port = field.play(minutes=1., count=2)
+            with self.subTest(every=every, blow=blow):
+                self.assertEqual(2, len(field.fallen), end)
+                self.assertLess(port.t - port.start, 45.)
+
+    def covered(self, cover, every, **more):
+        """两只挨着，后一只是特殊奇波：名牌一直让树枝挡着，头一只挨了刀，它也冒出血条；血条看得到，上面写着 SPECIAL 的那一行从露面起再挡 cover 秒。"""
+        field = self.anyone(((0, 8), "嘟噜"), ((1.5, 9.5), "嘟噜"), jumps=True, **more)
+        field.port.EVERY, field.mobs[1].rare = every, True
+        show, mob, shown = field.port.scene, field.mobs[1], []
+
+        def scene(t):
+            row, ui = show(t)
+            spot = field.seen(mob) if mob.hp > 0 else None
+            if spot is None:
+                return row, ui
+            if mob.bar and not shown:
+                shown.append(t)
+            tags = tuple(one for one in row["tags"] if mob.bar or abs(one[0][0] - spot[0]) > 3)
+            return {**row, "tags": tags, "rare": row["rare"] if shown and t - shown[0] >= cover else ()}, ui
+        field.port.scene = scene
+        return field
+
+    def test_a_slow_computer_sees_past_what_covers_the_letters(self):
+        """血条看得到、头上那一行挡了一秒半的特殊奇波，电脑慢也一样一下都不打。只看十二眼、看满两秒就算够的试过：字又只认得出一半的，漏过去几回，去掉了。"""
+        for every, cover, blow in itertools.product((.2, .35, .4, .5), (0., .7, 1.5), (100., 30.)):
+            field = self.covered(cover, every, blow=blow)
+            end, port = field.play(minutes=.6, count=2, watch=quiet())
+            with self.subTest(every=every, cover=cover, blow=blow):
+                self.assertTrue(field.hits, "头一只照打")
+                self.assertEqual([], [round(t, 1) for t, mob in field.hits if mob is field.mobs[1]], end)
+
+    def test_a_slow_computer_spares_the_hidden_special_one(self):
+        """电脑慢，锁定换到一只让树枝挡着的特殊奇波身上，中间没看到星灭：刚挥过刀，隔了这么久又亮，照旧要重新看清是谁。"""
+        for blow, dark in itertools.product((100., 43.), (.35, .5, .7)):
+            field = self.hidden(blow=blow, dark=dark)
+            field.port.EVERY = .4
+            end, port = field.play(minutes=.6, count=2, watch=quiet())
+            with self.subTest(blow=blow, dark=dark):
+                self.assertTrue(field.hits, "头一只照打")
+                self.assertEqual([], [round(t, 1) for t, mob in field.hits if mob is field.mobs[1]], end)
+
+    def test_when_a_second_press_is_put_off(self):
+        """刚为这块名牌按过锁定、星没认出来的 3.5 秒里不再按。自己特意解开的、旁边有来历不明的、别的一块、让锁定帮忙找的，照旧能按。
+        已经照着它走到跟前、正打着的，过了 3.5 秒也不按。"""
+        for case, whom, ago, freed, struck, beside, near, want in (
+                ("刚按过", "own", 1., False, False, False, False, True), ("过了时候", "own", 4., False, False, False, False, False), ("正打着", "own", 4., False, True, False, True, True),
+                ("自己解开的", "own", 1., True, False, False, False, False), ("旁边有不认识的", "own", 1., False, False, True, False, False), ("别的一块", "other", 1., False, False, False, False, False),
+                ("还是它", "own", 1., False, True, False, False, True), ("帮忙找的，锁到谁说不准", None, 1., False, False, False, False, False)):
+            one = play.Play(Desk(still_shown()), lookout=Watch(), reader=Eyes(), names=heads.Names(("嘟噜",), ("嘟噜", "加多利")))
+            own, other = heads.Head(0., 960, 340, 9., 100., yes=4), heads.Head(0., 1300, 340, 9., 100., yes=4)
+            one.heads.all = [own, other] + [heads.Head(0., 1500, 340, 9., 100.)] * beside
+            one.fingers.last["target"] = 100. - ago
+            one.hailed = 100. - ago - .1, {"own": own, "other": other, None: None}[whom]
+            one.freed_at = 100. - ago if freed else -math.inf
+            if struck:
+                one.fingers.last["attack"] = 99.8
+            if near:
+                one.prey = play._Prey(960, 412, 100., 9., False, head=own, near=True)
+            with self.subTest(case):
+                self.assertEqual(want, one._hailed(own, 100.))
+
+    def test_two_rounds_without_a_hit_and_it_is_pressed_again(self):
+        """照名牌走到跟前、走近两回还没打着：锁多半在一只看不见名牌的身上，刀跟着它走。过了时候照旧再按一下解开；以前一直不按，打空四轮把眼前这只标成不去，漏掉。"""
+        for near, rounds, ago, want in ((True, 0, 4., True), (True, 1, 4., True), (False, 1, 4., True), (True, 2, 4., False), (False, 2, 4., False), (True, 2, 1., True)):
+            one = play.Play(Desk(still_shown()), lookout=Watch(), reader=Eyes(), names=heads.Names(self.KINDS, self.KINDS, anyone=True))
+            own = heads.Head(0., 960, 340, 9., 100., yes=4, named="嘟噜")
+            one.heads.all, one.fingers.last["target"], one.hailed = [own], 100. - ago, (99.9 - ago, own)
+            one.prey = play._Prey(960, 412, 100., 9., False, head=own, near=near, rounds=rounds)
+            with self.subTest(near=near, rounds=rounds, ago=ago):
+                self.assertEqual(want, one._hailed(own, 100.))
+
+    def test_the_lock_may_be_on_the_one_beside_it(self):
+        """星认不出来的时候，锁也可能在旁边那只身上。旁边每一块都认清了、打了没关系，才不再按；单子外的精英、强得多的、还没认准的、有谁追着，照旧再按一下，等于解开。"""
+        names = heads.Names(self.KINDS, self.KINDS, anyone=True, first=("嘟噜",), big=("加多利",))
+        for near in (False, True):
+            for case, beside, chased, want in (("都是单子上的", dict(named="嘟噜"), False, True), ("单子外的小怪", dict(named="菇噜噜"), False, True), ("单子外的精英", dict(named="加多利"), False, False),
+                                               ("没认准", {}, False, False), ("强得多", dict(named="嘟噜", level=99, was=True), False, False), ("有谁追着", dict(named="嘟噜"), True, False)):
+                one = play.Play(Desk(still_shown()), lookout=Watch(), reader=Eyes(), names=names)
+                own = heads.Head(0., 1045, 340, 9., 100., yes=4, named="嘟噜")
+                one.heads.all, one.heads.limit = [own, heads.Head(10., 1130, 340, 9., 100., yes=4, **beside)], 50
+                one.fingers.last["target"], one.hailed, one.seen_t, one.company_at = 99., (98.9, own), 100., 98. if chased else -math.inf
+                one.prey = play._Prey(1045, 412, 100., 9., False, head=own, near=True) if near else None
+                with self.subTest(case, near=near):
+                    self.assertEqual(want, one._hailed(own, 100.))
+
+    def test_the_lock_took_the_elite_beside_it(self):
+        """按「锁定它」，游戏挑了旁边近一点的单子外精英，它身上的星又认不出来：以前当锁在自己人身上，照名牌走过去就挥，刀跟着锁落到精英身上，还一直不解开。"""
+        field = self.unlit(self.listed(((1, 12), "嘟噜"), ((3, 11.5), "加多利"), badges={"加多利": (9,), "嘟噜": (2, 8)}))
+        end, port = field.play(minutes=.6, count=1, clear=lambda way, metres: True, grand=True, badges=[(2, 8)])
+        self.assertEqual({"嘟噜"}, {mob.name for _, mob in field.hits}, end)
+
+    def test_keeps_a_picture_of_a_star_it_could_not_make_out(self):
+        """按过锁定一秒、名牌还在、星没认出来：存一块原图，一下锁定只存一张。"""
+        field, kept = self.unlit(self.anyone(((0, 16), "嘟噜"))), []
+        field.play(minutes=.1, count=1, diary=SimpleNamespace(row=lambda **row: None, picture=lambda *_: None, clip=lambda frame, box, why, what="没打": kept.append((what, why)), folder=None, close=lambda: None))
+        self.assertEqual([("锁定", "没认出星")], kept)
+
+    # ---- 站在跟前接着打 ----
+
+    def blows(self, after):
+        """锁着一只站在跟前打：after(s) 是头一刀挥出去 s 秒以后的画面。返回 (头一刀的时候, 每一刀在它以后几秒, 手)。"""
+        plain = dict(tags=(((960, 340), "嘟噜"),), star=(960, 480))
+
+        def scene(t):
+            first = min(port.strikes(), default=math.inf)
+            return (after(t - first) if t > first else plain), True
+        port = Desk(scene)
+        play.Play(port, minutes=.09, seed=1, lookout=Watch(), reader=Eyes(), names=heads.Names(self.KINDS, self.KINDS, anyone=True)).run()
+        first = port.strikes()[0]
+        return first, [t - first for t in port.strikes()], port
+
+    def test_keeps_striking_until_it_can_show(self):
+        """打着了，血条要一秒左右才冒出来（五趟真记录 37 回）：以前挥两下就停手走近 0.7 秒，等血条出来再打，一停一两秒。一直没动静的，到了时候照旧走近。"""
+        plain, bar = dict(tags=(((960, 340), "嘟噜"),), star=(960, 480)), dict(foes=(foe(hp=72, y=360, locked=True, star=(960, 480)),))
+        first, blows, port = self.blows(lambda s: plain if s < 1.1 else bar)
+        self.assertGreaterEqual(len([s for s in blows if s < 1.1]), 3, blows)
+        self.assertEqual([], port.pressed("forward"))
+        first, blows, port = self.blows(lambda s: plain)
+        self.assertTrue(play.SHOWS <= port.pressed("forward")[0][0] - first < play.SHOWS + .4, port.sent)
+
+    def test_two_blows_and_closer_when_in_doubt(self):
+        """单子外的精英贴在旁边：不接着挥满 1.4 秒，照旧挥两下没动静就走近。"""
+        plain = dict(tags=(((960, 340), "嘟噜"),), star=(960, 480))
+        elite = replace(foe(x=1400, size=30, kind="精英"), elements=Seen((9,), .9))
+        port = Desk(still_shown(**plain, foes=(elite,)))
+        play.Play(port, minutes=.08, seed=1, lookout=Watch(), reader=Eyes(), names=heads.Names(self.KINDS, self.KINDS, anyone=True, first=("嘟噜",), big=("加多利",)), grand=True, badges=[(2, 8)]).run()
+        self.assertTrue(port.strikes())
+        closer = port.pressed("forward")[0][0]
+        self.assertLess(closer - port.strikes()[0], 1.2, port.sent)
+        self.assertEqual(play.SWINGS, len([t for t in port.strikes() if t < closer]))
+
+    def test_a_little_hop_does_not_stop_the_hand(self):
+        """它一蹦、人一扑，锁着的星一眼挪两三度：还是它，接着打。以前当成镜头在转，说不准是谁，停小半秒。"""
+        def hops(s):
+            x = 960 + 45 * (int(s / .11) % 2)
+            return dict(tags=(((x, 340), "嘟噜"),), star=(x, 480))
+        first, blows, port = self.blows(hops)
+        self.assertGreaterEqual(len([s for s in blows if s < 1.2]), 3, blows)
+
+    def test_the_star_going_somewhere_unknown_stops_the_hand(self):
+        """星灭了：可能是倒了，锁定正换到一只没看过的身上，马上停手。它在没名牌、没血条的身上亮起来，也不打。"""
+        first, blows, port = self.blows(lambda s: dict(star=(960, 480), tags=(((960, 340), "嘟噜"),)) if s < .3 else {} if s < .9 else dict(star=(1250, 560)))
+        self.assertLess(max(blows), .6, blows)
+
+    def test_a_blow_just_struck_is_waited_for(self):
+        """三十秒没进展就收场，可刚挥过刀的先等等看：12-24、25 有三趟里各有一场，星刚认出来、刚挥了刀，零点几秒就被这一条切断。最多多等十秒。"""
+        for ago, since, ends in ((1., 31., False), (2.5, 31., True), (1., 41., True)):
+            one = play.Play(Desk(still_shown()), lookout=Watch(), reader=Eyes())
+            one.healthy, one.until, one._futile = 3, math.inf, lambda t: True
+            one.port.t = one.port.ui_at = one.seen_t = 200.
+            one.thought, one.gain_at, one.fingers.last["attack"] = 199.9, 200. - since, 200. - ago
+            one._think(play.Shot({}, 200., True), False, True)
+            with self.subTest(ago=ago, since=since):
+                self.assertEqual(ends, one.end is not None)
 
     def test_when_the_lock_never_takes(self):
         """怎么按都锁不上：照着名牌走过去，一样打得到。"""
@@ -4110,7 +4789,7 @@ class UnprovokedTests(unittest.TestCase):
             one = play.Play(port, minutes=.12, seed=1, lookout=Watch(), reader=Eyes(), names=heads.Names(("嘟噜",), ("嘟噜", "加多利")), elements=((3,),))
             one.run()
             with self.subTest(badge=badge(4.5), first=badge(3.)):
-                self.assertEqual(struck, bool([t for t in port.strikes() if t > (3. if badge is not once else 5.)]))
+                self.assertEqual(struck, bool([t for t in port.strikes() if t > (3.2 if badge is not once else 5.)]), port.strikes())        # 3 秒整名牌才换成血条，画面送到、再看一眼要零点一几秒：那以前定下来的一刀不算
         for others, badges, skip in ((False, (1, 3, 3), False), (False, (1, 1, 3), True), (True, (1, 3, 3), True), (True, (3, 1, 3), False), (True, (3, 1, 1), True)):
             port = Desk(lambda t: (dict(tags=(((960, 350), "嘟噜"),)) if t < 3 else dict(foes=(replace(foe(x=975, y=352), elements=Seen((badges[min(2, int((t - 3) / .11))],), .9)),)), True))
             one = play.Play(port, minutes=.06, seed=1, lookout=Watch(), reader=Eyes(), names=heads.Names(("嘟噜",), ("嘟噜", "加多利")), elements=((3,),))
@@ -4779,6 +5458,229 @@ class StarTests(unittest.TestCase):
                 self.assertEqual(0, self.looks(*dark, back, *after, struck=10.05))
                 self.assertFalse(any(row.skip for row in self.one.tally.rows), "名字早认过了，不能又当成来历不明的")
 
+    def anyone(self, **more):
+        """普通的都打，单子上只有嘟噜，加多利本来就是精英；这一处单子上的圆标是风和光。"""
+        one = self.begin(grand=True, badges=[(2, 8)], **more)
+        one.heads.names = heads.Names(UnprovokedTests.KINDS, UnprovokedTests.KINDS, anyone=True, first=("嘟噜",), big=("加多利",))
+        return one
+
+    def test_the_star_comes_back_on_a_special_one_right_beside(self):
+        """头一刀打倒了，星灭了三成半秒，在旁边一百五十点的一只身上亮起来：比刀光长一点，又没到「换了一只」的 0.45 秒。镜头还在跟着它转，它写着 SPECIAL 的名牌晚一眼才认到。
+        以前只看这一眼星亮没亮，第二眼就当成还是原来那只，挥下去。"""
+        one, plate = self.anyone(), lambda x: ((x, 380), "嘟噜")
+        one.reader.special = lambda frame, it: (.7, (1085, 300)) if isinstance(it, Tag) and it.x > 1000 else None
+        self.looks(*((t, [], (905, 520), plate(900)) for t in self.every(7., 9.3)), (9.375, [], None), (9.5, [], None), struck=9.)
+        self.assertTrue(one.prey.near and one.prey.opened == 109.)
+        self.assertFalse(self.struck((9.625, [], (1055, 520)), (9.75, [], (1085, 520)), (9.875, [], (1115, 520), plate(1110)), (10., [], (1145, 520), plate(1140)), struck=9.))
+
+    def test_two_blows_and_closer_after_a_blink(self):
+        """头一刀以后星灭过一眼（也许倒了、换了一只）：不接着挥满 1.4 秒，两下没动静就走近。"""
+        one, plate = self.anyone(), ((900, 380), "嘟噜")
+        self.looks(*((t, [], (905, 520), plate) for t in self.every(7., 9.1)), (9.125, [], None, plate), (9.25, [], (905, 520), plate), struck=9.)
+        self.assertTrue(one.prey.near)
+        self.looks((9.375, [], (905, 520), plate), (9.5, [], (905, 520), plate), struck=9.375)
+        self.assertEqual((False, "forward"), (one.prey.near, one.leg and one.leg[0]))
+
+    def test_the_star_comes_back_on_somebody_hidden(self):
+        """星灭了三成半秒，在旁边亮起来，名牌、血条都让树枝挡着：可能是倒了、锁定换了一只，写没写 SPECIAL 看不到。以前镜头一停稳就当成原来那只接着挥。
+        现在一下不挥，左右绕着看；五秒还看不到就解开重新找，不一直站着。"""
+        one, plate, ways, t = self.anyone(), ((900, 380), "嘟噜"), set(), 9.625
+        self.looks(*((t, [], (905, 520), plate) for t in self.every(7., 9.3)), (9.375, [], None), (9.5, [], None), struck=9.)
+        while not one.prey.over:
+            self.assertFalse(self.struck((t, [], (1055, 520)), struck=9.), t)
+            ways.add(one.leg and one.leg[0])
+            t += .125
+            self.assertLess(t, 9.625 + play.PEEK + .5)
+        self.assertLessEqual({"left", "right"}, ways)
+        self.assertEqual("target", one.fingers.next[1].action)
+        self.assertFalse(one.prey.head is not None and one.prey.head.out, "不记它的仇：名牌露出来了照样去打")
+
+    def test_the_same_one_is_struck_again_once_it_is_seen(self):
+        """星灭了三成半秒又在老地方亮着，名牌好好的：看清三眼、名字重新认过，半秒左右接着打。只漏了一眼的是刀光，不用重新看，名牌这会儿让树枝挡着也照打；两眼隔得长一点（0.165 秒）也一样，以前这样就算灭过四分之一秒。"""
+        plate = (900, 380), "嘟噜"
+        self.anyone()
+        self.looks(*((t, [], (905, 520), plate) for t in self.every(7., 9.3)), (9.375, [], None), (9.5, [], None), struck=9.)
+        self.assertFalse(self.struck((9.625, [], (905, 520), plate), (9.75, [], (905, 520), plate), struck=9.))
+        self.assertTrue(self.struck(*((t, [], (905, 520), plate) for t in self.every(9.875, 10.4)), struck=9.))
+        for lit, out, back in ((9.125, 9.25, 9.375), (9.11, 9.275, 9.44)):
+            self.anyone()
+            self.looks(*((t, [], (905, 520), plate) for t in self.every(7., 9.1)), (lit, [], (905, 520), plate), (out, [], None), struck=9.)
+            with self.subTest(back=back):
+                self.assertTrue(self.struck((back, [], (905, 520)), struck=9.))
+
+    def test_a_stall_hides_the_star_going_out(self):
+        """程序卡了 0.39 秒：这中间它倒了、锁定换到旁边一只让树枝挡着的身上，哪一眼都没看到星灭。以前第二眼就当成还是原来那只，挥下去。只卡了一小下的照打。"""
+        one, plate = self.anyone(), ((900, 380), "嘟噜")
+        self.looks(*((t, [], (905, 520), plate) for t in self.every(7., 9.1)), (9.11, [], (905, 520), plate), struck=9.)
+        self.assertFalse(self.struck(*((t, [], (1055, 520)) for t in (9.5, 9.61, 9.72, 9.83)), struck=9.))
+        self.assertGreater(one.prey.lost, 0.)
+        self.anyone()
+        self.looks(*((t, [], (905, 520), plate) for t in self.every(7., 9.1)), (9.11, [], (905, 520), plate), struck=9.)
+        self.assertTrue(self.struck((9.36, [], (905, 520)), (9.47, [], (905, 520)), struck=9.))
+
+    def test_one_let_through_without_a_name_is_let_through_again(self):
+        """名字让草挡着，认了五遍都认不出、上面又没写着 SPECIAL，放行了，挥了一刀。星隔了一阵又亮：上面重新看清了就接着打。以前动过手就再也放不了行，六秒后标成不去。"""
+        one, plate = self.anyone(), ((900, 380), "石")
+        self.looks(*((t, [], (905, 520), plate) for t in self.every(4., 9.1)), struck=9.)
+        self.assertTrue(one.prey.near and one.prey.looked)
+        one.struck_at = 109.
+        self.looks((9.125, [], None), (9.25, [], None), struck=9.)
+        self.assertFalse(self.struck((9.375, [], (905, 520), plate), (9.5, [], (905, 520), plate), struck=9.))
+        self.assertTrue(self.struck(*((t, [], (905, 520), plate) for t in self.every(9.625, 10.7)), struck=9.))
+
+    def test_the_same_bar_after_a_long_gap(self):
+        """两眼隔 0.4 秒，中间看不到锁定换没换人。星没灭过、血条在原处、血少了的，还是它；满血的、血多出来的、挪开了的、星灭过的，都从头看。"""
+        locked = lambda hp, x=900: foe(x=x, hp=hp, locked=True, star=(x + 5, 520))
+        for name, after, dark, again in (("掉了血", locked(45.), False, False), ("满血", locked(100.), False, True), ("血多了", locked(75.), False, True), ("挪开了", locked(45., 1050), False, True), ("星灭过", locked(45.), True, True)):
+            one = self.anyone()
+            self.looks(*((t, [locked(60.)], None) for t in self.every(7., 15.9, .4)))
+            (row,) = one.tally.rows
+            self.assertGreaterEqual(row.again, 18)
+            self.looks(*([(16., [], None)] if dark else []), (16.2, [after], None), struck=15.9)
+            with self.subTest(name):
+                self.assertEqual(again, min((row.again for row in one.tally.rows), default=0) < 18)
+
+    def test_doubt_is_lifted_when_the_blood_drops(self):
+        """头一刀以后隔 0.38 秒看到的还是满血，说不准是不是它，先停手；下一眼血少了：是它，前面看过的都作数。"""
+        one, bar = self.anyone(), lambda hp: foe(x=900, hp=hp, locked=True, star=(905, 520))
+        self.looks(*((t, [bar(100.)], None) for t in self.every(7.02, 15.9, .38)))
+        self.looks((16.14, [bar(100.)], None), struck=15.9)
+        self.assertEqual(1, one.tally.rows[0].again)
+        self.looks((16.52, [bar(80.)], None), struck=15.9)
+        self.assertGreaterEqual(one.tally.rows[0].again, 18)
+
+    def test_a_stuck_push_is_forgotten_once_the_lock_shows(self):
+        """推了两回没动，正要按一下解开，星认出来了：锁着的就是它。以前这个数一直留着，打到一半血条冒出来、星漏看一眼，就把正打着的这只解开。"""
+        plate = (900, 380), "嘟噜"
+        for shown in ("星", "血条"):
+            one, bar = self.anyone(), foe(x=900, hp=70., locked=True, star=(905, 520))
+            self.looks(*((t, [], (905, 520), plate) for t in self.every(7., 8.1)))
+            one.yoked, one.yoked_at = 2, 108.
+            self.looks((8.125, [], (905, 520), plate) if shown == "星" else (8.125, [bar], None))
+            with self.subTest(shown=shown):
+                self.assertEqual(0, one.yoked)
+                self.looks(*((t, [bar], None) for t in self.every(8.25, 9.)), (9., [], None))
+                self.assertEqual([], one.port.pressed("target"))
+                self.assertFalse(one.fingers.next and one.fingers.next[1].action == "target")
+        one = self.anyone()
+        one.yoked, one.yoked_at = 2, 100.
+        self.assertEqual((True, False), (one._yoked(101.), one._yoked(103.)), "隔久了不作数")
+        self.assertTrue(one._lock(101., "试"))
+        self.assertEqual(0, one.yoked, "按过锁定，从头算")
+
+    def test_a_summoned_kibo_may_fell_it_while_we_wait(self):
+        """放出去的奇波自己接着打：我们停手两秒，它把锁着的打倒了，锁定跳到旁边一只让树枝挡着的身上。电脑慢，没看到星灭：一样要重新看清是谁。只普攻的，没挥过刀就不会换。"""
+        for last, again in (("command_kibo", True), ("skill", True), ("attack", False)):
+            one = self.anyone()
+            one.fingers.last[last] = 109.
+            self.looks(*((t, [foe(x=900, locked=True, star=(905, 520))], None) for t in self.every(7., 12.2, .4)))
+            with self.subTest(last=last):
+                self.looks((12.2, [], (1055, 520)))
+                self.assertEqual(again, one.unlit > play.BLOTTED)
+                if again:
+                    self.assertFalse(self.struck((12.6, [], (1055, 520)), (13., [], (1055, 520)), (13.4, [], (1055, 520))))
+
+    def test_a_last_bit_on_a_plate_we_know_is_ours(self):
+        """十秒前路过一只单子外的精英。照名牌打的（星认不出来）、电脑慢两眼隔 0.4 秒的，名牌早认准是单子上的，挨了一刀、血条头一回冒出来就只剩 6%：是它，接着打。没见过名牌的照旧不打。"""
+        plate = (900, 380), "嘟噜"
+        for star, step, known, skip in ((None, .125, True, False), ((905, 520), .4, True, False), (None, .125, False, True)):
+            one = self.anyone()
+            self.looks(*((t, [], star, *([plate] if known else [])) for t in self.every(7., 9.1, step)), struck=9.)
+            one.company_at = 99.
+            self.looks((9.1 + step / 2, [foe(x=905, hp=6., locked=True, star=(905, 520))], None), struck=9.)
+            with self.subTest(star=star, step=step, known=known):
+                self.assertEqual([skip], [row.skip for row in one.tally.rows])
+
+    def test_almost_felled_by_our_own_blow_is_ours(self):
+        """十秒前路过一只单子外的精英。锁着的普通奇波挨了一刀，冒出来的血条只剩 6%：一直锁着，是谁早就知道，接着打；以前当成那只精英，解开不打。刀光盖住一眼的也一样。
+        星隔了半秒才亮的说不准，精英一秒多以前还在旁边的也说不准，照旧不打。"""
+        for passed, dark, skip in ((99., (), False), (99., (9.125,), False), (99., (9.125, 9.25, 9.375), True), (107.5, (), True)):
+            one = self.anyone()
+            self.looks(*((t, [], (905, 520), ((900, 380), "嘟噜")) for t in self.every(7., 9.1)), struck=9.)
+            one.company_at = passed
+            self.looks(*((t, [], None) for t in dark), struck=9.)
+            self.looks((9.125 + .125 * len(dark), [foe(x=905, hp=6., locked=True, star=(905, 520))], None), struck=9.)
+            with self.subTest(passed=passed, dark=dark):
+                self.assertEqual([skip], [row.skip for row in one.tally.rows])
+
+    def test_a_tall_one_after_a_long_flash_is_seen_from_further_back(self):
+        """个子高的站在跟前，名牌本来就在画面上边外面。星灭过三成半秒：锁着往后退，看得到名牌、认清了，再走回去打。不能干站着，也不能不看就挥。"""
+        one, ways = self.begin(high=True), set()
+        kinds = (*UnprovokedTests.KINDS, "叶冠驼")
+        one.heads.names = heads.Names(kinds, kinds, anyone=True)
+        self.looks(*((t, [], (1150, 420), ((1140, 150), "叶冠驼")) for t in self.every(5., 6.5)), *((t, [], (1150, 385)) for t in self.every(6.5, 8.)))
+        one.prey.near, one.prey.left = True, 0.
+        self.looks(*((t, [], (1150, 385)) for t in self.every(8., 9.3)), (9.375, [], None), (9.5, [], None), struck=9.)
+        for t in self.every(9.625, 11.):
+            self.assertFalse(self.struck((t, [], (1150, 385)), struck=9.), t)
+            ways.add(one.leg and one.leg[0])
+        self.assertIn("back", ways)
+        self.looks(*((t, [], (1150, 385), ((1150, 150), "叶冠驼")) for t in self.every(11., 12.5)), struck=9.)
+        self.assertEqual((0., "forward"), (one.prey.lost, one.leg and one.leg[0]))
+
+    def test_a_bar_back_together_with_the_star_is_looked_at_afresh(self):
+        """血条和星一起没了三成半秒，又在差不多的地方一起冒出来，血也差不多：可能是旁边早先挨过一下的另一只。以前不到半秒的算没断开，看清过的眼数接着用，当场就挥。"""
+        one, swung = self.anyone(), []
+        legs, bar = one._legs, lambda x, hp: (foe(x=x, hp=hp, locked=True, star=(x + 5, 520)),)
+        rows = [(t, bar(900, 70.)) for t in self.every(7., 9.3)] + [(9.375, ()), (9.5, ())] + [(t, bar(940, 75.)) for t in self.every(9.625, 12.6)]
+        for t, bars in rows:
+            one.port.t = one.port.ui_at = one.seen_t = 100. + t
+            if t == 9.:
+                one.fingers.last["attack"], one.fingers.count = 109., one.fingers.count + 1
+            frame, got = dict(foes=bars, star=None, tags=()), []
+            one.heads.take(frame, 100. + t, one.reader)
+            with patch.object(one, "_legs", lambda foes, now, ready: (got.append(legs(foes, now, ready)), got[-1])[1]):
+                one._think(play.Shot(frame, 100. + t, True), True, True)
+            swung += [t] if got and got[-1] and one.free else []
+        self.assertTrue([t for t in swung if t < 9.3], "本来看够了，照打")
+        self.assertEqual([], [t for t in swung if 9.3 < t < 11.])
+        self.assertTrue([t for t in swung if t > 11.6], "重新看够十八眼，接着打")
+
+    def test_an_elite_leaps_in_under_the_star(self):
+        """头一刀以后，单子外的精英扑到前面，它的血条正好在星上方、说锁着的是它；要打的那块名牌离星更近，镜头还在挪。星可能在精英身上：认出是它以后一下都不挥。"""
+        one = self.anyone()
+        plate = lambda x: ((x, 380), "嘟噜")
+        elite = lambda x: replace(foe(x=x + 40, size=30, kind="精英", locked=True, star=(x, 520)), elements=Seen((9,), .9))
+        at = lambda t: round(905 + 34 * (t - 9.) / .125)
+        self.looks(*((t, [], (905, 520), plate(900)) for t in self.every(7., 9.1)), *((t, [elite(at(t))], None, plate(at(t))) for t in self.every(9.125, 9.45)), struck=9.)
+        self.assertTrue(any(row.alien for row in one.tally.rows))
+        self.assertFalse(self.struck(*((t, [elite(at(t))], None, plate(at(t))) for t in self.every(9.5, 10.3)), struck=9.))
+
+    def test_the_blow_that_felled_it_counts_too(self):
+        """头一只 100、70、45，最后一下就没了：连段末尾那一下打掉了 45，不能只记前面的 30。第二只剩 55，再来那么一下、暴击一回就倒，不连点。"""
+        one = self.begin(names=None)
+        bar = lambda hp: [foe(x=900, hp=hp, locked=True, star=(905, 520))]
+        self.looks(*((t, bar(100. if t < 8. else 70. if t < 8.5 else 45.), None) for t in self.every(7., 9.)), *((t, [], None) for t in self.every(9., 11.1)), struck=9.)
+        self.assertEqual((1, 45.), (one.tally.kills, one.smash))
+        self.looks((11.125, bar(55.), None), (11.25, bar(55.), None), struck=9.)
+        self.assertFalse(one._sturdy())
+        self.looks((11.375, bar(99.), None), (11.5, bar(99.), None), struck=9.)
+        self.assertTrue(one._sturdy(), "血还多的照样连点")
+
+    def test_an_elite_down_to_its_last_bit_is_still_the_same_elite(self):
+        """单子外的精英只剩一丝血，血条照灰槽认成了小怪：还是它，不能就此当成要打的。血条断了一阵、再认出来时只剩一丝血的，也多半是它。"""
+        elite = replace(foe(x=900, size=22, hp=40., kind="精英", locked=True, star=(905, 520)), elements=Seen((9,), .9))
+        last = foe(x=900, hp=3., locked=True, star=(905, 520))
+        for gap in (0., 1.5):
+            one = self.anyone()
+            one._unlock = lambda *some, **more: None            # 这里没有手，按不下去，免得算成解开了好多回
+            self.looks(*((t, [elite], None) for t in self.every(7., 8.)))
+            self.assertEqual([(True, True)], [(row.alien, row.skip) for row in one.tally.rows])
+            self.looks(*((t, [], None) for t in self.every(8., 8. + gap)))
+            with self.subTest(gap=gap):
+                self.assertFalse(self.struck(*((t, [last], None) for t in self.every(8. + gap, 11. + gap))))
+                self.assertEqual([True], [row.skip for row in one.tally.rows])
+
+    def test_the_last_bit_and_then_nothing(self):
+        """磨了二十秒才打到 7%，血条是照灰槽认的，它倒了：星灭了就是倒了，不对着空地再挥两秒，原地可能刚冒出来一只。"""
+        one = self.begin(names=None)
+        bar = lambda t: [foe(x=900, hp=max(7., 100. - 4.65 * (t - 7.)), locked=True, star=(905, 520))]
+        with patch.object(play, "HELD_UP", 99.):        # 这里没有真的放哨，一直不许挥，别当成「一直没法动手」收场
+            self.looks(*((t, bar(t), None) for t in self.every(7., 27.1)), struck=26.9)
+        self.assertTrue(one.near)
+        self.looks(*((t, [], None) for t in self.every(27.125, 28.3)), struck=26.9)
+        self.assertFalse(self.struck(*((t, [], None) for t in self.every(28.375, 29.2)), struck=26.9))
+
     def test_a_blow_struck_during_the_flash_counts(self):
         """头一刀没打倒，刀光盖住星的时候又挥了一刀，它倒了：锁一直在它身上，第二刀也是锁着打的。"""
         self.begin(names=None)
@@ -4970,12 +5872,12 @@ class StarTests(unittest.TestCase):
 
     def test_no_counter_before_it_has_been_looked_at(self):
         """锁着的那只名牌还没看过：预警来了只躲，不反制，反制一样会打到它。看过了照旧反制。"""
-        for text, seed, want in ((None, 1, "dodge"), ("嘟噜", 0, "counter")):
-            port = Desk(lambda t: (dict(foes=(), star=(960, 640), tags=(((960, 480), text),) if text else (), in_battle=True, alerts=(Alert("黄", 105.5),) if 5.5 <= t < 6.2 else ()), True))
-            one = play.Play(port, *play.careful(), seed=seed, lookout=quiet(), reader=Eyes(), names=heads.Names(("嘟噜",), ("嘟噜",), anyone=True))
+        for text, at, want in ((None, 4.6, "dodge"), ("嘟噜", 4.6, "counter"), ("嘟噜", 5.5, "dodge")):          # 最后一种：正打着的那一阵刚过，要走近了。反制会跟着那一刀一起作废，得改成躲，以前两样都没按
+            port = Desk(lambda t: (dict(foes=(), star=(960, 640), tags=(((960, 480), text),) if text else (), in_battle=True, alerts=(Alert("黄", 100. + at),) if at <= t < at + .7 else ()), True))
+            one = play.Play(port, *play.careful(), seed=0, lookout=quiet(), reader=Eyes(), names=heads.Names(("嘟噜",), ("嘟噜",), anyone=True))
             while port.t < 108. and one.end is None:
                 one.strike(.1)
-            with self.subTest(text=text):
+            with self.subTest(text=text, at=at):
                 self.assertEqual([want], [name for _, name in port.pressed("counter", "dodge")])
 
     def test_in_a_mixed_place_nobody_is_struck_unlocked(self):
@@ -5118,8 +6020,8 @@ class StarTests(unittest.TestCase):
                 self.looks(*((t, [bar(10)], None) for t in self.every(13.625, 25.)), struck=10.05)
                 self.assertEqual(1, self.one.lofty)
 
-    def test_leaves_as_soon_as_the_count_is_full(self):
-        """14:11 那趟第 4 场的真记录：393.3 秒数成倒了两只，其实那颗星还在天上飘，两秒半以后改回一只；398 秒才真的倒完。刷新点有几个就倒了几只、眼前真的空了半秒，才马上走。"""
+    def test_looks_around_as_soon_as_the_count_is_full(self):
+        """14:11 那趟第 4 场的真记录：393.3 秒数成倒了两只，其实那颗星还在天上飘，两秒半以后改回一只；398 秒才真的倒完。刷新点有几个就倒了几只、眼前真的空了半秒，就马上转一圈看旁边，不等那一秒多；也不当场收场。"""
         rows = [(393.3, (920, 262)), (393.43, None), (393.62, (922, 180)), (393.74, (915, 162)), (393.81, (915, 162))]
         for exact in (True, False):
             self.begin(names=("小夜蝠",), alone=True, count=2, exact=exact)
@@ -5134,7 +6036,7 @@ class StarTests(unittest.TestCase):
             self.one.heads.take(frame, 498.6, self.one.reader)
             self.one._think(play.Shot(frame, 498.6, True), False, True)
             with self.subTest(exact=exact):
-                self.assertEqual("won" if exact else None, self.one.end and self.one.end.why)
+                self.assertEqual((None, exact), (self.one.end, bool(self.one.port.turned)))
 
     def butterfly(self, badge=None, **more):
         """只有一只幻蝶的地方，资料里它本来就是精英，附近的别种属性都不一样。badge：血条上的圆标认成什么。返回 (画一条它的血条, 画一块它的名牌)。"""

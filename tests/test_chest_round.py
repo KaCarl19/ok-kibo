@@ -404,6 +404,75 @@ class LookTests(VisitCase):
         world.rings = rings
         self.untouched(world, "算不准", riding=True)
 
+    def half_turn(self, sure, *looks):
+        """转两回，各看到偏多少（右, 前, 深浅差几米；None 是没看见），box 在 (0.8, -1.0)、7 米高。返回下不下去。"""
+        looks, one = iter(looks), NS(x=1000, y=1000, height=0.)
+        port = Mock(yaw=lambda: 0., height=lambda: 7., offers=lambda: [])
+        turned = []
+        port.turn = turned.append
+
+        def seen(*_):
+            off = next(looks)
+            if off is None:
+                return None
+            right, ahead = chest_hands._turned(.8, -1., sum(turned))
+            return right + off[0], ahead + off[1], 7. + off[2]
+        with patch.object(chest_hands, "_again", seen), patch.object(chest_hands, "_close", lambda *a: False):
+            try:
+                chest_hands._half_turn(port, None, one, (.8, -1.), (0., 0.), (1000, 1000), (), .5, sure)
+            except chest_hands.Miss:
+                return False
+        return True
+
+    def test_a_wing_does_not_overturn_a_checked_height(self):
+        """102107（2026-12-24 实机）：从 17.7 米一路看着降到 6.6 米，转过去两眼假光圈，偏 (1.6, 2.0) 和 (2.0, 1.5) 米，就说高度算不准，白飞一趟。
+        高度算错，差只落在一个方向上：转 180 度是前后，300 度是斜着的。没有两头对过的，一眼对不上就不下。"""
+        wings = (1.6, 2., .8), (2., 1.5, -.3)
+        tall = lambda much: ((0., 2. * much, 0.), (-.87 * much, .5 * much, 0.))
+        for sure, looks, down in ((chest_hands.TWICE, wings, True), (True, wings, False), (False, wings, False),
+                                  (chest_hands.TWICE, tall(2.), False), (chest_hands.TWICE, tall(-2.), False),
+                                  (chest_hands.TWICE, (None, tall(2.)[1]), False), (chest_hands.TWICE, (None, wings[1]), True),
+                                  (chest_hands.TWICE, (wings[0], tall(2.)[1]), False),
+                                  (chest_hands.TWICE, (None, None), True), (True, (None, None), True), (False, (None, None), False)):
+            with self.subTest(sure=sure, looks=looks):
+                self.assertEqual(down, self.half_turn(sure, *looks))
+
+    def test_how_deep_it_looks_matters_less_right_on_the_spot(self):
+        """102107 头一回：转到背后就在原处，深浅差了 2.7 米，当成认错了扔掉，白飞一趟。位置差不到 1 米的才放宽，到 3 米为止。"""
+        for off, down in (((-.1, .5, -2.7), True), ((.1, .5, -3.5), False), ((0., 1.3, -2.7), False)):
+            with self.subTest(off=off):
+                self.assertEqual(down, self.half_turn(False, off, None))
+
+    def test_only_both_ends_of_a_straight_way_down_count_as_checked(self):
+        """只看见最后一眼的、对过以后又往前挪过的，不算两头对过。"""
+        said, real = [], chest_hands._half_turn
+        with patch.object(chest_hands, "_half_turn", lambda *a: (said.append(a[-1]), real(*a))[1]):
+            for seed in range(12):
+                world = World(seed)
+                moves, ring, forward, look = [], world.rings, world.forward, []
+                world.forward = lambda seconds: (moves.append(world.z), forward(seconds))[1]
+                world.rings = lambda: (look.append(world.z) if (got := ring()) else None, got)[1]
+                try:
+                    visit(world)
+                except chest_hands.Miss:
+                    pass
+                if said and said[-1] == chest_hands.TWICE:
+                    since = [z for z in look if not moves or z <= min(moves) + .01]
+                    self.assertGreaterEqual(max(since) - TOP - 7., 0.)
+        self.assertIn(chest_hands.TWICE, said)
+        self.assertIn(True, said)
+        said.clear()
+        with patch.object(chest_hands, "_half_turn", lambda *a: (said.append(a[-1]), real(*a))[1]):
+            for seed in range(12):
+                world = World(seed)
+                world.rings = lambda world=world, ring=world.rings: ring() if world.z - TOP > 8.5 else ()
+                try:
+                    visit(world)
+                except chest_hands.Miss:
+                    pass
+        self.assertTrue(said)
+        self.assertNotIn(chest_hands.TWICE, said, "最后几眼被翅膀盖着的，位置是照推的力气估的")
+
     def test_nothing_after_the_half_turn_only_counts_when_the_height_was_checked(self):
         """转过去全被翅膀盖着：降的时候高度两头对过的照下，没对过的不下。"""
         def after(sure):
@@ -497,6 +566,67 @@ class PressTests(VisitCase):
         for more in (dict(enemy=True), dict(enemy=None), dict(outdoors=False)):
             self.untouched(World(3, **more), state=FAILED, riding=False)
             self.untouched(World(3, rows=("灌木", BOX), **more), state=FAILED)              # 采花草也是按 F
+
+    def test_guards_are_beaten_before_the_press(self):
+        """旁边有普通奇波追着打：打掉了再认、再按，只按一下。落地就被打的、正要按才被打的都一样。"""
+        for late in (False, True):
+            world, beaten = World(3, enemy=not late), []
+
+            def clear(world=world, beaten=beaten):
+                if not world.enemy:
+                    return False
+                beaten.append(world.t)
+                world.enemy = False
+                return True
+            world.clear = clear
+            if late:
+                real, asked = world.foes, []
+                world.foes = lambda real=real, asked=asked, world=world: (asked or (asked.append(1), setattr(world, "enemy", True)), real())[1]
+            self.assertEqual(OPENED, visit(world))
+            self.assertEqual((1, [BOX]), (len(beaten), world.pressed), late)
+
+    def test_what_cannot_be_beaten_is_left_unpressed(self):
+        from src.tasks.clear_hands import BESET, Beset
+        world = World(3, enemy=True, clear=Mock(side_effect=Beset(BESET)))
+        with self.assertRaises(Beset) as got:
+            visit(world)
+        self.assertEqual((FAILED, False, []), (got.exception.state, got.exception.again, world.pressed))
+
+    def test_beaten_but_out_of_reach_flies_over_again(self):
+        world = World(3)
+        world.clear = lambda: setattr(world, "chest", False) or True          # 打完离得远了，右边没有「宝箱」那一行
+        miss = self.miss(world)
+        self.assertEqual((egg_pick.STRAYED, FAILED, True, True), (str(miss), miss.state, miss.again, miss.extra))
+
+    def test_after_the_press_nothing_is_fought(self):
+        """按过一下、没反应，这时候冒出血条：可能是宝箱怪，不打，也不再按。"""
+        with patch.object(chest_hands, "result", lambda *a: None):
+            world = World(3)
+            world.answers = {1: lambda: setattr(world, "enemy", True)}
+            fights = []
+            world.clear = lambda: bool(world.pressed) and fights.append(1) or False
+            miss = self.miss(world)
+        self.assertEqual(([BOX], [], FAILED), (world.pressed, fights, miss.state))
+
+    def test_the_press_is_remembered_before_anything_can_cut_in(self):
+        """按下去以后马上被暂停、取不到画面：也要记得按过，再来一回时冒出来的血条可能是宝箱怪。没真按下去的、采花草的不算。"""
+        world = World(3)
+        world.answers = {1: lambda: setattr(world, "sleep", Mock(side_effect=work.Halted("你按了暂停")))}
+        with self.assertRaises(work.Halted):
+            visit(world)
+        self.assertEqual(([BOX], True), (world.pressed, world.tapped))
+        world = World(3, rows=("灌木", BOX))
+        world.answers = {1: lambda: setattr(world, "sleep", Mock(side_effect=work.Halted("你按了暂停")))}
+        with self.assertRaises(work.Halted):
+            visit(world)
+        self.assertFalse(getattr(world, "tapped", False))
+        world = World(3, press=lambda key, same=None: LATE)
+        self.miss(world)
+        self.assertFalse(getattr(world, "tapped", False))
+        world = World(3, press=Mock(side_effect=work.Halted("你按了暂停")))
+        with self.assertRaises(work.Halted):
+            visit(world)
+        self.assertFalse(getattr(world, "tapped", False), "还没发键就被暂停，这一箱没按过")
 
     def test_a_screen_nobody_recognises_is_fine_with_the_map_and_the_row_in_sight(self):
         self.assertEqual(OPENED, visit(World(3, outdoors=False, beside_it=True)))
@@ -668,7 +798,9 @@ class PauseTests(VisitCase):
             if stopped or where is None or not where(world):
                 return
             stopped.append(world.t)
-            if kind == "软件":                                      # 旧界面运行栏的暂停：停的是整个软件，卡在取画面里，继续了才往下走
+            if kind == "切走":                                      # 自己的桌面：走开又回来了，跑图那边记了一回
+                task._aways = vars(task).get("_aways", 0) + 1
+            elif kind == "软件":                                      # 旧界面运行栏的暂停：停的是整个软件，卡在取画面里，继续了才往下走
                 task._executor.pause()
                 task._executor.start()
             else:                                                   # 首页的暂停：只停任务
@@ -712,7 +844,7 @@ class PauseTests(VisitCase):
         self.assertEqual(("", [BOX]), (self.why, world.pressed))
 
     def test_paused_after_lining_up_it_does_not_get_off(self):
-        for kind in ("软件", "任务"):
+        for kind in ("软件", "任务", "切走"):
             for nth in range(3):
                 turns = []
 
@@ -748,6 +880,16 @@ class PauseTests(VisitCase):
             ChestHands(task, Mock(), Mock(), "xysg", Eyes()).sleep(2.)
         self.assertEqual(3, len(naps))
         self.assertLessEqual(max(naps), .1001)
+
+
+class BarredTests(unittest.TestCase):
+    def test_either_desktop_will_do(self):
+        for child in (object(), None):
+            task = NS(_child=child, chest_only=None)
+            with self.subTest(child=child), patch.object(chest_hands, "eyes", lambda: object()), patch.object(chest_book, "READY", True), patch.object(consent, "given", return_value=True) as given:
+                self.assertEqual("", chest_hands.barred(task))
+                given.return_value = False
+                self.assertIn("点头", chest_hands.barred(task))
 
 
 class NotYetTests(unittest.TestCase):
@@ -1006,6 +1148,24 @@ class RoundTests(unittest.TestCase):
         self.assertIn("捡宝箱：第 2/3 处，开了", self.said())
         self.assertIn("捡宝箱：第 3/3 处，今天没有", self.said())
 
+    def test_pressed_once_is_known_the_next_time_round(self):
+        """按完 F 就被暂停的，继续以后这一处重来，手上要还记得按过；没开成、补的那一圈也一样。真开到了的不记。"""
+        self.spots, seen, visit = self.spots[:1], [], self.visit
+
+        def pressing(port, eyes, one, *rest):
+            seen.append(port.tapped)
+            port.tapped |= one.id == 1
+            return visit(port, eyes, one, *rest)
+        self.visit = pressing
+        self.results = {1: [work.Halted("你按了暂停"), chest_hands.Miss("旁边在打架，或者看不清，没有按", FAILED), chest_hands.Miss("旁边在打架，或者看不清，没有按", FAILED), OPENED]}
+        self.go()
+        self.assertEqual([False, True, True, True], seen)
+        self.assertEqual({}, self.task._chest_pressed)
+        self.spots, self.results = [spot(1), spot(2, 1200.)], {1: [MIMIC]}          # 后面还有一处：坐骑带着走开，不用另外传送
+        chest_book.FILE.unlink(missing_ok=True)
+        self.go()
+        self.assertEqual([("xysg", 1)], [*self.task._chest_pressed], "过了凌晨 4 点，账上没有了也还记得")
+
     def test_those_out_of_reach_are_counted(self):
         self.spots.append(spot(4, 1300., closed="在山洞里"))
         self.go()
@@ -1182,6 +1342,19 @@ class RoundTests(unittest.TestCase):
             return next(says)
         with patch.object(chest_hands, "visit", self.visit):
             chest_hands.trip(self.task, ["xysg"], self.nav, lambda: self.here, fly)
+        self.assertEqual(({}, {1: NONE}), (self.states(early), self.states()), "传送走再来的那回已经是新的一天")
+
+    def test_both_flights_failed_and_four_passed_meanwhile(self):
+        """没飞到的照出发的那一刻算：第二回 4 点以前出发、4 点以后才说没飞到，记在前一天。"""
+        self.spots, times = self.spots[:1], iter(["2026-12-24 03:59", "2026-12-24 04:01"])
+        early = self.clock = at("2026-12-24 03:58")
+        says = iter([(False, "补飞受阻"), (False, "补飞受阻"), (True, "已到达")])
+
+        def fly(region, point, label, direct):
+            self.clock = at(next(times, "2026-12-24 04:05"))
+            return next(says)
+        with patch.object(chest_hands, "visit", self.visit):
+            chest_hands.trip(self.task, ["xysg"], self.nav, lambda: self.here, fly)
         self.assertEqual(({1: UNSURE}, {1: NONE}), (self.states(early), self.states()))
 
     def test_four_strikes_on_the_very_last_one(self):
@@ -1207,7 +1380,7 @@ class RoundTests(unittest.TestCase):
         self.closed.side_effect = lambda ground, one, *a: chest_pick.NO_FOOT if one.id == 2 else ""
         self.past_four(3)
         self.go()
-        self.assertEqual([2, 4], sorted(id for id, state, _ in self.rows() if not state))
+        self.assertEqual([2], sorted(id for id, state, _ in self.rows() if not state))
 
     def test_only_starts_over_once(self):
         days = iter(range(1, 60))
@@ -1290,6 +1463,16 @@ class RoundTests(unittest.TestCase):
         self.assertEqual(["上一处", None], stood)
         self.assertFalse(vars(self.task).get("_backfill_relocate"))
 
+    def test_switching_away_goes_back_to_the_same_place(self):
+        """自己的桌面：他切走了，等他回来，这一处从头来，不占回数，整趟不停。按过 F 的记号还在。"""
+        self.task._require_front = Mock()
+        self.results = {1: [work.Away(work.AWAY)] * 4 + [OPENED], 2: [work.Halted("按到一半，" + work.AWAY + "。"), NONE]}
+        self.before = lambda one: vars(self.task).setdefault("_chest_pressed", {}).setdefault(("xysg", one.id), (one.x, one.y, 1e12)) if one.id == 2 else None
+        self.assertEqual("", self.go())
+        self.assertEqual([1, 1, 1, 1, 1, 2, 2, 3], self.visited())
+        self.assertEqual(({1: OPENED, 2: NONE, 3: NONE}, 5), (self.states(), self.task._require_front.call_count))
+        self.assertIn(("xysg", 2), self.task._chest_pressed)
+
     def test_another_halt_ends_the_trip_with_its_own_words(self):
         self.results = {1: [work.Halted("游戏不在后台桌面的最前面了，已经停手。")]}
         self.assertEqual("游戏不在后台桌面的最前面了，已经停手。", self.go())
@@ -1305,7 +1488,24 @@ class RoundTests(unittest.TestCase):
         self.fly_says = False, "补飞受阻"
         self.go()
         self.assertEqual({1: UNSURE, 2: UNSURE, 3: UNSURE}, self.states())
-        self.assertEqual(6, len(self.flown))
+        self.assertEqual(9, len(self.flown), "每处传送走再来一回；一圈完了各再去一回，那回不再多试")
+
+    def test_not_getting_there_is_tried_once_more_by_teleport(self):
+        """2026-12-24 实机：上一处刚开完，窄地方召不出坐骑、半路卡住，一口气漏了三处。传送走再来，不占看两回的名额，也不把旁边那一处连累掉。飞不进去的不重来。"""
+        for why, flights in (("此处无法上坐骑", 3), ("在空气墙围住的地方里，飞不进去", 1), ("边界或禁飞区限制", 1)):
+            chest_book.FILE.unlink(missing_ok=True)
+            self.spots, self.results, self.task._backfill_relocate, trips = self.spots[:1], {1: [chest_hands.Miss("高度不可信"), NONE]}, False, []
+
+            def fly(region, point, label, direct):
+                trips.append((vars(self.task).pop("_backfill_relocate", False), list(self.task._backfill_blocked)))
+                if len(trips) == 1:
+                    self.task._backfill_blocked.append((region, (point.x, point.y)))
+                    return False, why
+                return True, "已到达"
+            with self.subTest(why), patch.object(chest_hands, "visit", self.visit), patch.object(chest_hands, "_due", lambda task, region, tried, more, again, real=chest_hands._due: () if tried else real(task, region, tried, more, again)):
+                chest_hands.trip(self.task, ["xysg"], self.nav, lambda: self.here, fly)
+                self.assertEqual([(False, []), (True, []), (True, [])][:flights], trips)
+                self.assertEqual({1: NONE if flights > 1 else UNSURE}, self.states())
 
     def test_no_foothold_on_this_machine_means_not_going(self):
         self.closed.side_effect = lambda ground, one, *a: chest_pick.NO_FOOT if one.id == 2 else ""
@@ -1313,12 +1513,21 @@ class RoundTests(unittest.TestCase):
         self.assertEqual([1, 3], self.visited())
         self.assertIn((2, "", chest_pick.NO_FOOT), self.rows())
 
-    def test_a_mimic_with_no_way_out_is_left_alone(self):
+    def test_a_mimic_with_no_way_out_is_left_by_teleport(self):
+        """旁边没有路跑的也去看：真是宝箱怪，就不去骑了，直接开大地图传送走（打着的时候也传得走，2026-12-24 实机）。"""
         self.spots = [spot(1), spot(2, 1200., kind=MAYBE, flee=False), spot(3, 1300., kind=MAYBE), spot(4, 1400., kind=MIMIC_ONLY)]
         self.ways.side_effect = lambda ground, one, *a: () if one.id == 3 else (90.,)
         self.go()
-        self.assertEqual([1], self.visited(), "随包写着没有路跑的、照这台电脑的地形算没有路跑的，都不去")
-        self.assertEqual({(2, "", chest_hands.NO_WAY), (3, "", chest_hands.NO_WAY)}, {row for row in self.rows() if row[0] in (2, 3)})
+        self.assertEqual([1, 2, 3], self.visited(), "稳是宝箱怪的才不去")
+        for ways, away in (((), True), ((90.,), False)):
+            chest_book.FILE.unlink(missing_ok=True)
+            self.spots, self.results, self.task._backfill_relocate, trips = [spot(1, kind=MAYBE), spot(2, 1300.)], {1: [MIMIC]}, False, []
+            self.ways.side_effect = lambda ground, one, *a: ways
+            self.before = lambda one: trips.append((one.id, vars(self.task).pop("_backfill_relocate", False)))
+            self.here.x, self.here.y = self.spots[0].x, self.spots[0].y
+            with self.subTest(ways=ways):
+                self.go()
+                self.assertEqual([(1, False), (2, away)], trips[:2])
 
     def test_hitting_and_catching_are_not_written_yet(self):
         for name in ("打掉", "抓", "乱写的", None):

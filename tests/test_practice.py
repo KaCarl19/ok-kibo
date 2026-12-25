@@ -28,6 +28,17 @@ from tools import practice_ai as x
 ROOT = Path(__file__).resolve().parents[1]
 
 
+ASKS = patch("src.kibo.hunt_loop.KEPT_PROVEN", False)          # 一千多句写好的答话、考过的世界，都是照「先问要不要调高」那时候的软件写的
+
+
+def setUpModule():
+    ASKS.start()
+
+
+def tearDownModule():
+    ASKS.stop()
+
+
 class Case(unittest.TestCase):
     """小地图全组共用一份，没有哪条会改它；世界各开各的。"""
     land = None
@@ -337,6 +348,21 @@ class WorldTests(Case):
         world.finish()
         self.assertEqual({nest.id for nest in self.land.nests["xysg"][:2]}, set(world.eggs))
         self.assertRegex(world.job().result, "^捡蛋结束：新芽山谷，用时")
+
+    @patch("src.kibo.hunt_loop.KEPT_PROVEN", True)
+    def test_hunting_goes_up_by_itself(self):
+        """实机看清调高以后它还在（2026-12-25）：不再问要不要调，直接调到最高，再叫用户来抓。"""
+        spot = next(one for one in self.land.clusters["xysg"] if p.COMMON in [name for name, *_ in one.heads])
+        world = self.world(specials=[], nodded={"hunt_species"}, tiers={"xysg": 3, "fls": 3})
+        world.beside(spot, 20)
+        channel = world.channel()
+        channel.call("hunt_species", {"name": p.COMMON})
+        world.finish()
+        channel.call("hunt_answer", {"answer": "直接刷"})
+        world.put(p.COMMON, "闪光", spot, since=240)
+        world.finish()
+        self.assertRegex(channel.call("get_state").text, "在等用户回话：能回的是「抓到了」「没抓到」「先不管它」")
+        self.assertEqual(3, world.tiers["xysg"])
 
     def test_hunting_asks_like_the_real_one(self):
         """流程是真的：今天没扫过图先问一句；特殊的一出现就停手，再问要不要先调高。问着的时候等多久都一样。"""

@@ -13,6 +13,7 @@ from dataclasses import fields
 from functools import lru_cache
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import cv2
 import numpy as np
@@ -244,11 +245,14 @@ class Screen:
         cv2.circle(self.img, (round(x), round(y)), 6, (255, 255, 255), -1, cv2.LINE_AA)
         return self
 
-    def lock(self, x, y, body=(235, 235, 235)):
-        """锁上以后身上那颗星，照实机的大小画：四条细长的臂越往外越淡，斜着四条短的，底下一块半透明的红。body 是身子的颜色，占一大块。"""
+    FADES = (27, .06), (24, .1), (21, .15), (18, .35)          # 真的红晕是越往外越淡
+
+    def lock(self, x, y, body=(235, 235, 235), wide=62, glow=((27, .45),)):
+        """锁上以后身上那颗星，照实机的大小画：四条细长的臂越往外越淡，斜着四条短的，底下一块半透明的红。body 是身子的颜色，占一大块，wide 是它的半径；glow 是一圈圈红晕：(半径, 多浓)。"""
         if body is not None:
-            self.disc(x, y, 62, body)
-        self.disc(x, y, 27, (70, 40, 215), .45)
+            self.disc(x, y, wide, body)
+        for r, alpha in glow:
+            self.disc(x, y, r, (70, 40, 215), alpha)
 
         def rays(first, long):
             return lambda p, a, b: [cv2.line(p, (x - a, y - b), (round(x - a + long * math.sin(t)), round(y - b - long * math.cos(t))), (255, 255, 255), 1, cv2.LINE_AA)
@@ -259,7 +263,7 @@ class Screen:
 
     def tag(self, x, y, level="Lv.9", name="■■", size=1., faint=1.):
         """没招惹过的奇波头上的名牌：半透明的深色底，白字，右边一个蓝圈套一张白卡，下面是名字。x、y 是「Lv.」的左上角。faint 是淡到几成。"""
-        font, small = (ImageFont.truetype("arial.ttf", round(n * size)) for n in (13.6, 11.5))
+        font, small = (ImageFont.truetype(face, round(n * size)) for face, n in (("arial.ttf", 13.6), ("msyh.ttc" if max(name, default="") >= "一" else "arial.ttf", 11.5)))
         wide = round((10 * len(level) - 7) * size)
         self.bar(x - 5 * size, x + wide + 22 * size, y - 2 * size, y + 15 * size, (40, 38, 42), .62 * faint)
         before = self.img.copy() if faint < 1 else None
@@ -274,6 +278,15 @@ class Screen:
         if before is not None:
             self.img = cv2.addWeighted(self.img, faint, before, 1 - faint, 0)
         return self
+
+    def sliver(self, x, y, wide, hp=3., elite=False):
+        """只剩一丝血的血条，照 1080p 真图画：一条灰槽，上半边亮、下半边暗，最左边一点红；左上两个圆标，后面写着「Lv.31」。elite：精英的长，圆标、字比起来小一截。"""
+        size = wide / (9.8 if elite else 7.4)
+        self.bar(x, x + wide, y, y + 3, (205, 208, 206), .68).bar(x, x + wide, y + 3, y + 6, (30, 30, 30), .35)
+        self.bar(x, x + wide * hp / 100, y, y + 5, (90, 90, 250))
+        self.badge(x + .47 * size, y - 1.1 * size, size / 2, 9).badge(x + 1.73 * size, y - 1.1 * size, size / 2, 2)
+        letters = wide / (165 if elite else 125)
+        return self.tag(x + .36 * wide, y - 22.5 * letters, "Lv.31", name="", size=letters)
 
     def marks(self, *orbs):
         """血条上方的印记：一颗小球是 1 枚；大球带 V 是 5 枚，占两格，排在最左边。整排以 988 居中。每颗外面有一圈同色的光晕。"""
@@ -725,6 +738,51 @@ class Locked(Case):
                     self.assertIsNotNone(star)
                     self.assertLessEqual(math.dist(star, (1082, 418)), 3)
 
+    def test_a_small_blue_body_on_the_sand(self):
+        """水灵仔一系：身子蓝，把红晕压没了；身子又小，最外那一圈落在沙地上，沙地自己偏红。12-25 一趟里过半认不出来，又按一下锁定，等于自己解开。没有红晕的白十字不算。"""
+        flat = lambda back: Screen(back=back).menu().team().skills()
+        for size in (1920, 2560):
+            for wide in (28, 36):
+                star = self.star(flat((110, 150, 190)).lock(1082, 418, (235, 185, 70), wide, Screen.FADES), size)
+                with self.subTest(size=size, wide=wide):
+                    self.assertIsNotNone(star)
+                    self.assertLessEqual(math.dist(star, (1082, 418)), 3)
+        self.assertIsNone(self.star(flat((110, 150, 190)).lock(1082, 418, (235, 185, 70), 28, ())))
+        self.assertIsNone(self.star(flat((120, 150, 175)).lock(1082, 418, None, glow=())))
+
+    def test_the_last_bit_of_health_is_still_a_bar(self):
+        """血剩百分之三，红的短得认不出血条，只剩一条灰槽。锁着它的时候算一条血条：以前只看得到星，SPECIAL 永远攒不够眼数，站在跟前二十几秒一刀不挥（12-25 08:41 那趟第 2 场）。"""
+        flat = lambda: Screen(back=(90, 110, 100)).menu().team().skills()
+        for size in (1920, 2560):
+            for wide in (118, 140):
+                got = hud.look(flat().sliver(820, 420, wide).lock(820 + wide // 2, 520, (60, 70, 110)).at(size))
+                with self.subTest(size=size, wide=wide):
+                    self.assertIsNone(got.star, "星算给这条血条了")
+                    one, = got.foes
+                    self.assertEqual(("小怪", True), (one.kind, one.locked))
+                    self.assertTrue(0 < one.hp.value <= 8 and one.hp.sure >= hud.TRUST, one.hp)
+                    self.assertLessEqual(max(abs(one.box[0] - 820), abs(one.box[2] - 820 - wide)), 5, one.box)
+                    self.assertLessEqual(abs(one.box[1] - 420), 3)
+
+    def test_the_empty_bar_of_an_elite_is_not_called_a_small_one(self):
+        """精英只剩一丝血：报成小怪，单子外的就会当成要打的。照字的大小看得出槽长出一截，不报，星照旧单独报。"""
+        for wide in (140, 165, 185):
+            got = hud.look(Screen(back=(90, 110, 100)).menu().team().skills().sliver(820, 420, wide, elite=True).lock(820 + wide // 2, 520, (60, 70, 110)).img)
+            with self.subTest(wide=wide):
+                self.assertEqual([], [foe for foe in got.foes or () if foe.locked])
+                self.assertIsNotNone(got.star)
+
+    def test_what_only_looks_like_an_empty_bar(self):
+        """没锁着谁的不认；真名牌后面正好横着一根长木头的不认；槽上面没写着「Lv.」的不认；星不在它底下的不认。"""
+        flat = lambda: Screen(back=(90, 110, 100)).menu().team().skills()
+        plank = lambda screen, x0, x1: screen.bar(x0, x1, 419, 425, (205, 208, 206), .7)
+        for name, screen, star in (("没有星", flat().sliver(820, 420, 140), None), ("长木头", plank(flat().tag(844, 396, name="嘟噜"), 700, 1100).lock(872, 520), (872, 520)),
+                                   ("没有字", plank(flat(), 820, 960).lock(890, 520), (890, 520)), ("星在旁边", flat().sliver(820, 420, 140).lock(1010, 520, (60, 70, 110)), (1010, 520))):
+            got = hud.look(screen.img)
+            with self.subTest(name):
+                self.assertEqual([], [foe for foe in got.foes or () if foe.locked])
+                self.assertTrue(got.star is None if star is None else math.dist(got.star, star) <= 3, got.star)
+
     def test_other_white_things_are_not_the_lock(self):
         """采集物的白闪光、伤害数字、白花、左边的任务图标，还有「BATTLE」那一大颗。"""
         screen = world(35)
@@ -779,12 +837,13 @@ class Tags(Case):
 
     def test_found_where_it_is(self):
         for size in (1920, 2560):
-            for x, y, big in ((1014, 335, 1.), (760, 437, .9), (1618, 411, 1.1), (300, 620, 1.)):
+            for x, y, big in ((1014, 335, 1.), (760, 437, .9), (1618, 411, 1.1), (300, 620, 1.),
+                              (1000, 400, 1.35), (700, 300, 1.6), (1200, 500, 1.9), (900, 200, 2.3), (1100, 560, 2.8)):          # 后五块是贴近的：12-25 以前一块都认不出来
                 got = hud.tags(world(36).tag(x, y, size=big).at(size))
-                with self.subTest(size=size, x=x):
+                with self.subTest(size=size, x=x, big=big):
                     self.assertEqual(1, len(got))
-                    self.assertLessEqual(math.dist((got[0].x, got[0].y), (x, y)), 4)
-                    self.assertAlmostEqual(big, got[0].size, delta=.15)
+                    self.assertLessEqual(math.dist((got[0].x, got[0].y), (x, y)), 4 * max(1., big))
+                    self.assertAlmostEqual(big, got[0].size, delta=.15 * max(1., big))
 
     def test_the_level_above_a_health_bar_is_not_one(self):
         """血条上面也写着「Lv.9」，远一点的字和名牌一样大：当成名牌，就凭空多出来一只叫不出名字的。"""
@@ -794,6 +853,50 @@ class Tags(Case):
         self.assertEqual(1, len(hud.plates(world(36, True).tag(844, 350).enemy(820, 420, wide=120).img)), "隔得开的是站在后面那只的")
         self.assertEqual(1, len(hud.plates(world(36, True).enemy(820, 420, wide=170).tag(858, 384).img)), "这么宽的血条，上面的字比名牌大得多：这块就是名牌")
         self.assertIsNone(hud.plates(None))
+
+    def test_the_big_letters_above_a_wide_bar_are_not_a_plate(self):
+        """贴近的血条宽两百多点，上面的「Lv.31」也放大了：血还多的靠旁边那条血条认，只剩一丝血、血条认不出来的靠下面那条槽。一样大的真名牌，名字五个字的，还在。"""
+        for wide in (200, 240):
+            for hp in (60, 10, 1):
+                img = world(36, True).enemy(820, 420, wide=wide, hp=hp).tag(820 + .2 * wide, 420 - .2 * wide, "Lv.31", name="", size=wide / 125).img
+                with self.subTest(wide=wide, hp=hp):
+                    self.assertTrue(hud.tags(img), "字要认得出来，才说明是去掉的")
+                    self.assertEqual((), hud.plates(img))
+        for size in (1.35, 1.6, 1.9, 2.3, 2.8):
+            with self.subTest(size=size):
+                self.assertEqual(1, len(hud.plates(world(36, True).tag(844, 396, name="秋日守望者", size=size).img)))
+
+    def test_special_is_looked_for_before_a_plate_is_thrown_away(self):
+        """名字长的特殊奇波（前面多「异色」两个字），那行字也会占得像一条槽：写着 SPECIAL 的一律留下，不然没人看它。看着像槽的、旁边真有一条血条的，都一样。"""
+        for size in (1.35, 1.6, 2.3):
+            img = world(36, True).tag(844, 396, name="异色蓝羽西格尼", size=size).special(844 - 6 * size, 396 - 21 * size, 65 * size).img
+            with self.subTest(size=size):
+                self.assertEqual(1, len(hud.plates(img)))
+        for hp in (60, 1):
+            screen = world(36, True).enemy(820, 420, wide=200, hp=hp).tag(860, 380, "Lv.31", name="", size=1.6)
+            with self.subTest(hp=hp):
+                self.assertEqual((), hud.plates(screen.img))
+                self.assertEqual(1, len(hud.plates(screen.special(860 - 9.6, 380 - 33.6, 104).img)))
+
+    def test_the_letters_over_the_last_bit_of_health(self):
+        """锁着的那只只剩一条灰槽，上面的「Lv.31」和名牌一样大：不是又来了一块叫不出名字的名牌。没锁着的说不准，留着去锁它；写着 SPECIAL 的一律留下。"""
+        screen = Screen(back=(90, 110, 100)).menu().team().skills().sliver(820, 420, 140)
+        self.assertEqual(1, len(hud.plates(screen.img)))
+        self.assertEqual((), hud.plates(screen.lock(890, 520, (60, 70, 110)).img))
+        size, x, y = 140 / 125, 820 + .36 * 140, 420 - .18 * 140
+        self.assertEqual(1, len(hud.plates(screen.special(x - 6 * size, y - 21 * size, 65 * size).img)))
+
+    def test_like_a_bar_but_the_line_cannot_be_seen(self):
+        """像有一条槽，写 SPECIAL 的那一行又压在右上角图标底下：留着，算没看清的名牌，不能悄悄丢了没人知道。旁边真认出了血条的照去，血条自己会看。"""
+        for y, hp, kept in ((125, 1, 1), (125, 60, 0), (300, 1, 0)):
+            img = world(36, True).enemy(1360, y + 40, wide=200, hp=hp).img
+            with self.subTest(y=y, hp=hp), patch.object(hud, "tags", lambda frame, y=y: (hud.Tag(1400., float(y), 1.6, .9),)):
+                self.assertEqual(kept, len(hud.plates(img)))
+
+    def test_a_big_plate_over_a_small_bar_stays(self):
+        """贴近那只的大名牌，正好盖住远处一条小血条：不能当成那条血条上的字。"""
+        self.assertEqual((True, False, False, True, False), tuple(hud.fits_bar(hud.Tag(0., 0., size, .9), wide, kind) for size, wide, kind in (
+            (1.6, 200, "小怪"), (1., 200, "小怪"), (2.3, 90, "小怪"), (1.12, 200, "精英"), (1., 240, "精英"))))
 
     def test_two_that_overlap_are_two(self):
         got = hud.tags(world(36).tag(1014, 335).tag(1062, 337, "Lv.69").img)
@@ -849,13 +952,32 @@ class Specials(Case):
                     self.assertLess(math.dist(at, (x + wide / 2, y - .38 * wide)), .08 * wide)
 
     def test_seen_above_a_plate(self):
-        for x, y, big in ((1014, 335, 1.), (760, 437, .8), (300, 620, 1.12)):
+        for x, y, big in ((1014, 335, 1.), (760, 437, .8), (300, 620, 1.12), (900, 400, 1.45), (700, 420, 2.1), (1000, 450, 2.55), (800, 500, 2.8)):          # 后四块是贴近的，大小故意落在两档中间
             screen = world(36).tag(x, y, "Lv.72", size=big)
-            with self.subTest(x=x):
+            with self.subTest(x=x, big=big):
                 self.assertEqual([None], [hud.special(screen.img, tag) for tag in hud.tags(screen.img)])
                 img = screen.special(x - 6 * big, y - 21 * big, 65 * big).img
                 self.assertTrue(all(hud.special(img, tag) for tag in hud.tags(img)))
                 self.assertTrue(hud.tags(img))
+
+    def test_never_says_none_whatever_the_size(self):
+        """名牌多大只认成九档，真的大小常落在两档中间：写着 SPECIAL 的，认得出，或者说看不到，绝不能说没有；没写的说没有。"""
+        for seed, x, y in ((36, 900, 420), (12, 1100, 520)):
+            for step in range(17):
+                big = 1.2 + .11 * step
+                screen = world(seed).tag(x, y, "Lv.72", size=big)
+                with self.subTest(seed=seed, big=big):
+                    self.assertEqual([None], [hud.special(screen.img, tag) for tag in hud.tags(screen.img)])
+                    img = screen.special(x - 6 * big, y - 21 * big, 65 * big).img
+                    said = [hud.special(img, tag) for tag in hud.tags(img)]
+                    self.assertTrue(said and None not in said, said)
+
+    def test_a_line_under_the_icons_is_not_seen(self):
+        """贴近的大名牌，上面那一行压在右上角图标、队伍栏底下：说看不到，不说没有。挪开了的照说没有。"""
+        img = world(36, True).img
+        for x, y, size, said in ((1300, 130, 2.3, False), (1300, 130, 1., False), (1300, 180, 2.3, None), (1300, 140, 1., None), (1000, 130, 2.3, None), (1600, 300, 2.3, False), (1480, 300, 2.3, None)):
+            with self.subTest(x=x, y=y, size=size):
+                self.assertIs(said, hud.special(img, hud.Tag(float(x), float(y), size, .9)))
 
     def test_letters_and_colours_must_both_be_there(self):
         for glow, word in ((False, True), (True, False)):

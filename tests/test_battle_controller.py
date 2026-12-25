@@ -45,6 +45,26 @@ def team(*heroes, **policy):
     return Controller(heroes or (hero("甲"), hero("乙"), hero("丙")), po.change({"lag_ms": 200, **policy}))
 
 
+class MashTests(TestCase):
+    """连点：普攻还没收招也接着点。"""
+    def test_only_between_blows_and_only_when_there_is_nothing_else_to_cast(self):
+        for order, mash, says in (((), True, "attack"), ((), False, "wait"), (("skill",), True, "wait")):
+            c = Controller((hero(order=order),), po.change({"lag_ms": 200}))
+            c.pressed(ask(c, 10.), 10.2)
+            c.mash = mash
+            with self.subTest(order=order, mash=mash):
+                self.assertEqual(says, ask(c, 10.22).action)
+        c.doing, c.team = "counter", [hero(order=())]          # 上一下是反制：等它做完
+        self.assertEqual("wait", ask(c, 10.23).action)
+
+    def test_says_whether_the_game_takes_it(self):
+        """上一刀还早着，这一下游戏不理：不算又挥了一刀，也不往后推下一刀的时候。"""
+        c = Controller((hero(order=()),), po.change({"lag_ms": 200}))
+        blow = ask(c, 10.)
+        self.assertEqual([True, False, True], [c.pressed(blow, t) is not False for t in (10.2, 10.3, 10.4)])
+        self.assertEqual("attack", c.doing)
+
+
 class ReactTests(TestCase):
     """快循环。预警亮起 0.7 秒后挨打；反制按下后 0.5 秒内有效，完美闪避只认最后 0.3 秒。"""
     def respond(self, c, alert, seen=10., **change):

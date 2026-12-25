@@ -460,6 +460,9 @@ class DoorTests(unittest.TestCase):
                 self.assertNotIn(tool, agreed)
                 agreed.add(tool)
                 self.assertIn(tool, agreed)
+                self.assertEqual(tool == "pick_egg", actions.CLEARING in given, "捡蛋的卡片上写着会先打掉缠上来的")
+                given.discard(actions.CLEARING)
+                self.assertIn(tool, agreed, "少了这一条照样能捡，只是不还手")
                 for one in [*given]:
                     given.discard(one)
                     self.assertNotIn(tool, agreed, one)

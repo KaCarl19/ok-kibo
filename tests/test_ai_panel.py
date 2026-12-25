@@ -1438,13 +1438,15 @@ class DoorTests(Doors):
     def test_stop_while_a_hunt_closes_up(self):
         """反复打奇波正在收尾：这颗按钮写的是「停止」，点了不能当成马上放手，不然等级调不回去。外面的 AI 照样关在门外。"""
         self.open()
-        body = self.panel("gateway", 480, 900)
+        body, asked = self.panel("gateway", 480, 900), []
+        body.pressed.connect(lambda press: asked.append(press.do))
         with patch.object(self.a.actions, "stop_all") as stopped, patch.object(self.a.actions, "closing_hunt", return_value=True), \
                 patch.object(self.a.actions, "close_channel") as closed:
             body.stop.clicked.emit()
             stopped.assert_not_called()
             closed.assert_called_once_with()
         self.assertEqual("正在收尾，先别关游戏", self.said[-1])
+        self.assertEqual(["game_up"], asked, "用自己的桌面，要切到游戏才收得了尾")
 
     def test_stop_says_what_happened(self):
         self.open()

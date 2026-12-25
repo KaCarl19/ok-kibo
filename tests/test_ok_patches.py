@@ -882,6 +882,31 @@ class RouteSelfLaunchTest(unittest.TestCase):
                 _fallback_agent_after_status(tab, {"session": 7})
         start.assert_not_called()
 
+    def test_signed_in_again_while_the_last_helper_is_still_being_started(self):
+        """上一回登录起助手的还没走完，又登了一回：框架那时什么都不做就回来。不能记成起过了，等它走完再起。"""
+        from src.ui.ok_patches import _after_session_login, _fallback_agent_after_status
+
+        class Tab:
+            _disposed = _logged_in = False
+            _launch_generation = 2
+            _launching_agent = True
+            view = SimpleNamespace(is_connected=True)
+            _start_agent_launcher = Mock()
+            _on_login_complete = Mock()
+
+        launch = Tab._start_agent_launcher
+        launch._kibo_after_login = False
+        _after_session_login(Tab)
+        tab = Tab()
+        tab._kibo_login_signal = True
+        tab._start_agent_launcher()
+        launch.assert_not_called()
+        self.assertEqual((False, False), (tab._kibo_agent_started, tab._kibo_login_signal))
+        tab._launching_agent = False
+        with patch("ok.child_session.win_api.child_session_id", return_value=7), patch("ok.child_session.win_api.current_session_id", return_value=1):
+            _fallback_agent_after_status(tab, {"session": 7})
+        launch.assert_called_once()
+
     def test_status_fallback_ignores_tab_without_optional_launcher(self):
         from src.ui.ok_patches import _fallback_agent_after_status
 

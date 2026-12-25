@@ -548,13 +548,13 @@ class RateTests(unittest.TestCase):
     def test_both_looks_must_agree(self):
         screen = Screen(1).star(ring=False).arc("黄", "48.3%")
         self.assertAlmostEqual(.483, view.rate(screen.img, screen.read))
-        for first, second in (("48.3%", "43.3%"), ("48.3%", ""), ("", "48.3%"), ("483%", "483%"), ("48.%", "48.%"), ("..3%", "..3%"), ("0483%", "0483%")):
+        for first, second in (("48.3%", "43.3%"), ("48.3%", ""), ("", "48.3%"), ("483%", "483%"), ("48.%", "48.%"), ("..3%", "..3%"), ("0483%", "0483%"), ("0.75%", "0.7%"), ("0.755%", "0.755%")):
             with self.subTest(first=first, second=second):
                 said = iter((first, second))
                 self.assertIsNone(view.rate(screen.img, lambda part: next(said, "")))
 
     def test_ways_to_write_it(self):
-        for text, want in (("100%", 1.), ("1.4%", .014), ("0.5 %", .005), ("0%", 0.), ("48.3", .483), ("48.3％", .483), ("°7.0%", .07), ("100of", 1.)):
+        for text, want in (("100%", 1.), ("1.4%", .014), ("0.5 %", .005), ("0%", 0.), ("48.3", .483), ("48.3％", .483), ("°7.0%", .07), ("100of", 1.), ("0.75%", .0075), ("0.75 %连", .0075)):
             with self.subTest(text):
                 self.assertAlmostEqual(want, view.rate(Screen(1).img, lambda part: text))
 

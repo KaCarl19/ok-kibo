@@ -508,7 +508,7 @@ class PauseButtonTests(port_tests.Bench):
         self.back = self.enterContext(patch.object(port_tests.HuntPort, "_home", Mock(side_effect=lambda: setattr(world, "scene", "world") or Result(True))))
         self.enterContext(patch.object(capture_hands, "for_hunt", for_hunt))
         self.enterContext(patch.object(capture_plan, "Purse", lambda *a, **k: NS(offer=NS(cards=()), over=Mock())))
-        return self.run_it(world, port_tests.Order("xysg", port_tests.LINES, hours=1., low=1, anyway=True, special="capture", ticket="凭证"))
+        return self.run_it(world, port_tests.Order("xysg", port_tests.LINES, hours=1., low=1, anyway=True, special="capture", ticket="凭证", raise_first=False))          # 先调档要问人，是另一份的事
 
     def test_pause_then_go_on(self):
         """按了暂停，过一会儿点继续：自己退出星结界面，接着抓这一只，不问他，也不算试过一回。"""

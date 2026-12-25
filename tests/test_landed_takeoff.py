@@ -241,6 +241,40 @@ class LandedTakeoffTest(unittest.TestCase):
                 self.assertEqual(want, task._route_direction.offset)
                 self.assertNotIn("_face_first", vars(task))
 
+    def test_nothing_came_out_so_it_steps_aside_and_tries_once_more(self):
+        """贴着树、石头召不出来（12-25 实机五回，每回认输要七秒，再后退、传送）：右下连着两眼写着步行，就挪几步再召。只挪一回。"""
+        for denied in ([False, False], [True, False]):
+            hints, step = iter(["步行", "步行"]), Mock(return_value=True)
+            with self.subTest(denied=denied):
+                task, done = self.spring(seen=(False,) * (1 if denied[0] else 4), _face_first=True, _step_aside=step, _wheel_hud=Mock(side_effect=lambda: next(hints, "空中")),
+                                         _cannot_mount_here=Mock(side_effect=denied))
+                self.assertTrue(done)
+                step.assert_called_once_with()
+                self.assertEqual(["w", "space", "w", "space"], [one.args[0] for one in task._tap.call_args_list], "挪开以后身子先转到镜头那边")
+                task._mount_failed.assert_not_called()
+                self.assertNotIn("_step_aside", vars(task))
+
+    def test_waits_as_before_when_there_is_nowhere_to_step(self):
+        """挪不开的、没给办法的（跑图、捡蛋）、提示不是步行的（坐骑正在出来）：照旧等，不多召一回。"""
+        for hint, more in (("步行", dict(_step_aside=Mock(return_value=False))), ("步行", {}), (None, dict(_step_aside=Mock(return_value=True))), ("空中", dict(_step_aside=Mock(return_value=True)))):
+            with self.subTest(hint=hint, given=bool(more)):
+                task, done = self.spring(seen=(False,) * 5, _face_first=True, _wheel_hud=Mock(return_value=hint), **more)
+                self.assertTrue(done)
+                self.assertEqual(["w", "space"], [one.args[0] for one in task._tap.call_args_list])
+                if more and hint != "步行":
+                    more["_step_aside"].assert_not_called()
+
+    def test_steps_aside_only_when_setting_out(self):
+        """头一次就召出来了，半路掉下来、传送以后又要召：这时候身子没和镜头对齐，挪出去的不是查过的那条线，可能掉下坎、踩进水里。不挪，照旧等。"""
+        step = Mock(return_value=True)
+        task, done = self.spring(_face_first=True, _step_aside=step)
+        self.assertTrue(done)
+        task._mounted, task._wheel_hud = Mock(side_effect=[False] * 4 + [True] * 9), Mock(return_value="步行")
+        with patch("time.sleep"):
+            self.assertTrue(KiboRouteTask._mount(task))
+        step.assert_not_called()
+        self.assertNotIn("_step_aside", vars(task))
+
     def test_a_long_hold_that_did_not_summon_is_asked_about_as_usual(self):
         task, done = self.spring(seen=(False,))
         self.assertTrue(done)

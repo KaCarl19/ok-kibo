@@ -133,7 +133,7 @@ class SayTests(DayCase):
             self.assertEqual(spot.id, self.days.picked)
 
     def test_why_it_will_not_go(self):
-        """随包文件里写的每一种缘故都换成了人看得懂的话。选「不管它」时没路跑的、每天固定是宝箱怪的也说。"""
+        """随包文件里写的每一种缘故都换成了人看得懂的话。选「不管它」时，每天固定是宝箱怪的也说；没路跑的照去。"""
         spots = [spot for region in ("xysg", "fls") for spot in chest_book.spots(region)]
         self.assertEqual({spot.closed for spot in spots} - {""}, set(self.day.WHYS))
         for reason, key in self.day.WHYS.items():
@@ -143,7 +143,7 @@ class SayTests(DayCase):
         always = next(spot for spot in spots if spot.kind == MIMIC_ONLY and not spot.closed)
         narrow = next(spot for spot in spots if spot.kind == MAYBE and not spot.flee and not spot.closed)
         for spot, words in ((always, "这里每天都是一只宝箱怪。软件捡宝箱时不去这里：这里是宝箱怪，软件不去惹它。"),
-                            (narrow, "今天可能有宝箱，也可能没有。软件捡宝箱时不去这里：可能是宝箱怪，旁边没有路跑开。")):
+                            (narrow, "今天可能有宝箱，也可能没有。今天还没去看过。")):
             self.canvas.region = spot.region
             self.assertEqual(words, self.said(spot))
         self.mimic = "hit"

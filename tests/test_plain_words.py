@@ -87,7 +87,7 @@ MORE = {
     "显示设置自动HDR已打开, 可能导致任务运行异常!": "pc", "不支持当前分辨率800x600, 支持的最小分辨率是  (1280, 720)": "pc",
     "PC版需要管理员权限，请以管理员权限重启此应用！": "pc", "NVIDIA RTX HDR 已启用，可能导致功能异常！\n可尝试按 Alt+F3 将其关闭。": "pc",
     "启动超时!": "manual", "启动游戏失败, 请先手动启动游戏!": "manual", "无法启动游戏, 请手动打开游戏": "nogame",
-    "已暂停：游戏窗口最小化或者部分在屏幕外！": "covered", "无法启动：应用正由 mcp:12ab 控制": "busy",
+    "你切到别的窗口去了，已经停手": "covered", "已暂停：游戏窗口最小化或者部分在屏幕外！": "covered", "无法启动：应用正由 mcp:12ab 控制": "busy",
 }
 
 
@@ -98,6 +98,12 @@ class PlainWordsTest(unittest.TestCase):
         for text in (*(text for text in MORE if text.endswith("再点继续。")), *(text for pair in WAITS.values() for text in pair)):
             self.assertEqual(text, plain(text))
         self.assertTrue({end for _, end in WAITS.values()} <= set(MORE))        # 改了原文，上面那张单子也要跟着改
+
+    def test_switched_away_is_not_a_window_that_changed(self):
+        """他自己切走的，漏出来也要说成切走，不能说成「游戏窗口状态变了」。"""
+        said = plain("你切到别的窗口去了，已经停手")
+        self.assertIn("你切到别的窗口去了", said)
+        self.assertIn("切回游戏", said)
 
     def test_known_messages_become_instructions(self):
         self.assertIn("自己点的窗口", plain("游戏准备暂停：需要人工确认登录、付费或弹窗"))

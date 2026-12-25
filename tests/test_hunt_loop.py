@@ -25,14 +25,20 @@ from src.kibo.records import BEIJING
 
 NOON = datetime(2030, 1, 1, 12, tzinfo=BEIJING).timestamp()
 PACE = hp.Pace(fly_mps=10., hop_s=8., station_s=30., look_s=2., kill_s=6., rough_s=0.)
-OK = dict(risk_ok=True, explained=True, swept=True, raise_first=True)      # 先调高再抓的步骤多，多数测试走这一路；默认不调高的在 StayTests
+OK = dict(risk_ok=True, explained=True, swept=True, raise_first=True, high=5)      # 先调高再抓的步骤多，多数测试走这一路，调到开刷之前那一档；不写 high 的、不调高的在 StayTests
+
+
+ASKS = patch.object(hunt_loop, "KEPT_PROVEN", False)
+PROVEN = hunt_loop.KEPT_PROVEN                   # 真的常数。下面的用例多数还是照「没看清、先问用户」那条走，两条路都要看
 
 
 def setUpModule():
+    ASKS.start()
     logging.getLogger("src.kibo.hunt_loop").disabled = True      # 故意弄坏端口的测试会刷一屏堆栈
 
 
 def tearDownModule():
+    ASKS.stop()
     logging.getLogger("src.kibo.hunt_loop").disabled = False
 
 
@@ -145,6 +151,7 @@ class World:
         self.refuse, self.locked, self.cooldown, self.tier_at = set(), set(), 0., -1e9
         self.silent, self.busy = set(), 0                    # busy：还在挨打就去开大地图，开了几次
         self.new_kind, self.interrupt = False, []            # 抓到的是不是新种类；抓到一半时用户做什么
+        self.poor = ()                                       # 在哪几档，画面上写的把握太小、一张都不投
         self.hostile, self.unclear, self.touched_hits = 0., 0., 0                # 没抓住的变成敌人、头上没有标记的机会；没看清结果的机会；碰过的又被打了几下
         self.by_hand = None                                  # 用户说「我自己切好了」时，真的切到了第几档；None 是忘了切
         self.mute, self.careless = False, 0.                 # 真的端口只说得出「特殊」，说不出是哪一种；用户答「没抓到」「先不管它」之前，自己投过一张、没抓住的机会
@@ -361,6 +368,8 @@ class World:
     def _do_throw(self, kind, place):
         """一整只：进星结界面、投几张、看结果、退出来。没抓住的多半会打过来，有的头上不再有标记。value 是 capture_hands.Outcome 的每一样。"""
         self.rounds.append((kind, place))
+        if self.tier in self.poor:
+            return self.end("left", "许可的卡里最好的也只有 4% 的把握，不值得投。", thrown=0, poor=True)
         if self.interrupt:
             self.interrupt.pop()()
             return self.end("left", "你叫停了。", thrown=0)
@@ -380,10 +389,10 @@ class World:
                         page=page, back=not page, stirred=True, others=others, unsure=not seen)
 
     @staticmethod
-    def end(how, why="", *, thrown=1, page=False, back=True, others=0, stirred=False, unsure=False):
+    def end(how, why="", *, thrown=1, page=False, back=True, others=0, stirred=False, unsure=False, poor=False):
         """和 capture_hands.Outcome 一样。停在介绍页的没转过圈，不知道旁边还有没有别的。"""
         return Result(True, dict(how=how, why=why, thrown=thrown, page=page, back=back, others=others, alone=how in ("caught", "gone") and not page and not others, stirred=stirred,
-                                 stuck="请点一下左边空白的地方。" if page else "", unsure=unsure), why)
+                                 stuck="请点一下左边空白的地方。" if page else "", unsure=unsure, poor=poor), why)
 
     def over(self, target, place):
         if target:
@@ -864,9 +873,9 @@ class StartTests(unittest.TestCase):
         world = World(higher)
         drive(start(higher, world), world, until=lambda: world.strikes)
         self.assertEqual(world.tier, 3)
-        world = World(higher, tier=2)                            # 是为了碰得上它才调上来的，不能说成「你本来就在」
-        drive(start(higher, world), world, until=lambda: world.strikes)
-        self.assertIn("。抓的时候也在「跃之星涌」，不会另外调高；", next(text for text in world.told if text.startswith("开始打。")))
+        world = World(higher, tier=2, options=(1, 2, 3))         # 是为了碰得上它才调上来的，不能说成「你本来就在」。能选的就到这一档
+        drive(start(higher, world, dict(high=None)), world, until=lambda: world.strikes)
+        self.assertIn("。抓的时候也在「跃之星涌」，不会另外调高", next(text for text in world.told if text.startswith("开始打。")))
         world = World(self.plan, options=(2, 3, 4, 5))
         drive(start(self.plan, world), world, until=lambda: world.strikes)
         self.assertEqual(world.tier, 2)
@@ -1070,8 +1079,8 @@ class StartTests(unittest.TestCase):
         self.assertEqual(start(self.plan, self.world, saved=self.world.saved).meter.visits, 2)
 
     def test_already_at_the_lowest_tier(self):
-        world = World(self.plan, tier=1)
-        loop = start(self.plan, world)
+        world = World(self.plan, tier=1, options=(1,))
+        loop = start(self.plan, world, dict(high=None))
         drive(loop, world, until=lambda: world.strikes)
         self.assertNotIn("set_tier", [x[0] for x in world.log if isinstance(x, tuple)])
         self.assertTrue(any("抓的时候也在「初之星溯」，不会另外调高" in t for t in world.told))
@@ -1198,6 +1207,18 @@ class RotationTests(unittest.TestCase):
         drive(loop, world, until=lambda: loop.meter.visits == 1)
         self.assertEqual((4, 4), (loop.meter.kills, loop.meter.seen))
         self.assertAlmostEqual(plan.due(0, first=True), loop.meter.due, msg="这一处住三只，多出来的是旁边顺手打的，不多算机会")
+
+    def test_out_of_time_on_an_extra_one_is_still_a_visit(self):
+        """该有的早打够了，时间耗在旁边多出来的那只身上：这一处照样算清完。没打够的，照旧算没打成。"""
+        for enough in (True, False):
+            plan = make_plan(n=1)
+            world = World(plan, unsure=0., blink=0.)
+            loop = start(plan, world)
+            look, world.strike = world.look, lambda: None
+            world.look = lambda: replace(look(), targets=1, counted=(1, 3, 4), enough=enough)
+            drive(loop, world, until=lambda: loop.meter.visits == 1 or any("打了太久" in text for text in world.told))
+            with self.subTest(enough=enough):
+                self.assertEqual((int(enough), 3), (loop.meter.visits, loop.meter.kills))
 
     def test_kills_are_kept_when_the_hands_are_picked_up_again(self):
         """打倒两只以后画面断了一下：重新拿起手的从零数起，中间那一眼又没带着数。前面两只不能丢，也不能记两遍。"""
@@ -1439,6 +1460,76 @@ class RotationTests(unittest.TestCase):
         self.assertIn("连续 3 处", world.told[-1])
         self.assertEqual(3, len(tries))
         self.assertTrue(all(b - a >= loop.limits.retry for a, b in zip(tries, tries[1:])), tries)
+
+    def nearly_due(self, left, bad_until):
+        """打完一圈又回来，离重生还有 left 秒；离重生 bad_until 秒以前，身边老有一只路过的，打不成。"""
+        plan = make_plan(n=1)
+        world = World(plan, unsure=0., blink=0.)
+        loop = start(plan, world)
+        drive(loop, world, until=lambda: loop.phase == "rest")
+        key, look = loop.spot.key, world.look
+        due = loop.run["due"][key] = world.t + left
+        world.empty_at[key] = due - plan.spots[0].respawn_s
+        world.look = lambda: replace(look(), fighting=True, targets=None, why="走近了又不见了") if world.t < due - bad_until else look()
+        return world, loop, key, due
+
+    def test_failing_just_before_the_respawn_waits_for_it(self):
+        """12-25 实机第 10 场：离重生还有三十几秒就到了，旁边那只没打成，飞走了，一出来的三只整圈丢了。剩一分半以内的回去接着等，几时重生不改。"""
+        world, loop, key, due = self.nearly_due(40., 20.)
+        drive(loop, world, until=lambda: loop.phase == "leave")
+        self.assertEqual((due, 0, 0), (loop.run["due"][key], loop.run["trialed"], loop._got))
+        kills = loop.meter.kills
+        drive(loop, world, until=lambda: loop.meter.visits == 2)
+        self.assertEqual(kills + 3, loop.meter.kills)
+        self.assertLess(world.t - due, 60.)
+        self.assertFalse([text for text in world.told if "跳过" in text])
+
+    def test_failing_long_before_the_respawn_goes_on(self):
+        """还早的照旧走，算一回没打成；几时重生照旧，不往后推。"""
+        world, loop, key, due = self.nearly_due(200., 0.)
+        drive(loop, world, until=lambda: any("先跳过" in text for text in world.told))
+        self.assertGreater(due - world.t, hunt_loop.BACK_S)
+        self.assertEqual((due, 1), (loop.run["due"][key], loop._skips))
+
+    def passer_by(self, phase, over, again=False):
+        """没到重生，身边来了一只路过的：打着（fight，提前 35 秒来）、还在找（watch，提前 10 秒来，不到看不清的时限）的时候一直缠着，
+        过了重生时刻 over 秒才收场，没打成。again：后来也一直打不成。"""
+        world, loop, key, due = self.nearly_due(35., math.inf)
+        look, strike, ended = world.look, world.strike, []
+
+        def passing():
+            seen = look()
+            if ended and not again or world.t < due - (35. if phase == "fight" else 10.):
+                return seen
+            if world.t < due + over:
+                return replace(seen, fighting=True, targets=1 if phase == "fight" else None)
+            if loop.phase == phase:
+                ended.append(world.t)
+                return replace(seen, fighting=True, targets=None, why="走近了又不见了")
+            return seen
+        world.look, world.strike = passing, lambda: strike() if ended and not again else None
+        return world, loop, key, due, ended
+
+    def test_failing_after_the_respawn_time_is_still_the_passer_by(self):
+        """那一场打得比剩下的时间长，收场时已经过了点：该出来的刚出来，回去从头打，不能跳过、再推后五分钟。"""
+        for phase, over in (("fight", 10.), ("watch", 3.)):
+            with self.subTest(phase):
+                world, loop, key, due, ended = self.passer_by(phase, over)
+                kills = loop.meter.kills
+                drive(loop, world, until=lambda: ended and loop.phase == "leave")
+                self.assertEqual((due, 0, 0), (loop.run["due"][key], loop.run["trialed"], loop._got))
+                drive(loop, world, until=lambda: loop.meter.visits == 2)
+                self.assertEqual((kills + 3, 1), (loop.meter.kills, len(ended)))
+                self.assertLess(world.t - due, 60.)
+                self.assertFalse([text for text in world.told if "跳过" in text])
+
+    def test_failing_again_after_going_back_is_a_failure(self):
+        """过了点回去、又没打成：照常跳过、五分钟后再来，不来回转。"""
+        world, loop, key, due, ended = self.passer_by("fight", 10., again=True)
+        drive(loop, world, until=lambda: any("先跳过" in text for text in world.told))
+        self.assertEqual((2, 1), (len(ended), loop._skips))
+        self.assertLess(world.t - due, 60.)
+        self.assertAlmostEqual(world.t + loop.limits.retry, loop.run["due"][key], delta=5.)
 
     def test_a_late_respawn_is_not_stood_beside(self):
         """到点了还没重生，先跳过；后来就在眼前重生了：上次不是没打成，不用等满再试的时间，马上去打。"""
@@ -1720,7 +1811,7 @@ class SpecialTests(unittest.TestCase):
         self.assertEqual(world.asked.count("switch"), 1)
         # 换一次运行也记得
         again = World(plan, keeps=False)
-        again.put(1)
+        again.put(0)                                                        # 另外两处还封着：一处他看着的时候可能自己投过，一处停在「交给你」那一问
         drive(start(plan, again, saved=dict(schema=1, ledger=world.saved["ledger"], run=None)), again)
         jobs = [x for x in again.log if isinstance(x, tuple) and x[0] in ("go", "set_tier")]
         self.assertEqual((again.asked, again.tier), (["off", "yours"], 5))      # 上一趟停在「交给你」那一问，没下落的先问一句
@@ -3136,6 +3227,50 @@ class LapTests(unittest.TestCase):
             self.assertAlmostEqual(counted, loop.run["lap"] - before)
 
 
+class RestedTests(unittest.TestCase):
+    """用自己的桌面：他切走的时候端口停着等。等掉的时间不算在刷、不算看不清，也不算一圈的用时。"""
+
+    def away(self, seconds, at="fight"):
+        """在 at 那一段里走开这么久，照样打完两处。返回 (流程, 几时回来的)。"""
+        world = World(make_plan(n=2, members=3), unsure=0., blink=0.)
+        world.waited, look, back = 0., world.look, []
+        world.rested = lambda: world.waited
+        loop = start(world.plan, world)
+
+        def looking():
+            if seconds and loop.phase == at and not back:
+                world.t, world.waited = world.t + seconds, world.waited + seconds          # 整段都等在这一眼里
+                back.append(world.t)
+                return Look(world.t - seconds, UNSURE, UNSURE, UNSURE, None, fighting=None, hp=None, targets=None)
+            return look()
+        world.look = looking
+        drive(loop, world, until=lambda: loop.meter.visits >= 2)
+        return loop, world, back
+
+    def test_a_hundred_seconds_do_not_count(self):
+        plain, _, _ = self.away(0.)
+        for at in ("watch", "fight", "travel"):
+            loop, world, back = self.away(100., at)
+            with self.subTest(at):
+                self.assertTrue(back)
+                self.assertEqual(plain.meter.kills, loop.meter.kills, "没有当成打到一半看不清了，扔下不打")
+                self.assertAlmostEqual(plain.meter.seconds, loop.meter.seconds, delta=12.)
+                self.assertFalse([text for text in world.told if "看不清" in text or "跳过" in text], world.told)
+
+    def test_seeing_nothing_special_starts_over(self):
+        """走开以前看清过的不算：回来要重新连着看清两秒，才许开打。"""
+        loop, world, (back,) = self.away(100., "watch")
+        self.assertGreaterEqual(min(t for t in (one[0] if isinstance(one, tuple) else one for one in world.strikes) if t > back - 1e-6) - back, 2.)
+
+    def test_a_port_that_says_nothing_about_it_is_the_same_as_before(self):
+        world = World(make_plan(n=2))
+        loop = start(world.plan, world)
+        self.assertEqual(0., loop._rest())
+        world.rested = lambda: 40.
+        self.assertEqual((40., 0.), (loop._rest(), loop._rest()), "一段只扣一遍")
+        self.assertEqual(0., start(world.plan, world)._rest(), "开跑以前等掉的不算到这一趟头上")
+
+
 class CheckpointTests(unittest.TestCase):
     def test_stop_at_any_moment_restores_the_tier(self):
         plan = make_plan(n=2)
@@ -3378,8 +3513,142 @@ def one_round(seed):
     return loop, world
 
 
+class TopTests(unittest.TestCase):
+    """主人 2026-12-25：刷的时候在最低档，要抓的时候跳最高的那一档。"""
+
+    def hunt(self, world, verdict="kept", **rules):
+        world.put(1)
+        return start(world.plan, world, {"on_special": "capture", "high": None, **rules}, saved=dict(schema=1, run=None, ledger={"raise": verdict, "restore": {}}))
+
+    def tiers(self, world):
+        return [row[1] for row in world.log if row[0] == "set_tier"]
+
+    def test_catches_in_the_highest_one_there_is(self):
+        """单子没写抓的时候用第几档：能选的最高一档，不是原来那一档。收工调回原来的。叫他来抓的也先调高。"""
+        for how, asked in (("capture", []), ("remind", ["yours"])):
+            world = World(make_plan(n=2), catch=1., options=(1, 2, 3, 4, 5, 6), unsure=0., blink=0.)
+            with self.subTest(how):
+                drive(self.hunt(world, on_special=how), world)
+                self.assertEqual(([1, 6, 5], asked, 5, []), (self.tiers(world), world.asked, world.tier, world.violations))
+
+    def test_the_odds_we_work_out_do_not_decide(self):
+        """算的把握偏低（实机算 49% 的画面写 75%）：算出来不够也调。两边比较的那句说一次。"""
+        world = World(make_plan(n=2), catch=1.)
+        world.fair = False
+        drive(self.hunt(world), world)
+        self.assertIn(7, self.tiers(world))
+        self.assertEqual(1, sum("把握大约" in text for text in world.told))
+
+    def test_too_slim_up_there_goes_back_down_and_tries_again(self):
+        world = World(make_plan(n=2), catch=1., unsure=0., blink=0.)
+        world.poor = (7,)
+        loop = self.hunt(world)
+        drive(loop, world)
+        self.assertEqual(([1, 7, 1, 5], 2, 1, []), (self.tiers(world), len(world.rounds), loop.run["caught"], world.asked))
+        self.assertTrue([text for text in world.told if "不值得投。先把世界等级调回「初之星溯」，回去再抓一次" in text])
+        self.assertEqual([], world.violations)
+
+    def test_too_slim_in_both_is_left_to_him(self):
+        world = World(make_plan(n=2), unsure=0., blink=0., answers={"yours": None})
+        world.poor = (1, 7)
+        loop = self.hunt(world)
+        drive(loop, world, until=lambda: loop.question)
+        self.assertEqual(("yours", 2, 0), (loop.question.key, len(world.rounds), loop.run["cards"]))
+        self.assertIn("高低两档都试过了。许可的卡里最好的也只有 4% 的把握，不值得投", loop.question.text)
+        loop.reply("先不管它")
+        drive(loop, world)
+        self.assertEqual((5, []), (world.tier, world.violations))
+
+    def test_the_last_card_is_kept_for_the_low_one(self):
+        """高的那一档用掉两张没抓住，端口说留了一张：打起来过的先跑开，再调回低的那一档用掉它。"""
+        world = World(make_plan(n=2), catch=1., unsure=0., blink=0.)
+        real = world._do_throw
+
+        def throw(kind, place):
+            if world.tier != 7:
+                return real(kind, place)
+            world.rounds.append((kind, place))
+            world.fighting = True
+            return world.end("left", "没抓住，它还在。留了一张到低的那一档用。", thrown=2, stirred=True, poor=True)
+        world._do_throw = throw
+        loop = self.hunt(world)
+        drive(loop, world)
+        self.assertEqual(([1, 7, 1, 5], 2, 1, 3, []), (self.tiers(world), len(world.rounds), loop.run["caught"], loop.run["cards"], world.asked))
+        self.assertEqual([], world.violations)
+
+    def test_three_walks_up_there_then_the_low_one(self):
+        """高的那一档走回去三回都没抓到、它还在：也调回去再试，两头都不成才叫人。一只只调回来一次。"""
+        world = World(make_plan(n=2), catch=0., unsure=0., blink=0., answers={"yours": None})
+        loop = self.hunt(world)
+        drive(loop, world, until=lambda: loop.question)
+        self.assertEqual(([1, 7, 1], 6, "yours"), (self.tiers(world), len(world.rounds), loop.question.key))
+
+    def test_he_may_have_thrown_one_while_it_was_asking(self):
+        """头一次问「我看着，你来切」的时候，他自己投了一张没抓住，它变成敌人、头上没有标记。调高以后他看不到它，答「不见了」：那里今天不许再打，不能把它当普通的打死。"""
+        world = World(make_plan(n=2), unsure=0., blink=0.)
+
+        def threw():
+            world.user_misses()
+            for _, one in world.specials():
+                one["shown"] = math.inf
+            return "我看着，你来切"
+        world.answers.update(switch=threw, there="不见了")
+        loop = self.hunt(world, "unknown", on_special="remind", after="continue", hours=20.)
+        drive(loop, world, until=lambda: loop.meter.visits >= 6)
+        self.assertEqual((["switch", "there", "vanished"], 0, 1), (world.asked, world.touched_hits, len(world.specials())))
+        self.assertTrue(loop._shut(world.plan.spots[1]))
+
+    def test_cut_off_on_the_way_down(self):
+        """正要调回低的那一档，软件重开了：接着调低、回去抓，不又调高一遍。"""
+        world = World(make_plan(n=2), catch=1., unsure=0., blink=0.)
+        world.poor = (7,)
+        loop = self.hunt(world)
+        drive(loop, world, until=lambda: loop.phase == "ease")
+        world.job = None
+        again = start(world.plan, world, dict(on_special="capture", high=None), saved=world.saved)
+        drive(again, world)
+        self.assertEqual((1, 1, 5), (self.tiers(world).count(7), again.run["caught"], world.tier))
+
+    def test_gone_after_going_back_down(self):
+        """调回低的那一档以后它不见了：照样记账，以后不再先调高。"""
+        world = World(make_plan(n=2), unsure=0., blink=0.)
+        world.poor, real = (7,), world._do_set_tier
+
+        def set_tier(tier):
+            for _, one in world.specials() if world.tier == 7 else ():
+                one["alive"] = False
+            return real(tier)
+        world._do_set_tier = set_tier
+        loop = self.hunt(world)
+        drive(loop, world, until=lambda: world.asked)
+        self.assertEqual((["vanished"], "vanished"), (world.asked, loop.ledger["raise"]))
+        self.assertTrue([text for text in world.told if text.startswith("调回世界等级以后，那只闪光奇波不见了")])
+
+    def test_nobody_is_asked_once_it_is_proven(self):
+        """实机看清了调高以后它还在：不问「请你看着」，自己调、自己抓。不见了照旧记账。"""
+        self.assertTrue(PROVEN, "2026-12-25 实机看清了")
+        with patch.object(hunt_loop, "KEPT_PROVEN", True):
+            world = World(make_plan(n=2), catch=1.)
+            loop = self.hunt(world, "unknown")
+            drive(loop, world)
+            self.assertEqual(([], 1, 5), (world.asked, loop.run["caught"], world.tier))
+            world = World(make_plan(n=2), keeps=False)
+            loop = self.hunt(world, "unknown")
+            drive(loop, world, until=lambda: world.asked)
+            self.assertEqual((["vanished"], "vanished"), (world.asked, loop.ledger["raise"]))
+
+
+class RestTests(unittest.TestCase):
+    def test_says_why_it_skips_the_others(self):
+        """玩家问「蝙蝠为什么只有 2 处」：开始打那句说完去几处，再说别的几处为什么不去。"""
+        plan = replace(make_plan(n=2), dropped={hp.CAVE: 3, "首领": 1, "不出特殊奇波": 2})
+        world = World(plan)
+        drive(start(plan, world), world, until=lambda: world.strikes)
+        self.assertIn("。另外 3 处在洞里，头顶盖着，骑着坐骑落不下去；2 处不出特殊奇波；1 处是首领，不打", next(text for text in world.told if text.startswith("开始打。")))
+
+
 class StayTests(unittest.TestCase):
-    """默认不调高：等级跟着档位涨，连结力不涨，调高以后多半更难抓。就在打的那一档抓。"""
+    """单子上写了不调高的：就在打的那一档抓。"""
 
     def capture(self, world, **rules):
         world.put(1)
@@ -3403,12 +3672,12 @@ class StayTests(unittest.TestCase):
         self.assertEqual((["yours"], []), (world.asked, world.rounds))
         self.assertEqual(1, sum("把握大约" in text for text in world.told))
 
-    def test_raising_first_needs_good_odds_up_there(self):
-        """选了先调高，可是高的那一档把握不够：照样不调，也不拿切档去问用户。"""
-        world = World(make_plan(n=2), catch=1.)
-        world.fair = False
-        self.capture(world, raise_first=True)
-        self.assertEqual(([], 1), (world.asked, len(world.rounds)))
+    def test_too_slim_is_left_to_him(self):
+        """没调高过的，把握太小就交给他，不调来调去。"""
+        world = World(make_plan(n=2))
+        world.poor = (1,)
+        self.capture(world)
+        self.assertEqual((["yours"], 1), (world.asked, len(world.rounds)))
 
     def test_one_that_shook_it_off(self):
         """没抓到、它还在：先脱战，走回去，看清它还在，再来一回。三回都不成就交给用户。"""

@@ -11,6 +11,8 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest.mock import Mock, patch
 
+import numpy as np
+
 import tests.test_hunt_hands as port_tests           # 只借里面的假世界；测试类直接引进来会再跑一遍
 from ok.task.exceptions import CaptureException, TaskDisabledException
 from src.kibo import capture_plan, catch_cards, catch_skips, game_settings, hunt_loop, hunt_plan, run_index
@@ -102,7 +104,7 @@ class Bench(unittest.TestCase):
         task._boss_points = lambda region: self.bosses
         task.config["发现后"] = route_catch.GO
         self.wings = port_tests.Wings(world)
-        self.hands = NS(quick=lambda: port_tests.Quick(world), look=Mock(return_value=None), sleep=world.advance, read=lambda part: "", errand=NS(title=""), task=task)
+        self.hands = NS(quick=lambda: port_tests.Quick(world), look=Mock(return_value=None), picture=Mock(return_value=None), fresh=False, sleep=world.advance, read=lambda part: "", errand=NS(title=""), task=task)
         self.senses = port_tests.Senses(world)
         self.catcher = Catcher(task, world.nav, world.state, self.fly, self.aside, self.purse(**cards), ["xysg"], clock=world.clock,
                                port=lambda *args, **more: RoutePort(*args, hands=self.hands, wings=lambda: self.wings, senses=self.senses, marks=world, clock=world.clock, **more))
@@ -706,6 +708,60 @@ class NotGoingTests(Bench):
 
 
 class QueueTests(Bench):
+    def test_only_a_marker_neither_queues_nor_refreshes_a_star(self):
+        catcher = self.begin(at=None)
+        store = catcher.marks = self.port.marks = KiboMarks(self.folder / "marks.json", lambda: self.now)
+        catcher.free = True
+        here = self.world.state()
+        for _ in range(2):
+            store.observe("xysg", here.x, here.y, True, source="只有画面标记", radius=30.)
+        self.assertTrue(store.likely())
+        catcher.look(here)
+        self.assertFalse(catcher.queue)
+        for _ in range(2):
+            star = store.observe("xysg", here.x, here.y, False)
+        self.assertIsNotNone(self.port.seen(star["id"], seconds=0))
+        self.now += 20
+        self.assertIsNone(self.port.seen(star["id"], seconds=0))
+        store.observe("xysg", here.x, here.y, True, source="只有画面标记", radius=30.)
+        self.assertIsNone(self.port.seen(star["id"], seconds=0))
+        catcher.look(here)
+        self.assertFalse(catcher.queue)
+
+    def test_its_floating_mark_counts_when_the_minimap_icon_is_dark(self):
+        """站在它旁边，小地图图标灭着，画面上的浮标还挂着：米数对得上、连着两眼，就是它还在。"""
+        self.begin(at=None)
+        self.world.mounted = False
+        x, z = self.world.at
+        mark = dict(id="甲", x=x + 11., z=z, last=-9e9, near=-9e9)
+        self.hands.picture.return_value, self.hands.fresh = np.zeros((4, 4, 3), np.uint8), True
+        look = lambda *metres: patch.object(route_catch.screen_marker, "look", side_effect=[[NS(metres=one)] for one in metres] + [[]] * 99)
+        with patch.object(self.port, "_today", lambda: [mark]):
+            with look(11, 14):
+                self.assertEqual((mark["x"], z), self.port.seen("甲", seconds=2.))
+            for wrong in ((11,), (11, None, 11), (30, 31, 30)):              # 只有一眼、断开了、是远处另一只的
+                with self.subTest(wrong=wrong), look(*wrong):
+                    self.assertIsNone(self.port.seen("甲", seconds=2.))
+            with look(11, 11):
+                self.assertIsNone(self.port.seen("乙", seconds=2.), "问的不是这一只")
+            self.assertIsNone(self.port.seen("甲", seconds=2.), "真的认一遍：黑画面上什么都没有，也不能出错")
+            self.hands.fresh = False
+            with look(11, 11, 11):
+                self.assertIsNone(self.port.seen("甲", seconds=2.), "画面停着不动，同一眼不算两眼")
+
+    def test_rounds_release_screen_on_error(self):
+        catcher = self.begin()
+        screen = NS(held=0)
+
+        def fail(mark):
+            self.assertGreater(screen.held, 0)
+            raise ValueError("中断")
+
+        with (patch.dict("sys.modules", apmap_app=NS(kibo_screen=screen)),
+              patch.object(self.port, "place", fail), self.assertRaisesRegex(ValueError, "中断")):
+            catcher._rounds(dict(region="xysg"), self.port)
+        self.assertEqual(0, screen.held)
+
     def test_breaks_off_only_on_the_real_route(self):
         self.begin()
         self.catcher.look(self.world.state())
@@ -922,6 +978,24 @@ class StepTests(Bench):
         self.special.hp, began = 0., self.world.t
         self.fails("没再看到它", True)
         self.assertFalse(self.file.exists(), "没动手，不用封")
+
+    def test_seen_on_the_way_is_there(self):
+        """实机 20261225_090816：飞过去的路上一直看得到，落地站住以后小地图上不再标它，等了八秒就说没再看到、不抓了。两只都这样，画面上它们就在十几米外。"""
+        self.begin()
+        fly = self.port.fly
+
+        def landed(*args):
+            done = fly(*args)
+            self.world.signs = lambda: []                   # 站住以后，定位线程不再标到它
+            return done
+        self.port.fly = landed
+        (one,), _ = self.run_one(CAUGHT)
+        self.assertEqual(("caught", 1), (one.how, len(self.given)))
+        self.ends.clear(), self.given.clear()
+        self.begin()                                        # 头一回没看到它的，第二回要再标到它才去
+        fly, self.port.fly = self.port.fly, landed
+        (one,), _ = self.run_one(NOT_SEEN, CAUGHT)
+        self.assertEqual(("left", 1), (one.how, len(self.given)))
 
     def test_errors_of_every_kind(self):
         """什么错都不往外抛，也不投。"""
@@ -1228,6 +1302,66 @@ class PauseTests(Bench):
         self.assertEqual([False, True], [bool(one) for one in far])
 
 
+class AwayTests(Bench):
+    """自己的桌面：他切走了，和按了暂停一样，等他回来重来一次，不用他点继续。"""
+
+    def begin(self, **more):
+        super().begin(**more)
+        self.task._child, self.task._took_over, self.task._refresh_paused = None, True, 0.
+        self.front = True
+        self.task._game_front = lambda: self.front
+
+        def back():
+            self.world.advance(30.)
+            self.task._refresh_paused += 30.
+            self.front = True
+        self.task._require_front = Mock(side_effect=back)
+        self.port._to_world = Mock(side_effect=lambda: setattr(self.world, "scene", "world"))
+
+    def test_while_aiming(self):
+        self.begin()
+        cut = replace(CUT, why="你切到别的窗口去了，已经停手。")
+        (one,), fine = self.run_one((lambda: setattr(self, "front", False), cut), CAUGHT)
+        self.assertEqual(("caught", 2, True, 1), (one.how, len(self.given), fine, self.task._require_front.call_count))
+        self.assertTrue(self.off(), "切回来那一下可能投出去过一张")
+        self.assertFalse(self.task.paused)
+
+    def test_before_the_hand_was_up(self):
+        """拿起快手以前就切走了，一个键都没按过：不当成没走成。"""
+        from src.kibo.channel import work
+        self.begin()
+        real, tries = self.catcher._throw, []
+
+        def throw(*args):
+            tries.append(1)
+            if len(tries) == 1:
+                self.front = False
+                raise work.Away(work.AWAY)
+            return real(*args)
+        self.catcher._throw = throw
+        (one,), _ = self.run_one(CAUGHT)
+        self.assertEqual(("caught", 2, 1), (one.how, len(tries), self.task._require_front.call_count))
+
+    def test_waiting_for_him_is_not_flying_time(self):
+        self.begin()
+        with self.port._watching() as cut:
+            self.world.advance(route_catch.FLY_S - 1.)
+            self.world.advance(60.)
+            self.task._refresh_paused += 60.
+            self.port.nav.observe(None, True, 0)
+            self.assertEqual([], cut)
+            self.world.advance(5.)
+            with self.assertRaisesRegex(RuntimeError, route_catch.LONG):
+                self.port.nav.observe(None, True, 0)
+
+    def test_away_in_the_air_is_not_away_again_on_the_ground(self):
+        self.begin()
+        self.hands.renew = Mock()
+        (one,), _ = self.run_one(CAUGHT)
+        self.assertEqual("caught", one.how)
+        self.assertTrue(self.hands.renew.called)
+
+
 class EarlyTests(Bench):
     """这一趟为什么抓不了：说一次，照样跑完，一张不用。"""
 
@@ -1242,7 +1376,7 @@ class EarlyTests(Bench):
         with patch.object(capture_plan, "faces", return_value=object()):
             self.assertEqual(("", ""), (self.ask(good), self.ask(good)), "只看，不用掉")
             self.assertIn("清单", self.ask(""))
-            self.assertIn("后台", self.ask(good, _child=None))
+            self.assertEqual("", self.ask(good, _child=None), "两种桌面都行")
             self.assertIn("太久", self.ask(old))
             self.ground = None
             self.assertIn("地形", self.ask(good))
@@ -1256,7 +1390,7 @@ class EarlyTests(Bench):
         with patch.object(capture_plan, "faces", return_value=object()):
             self.assertEqual("", route_catch.not_agreed(NS(_child=object()), good))
             self.assertIn("清单", route_catch.not_agreed(NS(_child=object()), ""))
-            self.assertIn("后台", route_catch.not_agreed(NS(_child=None), good))
+            self.assertEqual("", route_catch.not_agreed(NS(_child=None), good), "两种桌面都行")
 
 
 class TaskTests(unittest.TestCase):

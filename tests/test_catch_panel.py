@@ -159,7 +159,7 @@ class CardTests(Board):
         self.assertEqual([("set_found", "catch")], self.did())
         for size in ((604, 536), (571, 536), (420, 536), (408, 452)):
             self.panel.setGeometry(0, 0, *size)
-            for key in ("start.note_catch", "start.note_desk", "start.note_route", "start.note_low", "start.note_ground", "start.note_some"):
+            for key in ("start.note_catch", "start.note_route", "start.note_low", "start.note_ground", "start.note_some"):
                 with patch("src.ui.panels.p_home.catch_note", lambda _task, key=key: key):
                     self.feed(self.panel, facts(on_found="catch"))
                     settle()
@@ -188,8 +188,9 @@ class NoteTests(AutoPanels):
         self.assertEqual("start.note_low", note())
         self.task.config[SOURCE] = "路线文件"
         self.assertEqual("start.note_route", note())
+        self.task.config.update({SOURCE: "整图全覆盖", FOLLOW: True})
         self.env.devices.capture = "WGC"
-        self.assertEqual("start.note_desk", note())
+        self.assertEqual("start.note_catch", note(), "用自己的桌面也会去抓")
 
 
 class PanelTests(AutoPanels):

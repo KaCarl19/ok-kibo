@@ -122,7 +122,7 @@ class StandingTests(unittest.TestCase):
         self.assertNotIn(":\\", standing.where(thread.ident), "不带电脑上的路径")
 
 
-class Desk(unittest.TestCase):
+class DeskBench(unittest.TestCase):
     """用自己的桌面跑。框架用真的：游戏不在最前面、软件被停下，它就在里面一直睡，不看时限。钟是假的，一秒来一张画面。"""
 
     def setUp(self):
@@ -198,6 +198,8 @@ class Desk(unittest.TestCase):
         self.events.append((self.clock.now + seconds, gone))
         self.at(back, front=True, pos_valid=True)
 
+
+class Desk(DeskBench):
     def test_asking_for_a_picture_while_he_is_in_another_window(self):
         """2026-12-24 玩家：「自己不动了也没调地图」。别的窗口抢走最前面，正好在要画面：以前一声不吭站到看门狗来。"""
         for ask in (self.task.next_frame, lambda: module._short_capture(self.task)):

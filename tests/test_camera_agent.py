@@ -1,3 +1,4 @@
+import contextlib
 import json
 import os
 import socket
@@ -887,6 +888,335 @@ class LostHelperTests(unittest.TestCase):
         with self.assertRaises(ca.ChildInputError):
             client.call("ping")
         self.assertFalse(client.lost)
+
+
+class Windows:
+    """假的 Windows：谁在最前面、指针停在哪、按着哪些键。发出来的每一下，都记着那一刻谁在最前面。"""
+    GAME, OTHER = 7, 9
+
+    def __init__(self):
+        self.front, self.exists, self.small, self.hands, self.cursor, self.over = self.GAME, True, False, set(), [1000, 500], None
+        self.sent, self.down, self.moved, self.asked = [], set(), 0, []
+
+    def IsWindow(self, hwnd):
+        return self.exists and hwnd == self.GAME
+
+    def IsIconic(self, hwnd):
+        return self.small
+
+    def GetForegroundWindow(self):
+        return self.front
+
+    def GetAsyncKeyState(self, key):
+        return -0x8000 if key in self.hands | self.down else 0
+
+    def FindWindowW(self, kind, title):
+        self.asked.append(kind)
+        return 33                                       # 头一个找到的，是另一个程序的窗口
+
+    def MapVirtualKeyW(self, vk, how):
+        return 0
+
+    def keybd_event(self, vk, scan, flags, extra):
+        self.press(vk, not flags & 2)
+
+    def mouse_event(self, flags, x, y, data, extra):
+        for vk, (down, up) in ca.BUTTON_EVENTS.items():
+            if flags in (down, up):
+                self.press(vk, flags == down)
+        self.moved += bool(flags & 0x8000)
+
+    def press(self, vk, down):
+        self.sent.append((vk, down, self.front))
+        if self.front:                                  # 锁屏、管理员弹窗的时候，一下都送不到
+            (self.down.add if down else self.down.discard)(vk)
+
+    def GetClientRect(self, hwnd, ref):
+        ref._obj.right, ref._obj.bottom = 1920, 1080
+        return 1
+
+    def ClientToScreen(self, hwnd, ref):
+        ref._obj.x, ref._obj.y = ref._obj.x + 100, ref._obj.y + 50
+        return 1
+
+    def GetCursorPos(self, ref):
+        ref._obj.x, ref._obj.y = self.cursor
+        return 1
+
+    def SetCursorPos(self, x, y):
+        self.cursor = [x, y]
+
+    def GetSystemMetrics(self, n):
+        return {76: 0, 77: 0, 78: 2560, 79: 1440}[n]
+
+    def WindowFromPoint(self, point):
+        return self.over or (self.GAME if 100 <= point.x < 2020 and 50 <= point.y < 1130 else self.OTHER)
+
+
+class OnFake(ca.OwnBackend):
+    """系统接口换成假的，一下都发不出去。"""
+
+    def __init__(self, system):
+        self._system = lambda: system
+        super().__init__(Windows.GAME)
+
+
+def own_door(system, may=lambda: True):
+    """真的输入口，后面接着假的 Windows。别的测试也用它。"""
+    return ca.OwnInput(Windows.GAME, may, backend=OnFake(system))
+
+
+def tell(client, cmd, **more):
+    return client.call(cmd, **more)
+
+
+class OwnInputTests(unittest.TestCase):
+    """自己桌面的输入口。两样最要紧：一下都不许按进别的程序；切走、暂停、停用、出错以后，没有键留着。系统接口全是假的。"""
+
+    def setUp(self):
+        self.os, self.t, self.live = Windows(), [0.], [True]
+        self.view = self.enterContext(patch("src.kibo.camera.move_mouse_relative", Mock(side_effect=lambda dx, dy: self.os.sent.append(("view", dx, self.os.front)))))
+        self.own = self.make()
+
+    def make(self, **more):
+        own = ca.OwnInput(Windows.GAME, lambda: self.live[0], clock=lambda: self.t[0], backend=OnFake(self.os), **more)
+        with patch.object(ca.threading, "Thread"):          # 看守的那条线由测试自己一拍一拍地叫
+            own.open()
+        self.addCleanup(own.close)
+        return own
+
+    def leaked(self):
+        """按进别的程序里的：按下、转镜头的那一刻，最前面不是游戏。"""
+        return [row for row in self.os.sent if (row[0] == "view" or row[1]) and row[2] != Windows.GAME]
+
+    def test_presses_turns_and_lets_go(self):
+        self.assertEqual(True, tell(self.own, "ping")["mouse_buttons_v1"])
+        for key in ("w", "mouse_left"):
+            tell(self.own, "key_down", key=key)
+        tell(self.own, "move_relative", dx=5, dy=0)
+        self.assertEqual({0x57, 1}, self.os.down)
+        tell(self.own, "key_up", key="w")
+        self.assertEqual({1}, self.os.down)
+        tell(self.own, "release_all")
+        self.assertEqual((set(), []), (self.os.down, self.leaked()))
+        self.assertIn(("view", 5, Windows.GAME), self.os.sent)
+        self.assertFalse(self.own.away or self.own.lost)
+
+    def test_not_a_single_press_goes_to_another_program(self):
+        """不在最前面、最小化、窗口没了、最前面是空的，他正按着 Alt、Ctrl、Win：按下和转镜头都不发，松键照发。"""
+        def front(value):
+            self.os.front = value
+        for name, leave in dict(other=lambda: front(9), locked=lambda: front(0), small=lambda: setattr(self.os, "small", True), gone=lambda: setattr(self.os, "exists", False),
+                                alt=lambda: self.os.hands.add(0x12), ctrl=lambda: self.os.hands.add(0x11), win=lambda: self.os.hands.add(0x5B), win_right=lambda: self.os.hands.add(0x5C)).items():
+            for cmd, more in (("key_down", dict(key="e")), ("key_down", dict(key="mouse_left")), ("move_relative", dict(dx=9, dy=0))):
+                self.os.__init__()
+                own = self.make()
+                leave()
+                with self.subTest(name=name, cmd=cmd, **more), self.assertRaises(ca.ChildInputAway) as caught:
+                    tell(own, cmd, **more)
+                self.assertIs(caught.exception.sent, False, "一定没有发")
+                self.assertIn("请", str(caught.exception), "不带请字，后面会接上一句请到后台桌面里弄好")
+                self.assertEqual([], [row for row in self.os.sent if row[0] == "view" or row[1]])
+                self.assertTrue(own.away)
+                tell(own, "key_up", key="e")
+                tell(own, "release_all")
+                tell(own, "ping")
+                self.assertIn((0x45, False, self.os.front), self.os.sent, "松键永远放行")
+
+    def test_letting_go_in_one_beat_after_he_switched(self):
+        """按着的时候切走。一直打着招呼的，两秒那道看门狗永远到不了点，也照样一拍就松。"""
+        for ping in (False, True):
+            self.os.__init__()
+            own = self.make()
+            tell(own, "key_down", key="w")
+            tell(own, "key_down", key="mouse_left")
+            own.tick()
+            self.assertEqual({0x57, 1}, self.os.down)
+            self.os.front = Windows.OTHER
+            if ping:
+                tell(own, "ping")
+            own.tick()
+            with self.subTest(ping=ping):
+                self.assertEqual((set(), []), (self.os.down, self.leaked()))
+                self.assertTrue(own.away)
+            self.os.front = Windows.GAME
+            own.tick()
+            self.assertTrue(own.away, "切走过一次就作废，回来也不活过来")
+            with self.assertRaises(ca.ChildInputAway):
+                tell(own, "key_down", key="w")
+            self.assertEqual(set(), self.os.down)
+
+    def test_he_holds_alt_while_a_key_is_down(self):
+        """Alt+Tab 先按下的是 Alt：这时候就松，不等换到别的窗口。"""
+        tell(self.own, "key_down", key="w")
+        self.os.hands.add(0x12)
+        self.own.tick()
+        self.assertEqual((set(), True), (self.os.down, self.own.away))
+
+    def test_a_key_of_ours_is_not_his(self):
+        """他把闪避改成了 Ctrl：我们自己按着的，不能当成他按的。"""
+        tell(self.own, "key_down", key="ctrl")
+        self.own.tick()
+        tell(self.own, "key_down", key="w")
+        self.assertEqual({0x11, 0x57}, self.os.down)
+        tell(self.own, "key_up", key="ctrl")
+        self.os.hands.add(0x11)
+        with self.assertRaises(ca.ChildInputAway):
+            tell(self.own, "key_down", key="e")
+
+    def test_paused_or_stopped_lets_go_in_one_beat(self):
+        for ping in (False, True):
+            self.live[0] = True
+            tell(self.own, "key_down", key="w")
+            self.live[0] = False
+            if ping:
+                tell(self.own, "ping")
+            self.own.tick()
+            self.assertEqual((set(), False), (self.os.down, self.own.away), "停下不是切走")
+
+    def test_not_knowing_whether_it_may_counts_as_no(self):
+        own = self.make()
+        tell(own, "key_down", key="w")
+        own.may = Mock(side_effect=RuntimeError("问不出来"))
+        own.tick()
+        self.assertEqual(set(), self.os.down)
+
+    def test_nobody_calls_for_two_seconds(self):
+        """主循环卡住了：最后一道，和后台桌面的助手一样。"""
+        tell(self.own, "key_down", key="w")
+        self.t[0] = 1.9
+        self.own.tick()
+        self.assertEqual({0x57}, self.os.down)
+        self.t[0] = 2.1
+        self.own.tick()
+        self.assertEqual(set(), self.os.down)
+
+    def test_locked_screen_lets_go_again_when_it_comes_back(self):
+        """锁屏、管理员弹窗：最前面是空的，松键送不到。记着，回来补松一遍，只补一遍。"""
+        tell(self.own, "key_down", key="w")
+        self.os.front = 0
+        self.own.tick()
+        self.assertEqual({0x57}, self.os.down, "这一下没送到")
+        self.own.close()
+        for _ in range(3):
+            self.own.tick()
+        self.assertEqual({0x57}, self.os.down)
+        self.os.front, before = Windows.OTHER, len(self.os.sent)
+        for _ in range(3):
+            self.own.tick()
+        self.assertEqual((set(), [(0x57, False, Windows.OTHER)]), (self.os.down, self.os.sent[before:]))
+
+    def test_an_error_while_turning_lets_go_first(self):
+        """Windows 不收这一下会抛 RuntimeError：先全松，再说成输入出错。"""
+        tell(self.own, "key_down", key="w")
+        self.view.side_effect = RuntimeError("Windows 未接收鼠标输入")
+        with self.assertRaisesRegex(ca.ChildInputError, "请") as caught:
+            tell(self.own, "move_relative", dx=5, dy=0)
+        self.assertNotIsInstance(caught.exception, ca.ChildInputAway)
+        self.assertEqual((set(), False), (self.os.down, self.own.away))
+
+    def test_any_error_in_a_press_leaves_nothing_down(self):
+        tell(self.own, "key_down", key="w")
+        real = self.os.press
+
+        def broken(vk, down):
+            real(vk, down)
+            if down:
+                raise OSError("半路断了")
+        self.os.press = broken
+        with self.assertRaises(ca.ChildInputError):
+            tell(self.own, "key_down", key="e")
+        self.assertEqual(set(), self.os.down, "说不准按没按下去的，也补松")
+
+    def test_only_five_commands(self):
+        for cmd, more in (("tap", dict(key="w")), ("click", dict(x=.5, y=.5)), ("drag", dict(x1=0, y1=0, x2=1, y2=1)), ("launcher_click", {}), ("card_page", {}), ("quit", {}), ("text", {})):
+            with self.subTest(cmd), self.assertRaises(ca.ChildInputError):
+                tell(self.own, cmd, **more)
+        self.assertEqual([], self.os.sent)
+
+    def test_nothing_is_pressed_before_it_opens_or_after_it_closes(self):
+        """没人看着的时候一下都不许按。"""
+        for own in (ca.OwnInput(Windows.GAME, backend=OnFake(self.os)), self.own):
+            own.close()
+            for cmd, more in (("key_down", dict(key="w")), ("move_relative", dict(dx=1))):
+                with self.assertRaises(ca.ChildInputError):
+                    tell(own, cmd, **more)
+            tell(own, "release_all")
+            tell(own, "ping")
+        self.assertEqual([], self.os.sent)
+
+    def test_closing_lets_go_and_the_watching_thread_ends(self):
+        own = ca.OwnInput(Windows.GAME, lambda: self.live[0], backend=OnFake(self.os))
+        own.open()
+        thread = own.thread
+        tell(own, "key_down", key="w")
+        self.assertTrue(thread.is_alive())
+        own.close()
+        thread.join(1.)
+        self.assertEqual((False, set()), (thread.is_alive(), self.os.down))
+
+    def test_the_watching_thread_really_lets_go(self):
+        own = ca.OwnInput(Windows.GAME, lambda: self.live[0], backend=OnFake(self.os))
+        self.addCleanup(own.close)
+        own.open()
+        tell(own, "key_down", key="w")
+        self.os.front = Windows.OTHER
+        until = time.monotonic() + 1.
+        while self.os.down and time.monotonic() < until:
+            time.sleep(.005)
+        self.assertEqual((set(), True), (self.os.down, own.away))
+
+    def test_switching_right_before_the_press(self):
+        """看过一眼、真按下去以前切走了：谁先谁后都不能有键留着。"""
+        real = self.os.MapVirtualKeyW
+
+        def slow(vk, how):
+            self.os.front = Windows.OTHER               # 不到一毫秒的那条缝
+            return real(vk, how)
+        self.os.MapVirtualKeyW = slow
+        with contextlib.suppress(ca.ChildInputError):
+            tell(self.own, "key_down", key="w")
+        self.own.tick()
+        self.assertEqual((set(), True), (self.os.down, self.own.away))
+
+    def test_it_only_knows_its_own_window(self):
+        """电脑上另有一个同一种引擎的窗口：只认任务自己的那一个，不去找头一个。"""
+        tell(self.own, "key_down", key="mouse_left")
+        self.assertEqual([], self.os.asked)
+        self.os.front = 33
+        with self.assertRaises(ca.ChildInputAway):
+            tell(self.own, "key_down", key="e")
+
+    def test_a_pointer_outside_is_moved_to_the_middle_once(self):
+        self.os.cursor = [20, 20]
+        tell(self.own, "key_down", key="mouse_left")
+        self.assertEqual(([1060, 590], 1, {1}), (self.os.cursor, self.os.moved, self.os.down))
+        tell(self.own, "release_all")
+        self.os.over = Windows.OTHER                    # 正中间也盖着别的窗口
+        with patch.object(OnFake, "_whose_window", lambda *_: "。挡在上面的是「QQ.exe」的窗口"), self.assertRaisesRegex(ca.ChildInputError, "QQ.exe.*请"):
+            tell(self.own, "key_down", key="mouse_left")
+        self.assertEqual((2, set(), []), (self.os.moved, self.os.down, self.leaked()))
+
+    def test_the_pointer_is_left_alone_when_he_is_somewhere_else(self):
+        self.os.cursor, self.os.front = [20, 20], Windows.OTHER
+        with self.assertRaises(ca.ChildInputAway):
+            tell(self.own, "key_down", key="mouse_left")
+        self.assertEqual(([20, 20], 0), (self.os.cursor, self.os.moved))
+
+    def test_our_own_little_window_is_called_by_its_name(self):
+        with patch("win32gui.WindowFromPoint", return_value=5), patch("win32gui.GetAncestor", return_value=5), \
+                patch("win32process.GetWindowThreadProcessId", return_value=(1, os.getpid())):
+            said = self.own.backend._whose_window(SimpleNamespace(x=1, y=1), Windows.GAME)
+        self.assertIn("ok-kibo 的小窗", said)
+        self.assertNotIn("python", said)
+
+    def test_a_late_press_is_not_a_press(self):
+        self.assertEqual({"ok": True, "late": True}, tell(self.own, "key_down", key="mouse_left", expires=time.monotonic() - 1.))
+        self.assertEqual([], self.os.sent)
+
+    def test_the_helper_did_not_change(self):
+        """后台桌面的助手一句话都没变：版本号不动，它照样自己找窗口。"""
+        self.assertEqual((13, "子会话里没找到游戏窗口"), (ca.VERSION, ca.SendInputBackend.MISSING))
 
 
 if __name__ == "__main__":

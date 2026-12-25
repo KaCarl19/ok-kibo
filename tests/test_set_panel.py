@@ -473,11 +473,13 @@ class ConsentTests(Panels):
                 self.consent.agree(*actions.HUNTING)
                 body.feed(Feed(facts=facts))
                 env.pump()
-                still = []
+                still, asked = [], []
+                body.pressed.connect(lambda press, asked=asked: asked.append(press.do))
                 with patch.object(actions, "stop_all", side_effect=lambda **_: still.append(self.consent.given(*actions.HUNTING))) as stop, \
                         patch.object(actions, "closing_hunt", return_value=closing):
                     self.press(body, "让软件反复打一种奇波")
                 self.assertEqual(stops, stop.call_count, "已经在收尾的不再叫：再叫一次就是马上放手")
+                self.assertEqual(facts is on, "game_up" in asked, "用自己的桌面，要切到游戏才收得了尾")
                 self.assertEqual([True] * stops, still, "先叫停再收回。反过来，流程自己查到没同意也叫一次停，两次叠起来就是马上放手")
                 self.assertFalse(self.consent.given(*actions.HUNTING))
 
@@ -875,7 +877,7 @@ class MirrorTests(Panels):
 
 
 class EveryPanel(Panels):
-    MINE = ("look", "hotkey", "notify", "consent", "software", "about")
+    MINE = ("look", "hotkey", "boot", "server", "notify", "consent", "software", "about")
 
     def test_fits_when_narrowest_in_both_modes(self):
         for mode in ("advanced", "simple"):
@@ -924,6 +926,31 @@ class WithTheRealShell(env.Case):
     """和真的外壳接在一起：点叉时的判断是同一套，去更新时外壳拦得住。"""
     tabs = [env.HOME]
     old = False
+
+    def test_which_server(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from src.kibo import game_version
+        from src.ui.panels import p_set
+        folder = Path(self.enterContext(TemporaryDirectory()))
+        for name in ("SERVER", "CHOICE"):
+            self.enterContext(patch.object(game_version, name, folder / f"{name}.json"))
+        body = p_set.ServerPanel()
+        body.setParent(self.window)
+        body.show()
+        env.pump()
+        self.assertEqual("软件自己认", body.way.currentText())
+        game_version.met("zh-TW", "")
+        body.sync()
+        self.assertIn("上回认成了繁中服", body.line.note.text())
+        for i, lang, says in ((1, "zh-CN", "照国服的来"), (3, "zh-TW", "繁中服现在只能跑图"), (0, "", "软件看画面上的字认")):
+            body.way.activated.emit(i)
+            with self.subTest(lang=lang):
+                self.assertEqual((lang, i), (game_version.chosen(), body.way.currentIndex()))
+                self.assertIn(says, body.line.note.text())
+        with patch.object(game_version, "choose", side_effect=OSError):
+            body.way.activated.emit(1)
+        self.assertIn("没存上", body.line.note.text())
 
     def test_close_choice_agrees_with_the_shell(self):
         from src.ui.panels import p_set

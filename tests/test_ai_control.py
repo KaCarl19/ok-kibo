@@ -806,6 +806,20 @@ class ErrandTest(FakeTask):
                 self.assertEqual("打开了", errand.report.text)
                 self.task.send_key.assert_called_once_with("esc", down_time=.05)
 
+    def test_no_words_for_a_moment_after_a_key_is_looked_at_again(self):
+        """按完那一瞬间一个字都没有（页面正在淡出）：再看几眼，不再按。看够了还是没字，照旧停手。"""
+        for words, fine in ((["地图", None, None, "任务"], True), (["地图"] + [None] * 99, False)):
+            left = iter(words)
+            self.task.send_key.reset_mock()
+            self.task.cache, self.task.ocr = None, Mock(side_effect=lambda **_: [box(word)] if (word := next(left)) else [])
+            with self.subTest(fine=fine), patch.dict(Task._execute.__globals__, SETTLE=.3, time=Clock()):
+                if fine:
+                    self.assertEqual("完成", self.task._execute("key", {"key": "esc"}, 9)[0])
+                else:
+                    with self.assertRaisesRegex(ValueError, "随后未识别到文字"):
+                        self.task._execute("key", {"key": "esc"}, 9)
+                self.task.send_key.assert_called_once_with("esc", down_time=.05)
+
     def test_a_shop_that_stays_is_left_and_its_picture_kept(self):
         """一直是付费画面，看够了就按 Esc 退出、停下，把那一眼的图留着好对原因。正在付钱的画面一眼就够，不等。"""
         dark, bright = np.zeros((400, 800, 3), np.uint8), np.full((400, 800, 3), 200, np.uint8)
@@ -1274,7 +1288,7 @@ class Helper:
         return held
 
 
-class QuickHandTest(FakeTask):
+class QuickBench(FakeTask):
     """战斗用的快手：真线程、真的看画面，只有画面和助手是假的。"""
     errand = ErrandTest.errand
 
@@ -1320,6 +1334,10 @@ class QuickHandTest(FakeTask):
         while not good():
             self.assertLess(time.perf_counter(), until, "等太久了")
             time.sleep(.005)
+
+
+class QuickHandTest(QuickBench):
+    """后台桌面：键鼠从输入助手出去。"""
 
     def test_keys_go_out_only_by_the_names_it_knows(self):
         def run(port):
@@ -1374,10 +1392,13 @@ class QuickHandTest(FakeTask):
         self.assertEqual([("key_down", "mouse_left"), ("release_all",)], self.helper.rows()[:2])
 
     def test_without_the_helper_it_never_starts(self):
+        """该走后台、助手没连上：绝不能退到他自己的桌面上按。问不出来该走哪边的，也一样。"""
         self.task._ai_child = None
-        report = self.quick(Mock(side_effect=AssertionError("没有助手不该开打")))
-        self.assertFalse(report.ok)
-        self.assertIn("后台桌面", report.text)
+        for asked in (dict(return_value=True), dict(side_effect=RuntimeError("问不出来"))):
+            with self.subTest(asked), patch("src.kibo.map_service.uses_child_session", **asked), patch.dict(self.Quick.__init__.__globals__, OwnInput=Mock(side_effect=AssertionError("不许造"))):
+                report = self.quick(Mock(side_effect=AssertionError("没有助手不该开打")))
+                self.assertFalse(report.ok)
+                self.assertIn("后台桌面", report.text)
 
     def test_only_on_the_mainland_client(self):
         for lang in (None, "ja", "zh-TW"):
@@ -1666,6 +1687,209 @@ class QuickHandTest(FakeTask):
         with patch("src.kibo.channel.work.Shots.add") as kept:
             self.quick(run)
         kept.assert_called_once()                           # 只有作业做完那一次
+
+
+class OwnDeskTest(QuickBench):
+    """游戏开在用户自己的桌面上：同一只快手，键鼠从软件自己的输入口出去。输入口是真的，Windows 是假的。"""
+
+    def setUp(self):
+        super().setUp()
+        from tests.test_camera_agent import Windows, own_door
+        t, self.os, self.made = self.task, Windows(), []
+        t._ai_child, t.paused = None, False
+        t.hwnd.hwnd = Windows.GAME
+        t.hwnd.is_foreground.side_effect = lambda: self.os.front == Windows.GAME
+
+        def door(hwnd, may):
+            self.assertEqual(Windows.GAME, hwnd)
+            self.made.append(own_door(self.os, may))
+            return self.made[-1]
+        self.enterContext(patch.dict(self.Quick.__init__.__globals__, OwnInput=door))
+        self.desk = self.enterContext(patch("src.kibo.map_service.uses_child_session", return_value=False))
+        self.higher = self.enterContext(patch("src.kibo.pc_look.higher", return_value=False))
+        self.enterContext(patch("src.kibo.camera.move_mouse_relative", lambda dx, dy: self.os.sent.append(("view", dx, self.os.front))))
+
+    def presses(self):
+        return [row[0] for row in self.os.sent if row[0] == "view" or row[1]]
+
+    def quick(self, run, **more):
+        report = super().quick(run, **more)
+        self.assertEqual(set(), self.os.down, "怎么结束都要松开")
+        for own in self.made:
+            if own.thread is not None:
+                own.thread.join(1.)
+                self.assertFalse(own.thread.is_alive(), "看守的那条线要收掉")
+        return report
+
+    def test_it_plays_on_his_own_desktop(self):
+        def run(port):
+            self.assertIsNone(self.task._ai_child, "名义上还是没有后台的助手：别处照它认是哪种桌面")
+            for name in ("skill", "attack", "forward"):
+                self.assertTrue(port.down(name))
+                port.up(name)
+            self.assertEqual(1., port.turn(10))
+        self.assertTrue(self.quick(run).ok, self.task.errand.report.text)
+        self.assertEqual([0x45, 1, 0x57], self.presses()[:3])
+        self.assertIn("view", self.presses())
+
+    def test_a_key_while_he_holds_alt(self):
+        """他正按着 Alt 要切走，游戏还在最前面：这时候发 Esc 就是 Alt 加 Esc。不发，算切走过一回；松开了照发。后台桌面、别的任务不查。"""
+        t = self.task
+        t._took_over, t._aways, sent, held = True, 0, [], [True]
+        with patch.object(t, "_input", side_effect=lambda op, a: sent.append(op)), patch.dict(t._execute.__func__.__globals__, his_keys=lambda: held[0]):
+            with self.assertRaisesRegex(ValueError, "Alt"):
+                t._execute("key", {"key": "esc"}, None)
+            self.assertEqual(([], 1), (sent, t._aways))
+            held[0] = False
+            t._execute("key", {"key": "esc"}, None)
+            self.assertEqual((["key"], 1), (sent, t._aways))
+            held[0], t._took_over = True, False
+            t._execute("key", {"key": "esc"}, None)
+            self.assertEqual(["key"] * 2, sent)
+
+    def test_never_made_when_it_must_not(self):
+        """该走后台的、没勾风险的、身份不够的、没有窗口的：输入口都不造，说清为什么。"""
+        t = self.task
+        for change, back, said in ((lambda: setattr(self.desk, "return_value", True), lambda: setattr(self.desk, "return_value", False), "后台桌面"),
+                                   (lambda: setattr(self.higher, "return_value", True), lambda: setattr(self.higher, "return_value", False), "管理员"),
+                                   (lambda: setattr(t.hwnd, "hwnd", 0), lambda: setattr(t.hwnd, "hwnd", 7), "没有找到游戏窗口")):
+            change()
+            with self.subTest(said):
+                report = self.quick(Mock(side_effect=AssertionError("不该开打")))
+                self.assertFalse(report.ok)
+                self.assertIn(said, report.text)
+                self.assertEqual([], self.made)
+            back()
+        own_input = self.Quick.__init__.__globals__["own_input"]
+        t.config["我已了解键鼠模拟的封号风险"] = False
+        with self.assertRaisesRegex(Exception, "封号风险"):
+            own_input(t)
+        t.config["我已了解键鼠模拟的封号风险"] = True
+        self.higher.side_effect = OSError("问不出来")
+        own_input(t)
+        self.assertEqual(1, len(self.made), "身份问不出来的放行")
+
+    def test_he_switches_away_and_this_hand_is_done(self):
+        """切走：当场松开，说切走，不动「说不准」「助手没了」。他回来，这只也不活过来。"""
+        def run(port):
+            self.assertTrue(port.down("forward"))
+            self.os.front = 9
+            self.until(lambda: not self.os.down, .3)
+            self.assertEqual("你切到别的窗口去了，已经停手", port.stopped())
+            self.assertTrue(port.away)
+            before = len(self.presses())
+            for _ in range(2):
+                for name in ("attack", "skill"):
+                    self.assertFalse(port.down(name))
+                port.turn(20)
+                self.os.front = 7                                # 他回来了
+            self.assertEqual(before, len(self.presses()))
+            self.assertEqual((False, False), (port.unsure, port.lost))
+            self.assertEqual("你切到别的窗口去了，已经停手", port.stopped())
+        self.quick(run)
+        self.assertEqual([], [row for row in self.os.sent if (row[0] == "view" or row[1]) and row[2] != 7], "一下都没按进别的程序")
+
+    def test_he_switches_away_at_the_very_press(self):
+        def run(port):
+            stopped = port.stopped
+            port.stopped = lambda: (stopped(), setattr(self.os, "front", 9))[0]       # 问的时候还在，按的时候不在了
+            self.assertFalse(port.down("attack"))
+            del port.stopped
+            self.assertEqual((True, False), (port.away, port.unsure))
+            self.assertEqual([], self.presses())
+        self.quick(run)
+
+    def test_minimised_is_away_not_paused(self):
+        """最小化、有一截出了屏幕，框架会把整个软件停掉：说切走，不说「你按了暂停」。"""
+        ex = self.task.executor
+        ex.paused, ex.blocked_by_pause = False, lambda: ex.paused
+
+        def run(port):
+            self.assertTrue(port.down("forward"))
+            self.task._frame_paused, ex.paused = time.monotonic(), True
+            self.assertIn("切到别的窗口", port.stopped())
+            self.assertTrue(port.away)
+        self.quick(run)
+        self.task._frame_paused, ex.paused = None, False
+
+        def run(port):
+            ex.paused = True                                    # 这回是他自己在旧界面上按的
+            self.assertIn("你按了暂停", port.stopped())
+            self.assertFalse(port.away)
+        self.quick(run)
+        ex.paused = False
+
+    def test_pause_stop_and_error_leave_nothing_down(self):
+        """主循环卡着、谁也没来问：按了暂停、点了停止，看守的那条线自己松。"""
+        ex = self.task.executor
+        for name, stop in dict(pause=lambda: setattr(self.task, "paused", True), stop=lambda: setattr(self.task, "enabled", False),
+                               all=lambda: setattr(ex, "paused", True), risk=lambda: self.task.config.update({"我已了解键鼠模拟的封号风险": False})).items():
+            self.task.paused, self.task.enabled, ex.paused = False, True, False
+            self.task.config["我已了解键鼠模拟的封号风险"] = True
+
+            def run(port):
+                self.assertTrue(port.down("forward"))
+                stop()
+                self.until(lambda: not self.os.down, .3)
+            with self.subTest(name):
+                self.quick(run)
+
+        def run(port):
+            self.task.paused, self.task.enabled = False, True
+            port.down("forward")
+            raise RuntimeError("半路出错")
+        self.task.paused, self.task.enabled, self.task.config["我已了解键鼠模拟的封号风险"] = False, True, True
+        with patch("logging.Logger.exception"):
+            self.quick(run)
+
+    def test_before_it_starts(self):
+        """跑图按着的前进先松开。接管过的不去拽窗口，等他回来；他刚点的作业，切过去一次。"""
+        t, start = self.task, Mock(side_effect=AssertionError("不该开打"))
+        t._holding, t._hold_forward = True, Mock(side_effect=lambda on: setattr(t, "_holding", on))
+        self.quick(lambda port: self.assertFalse(t._holding))
+        t._hold_forward.assert_called_once_with(False)
+        self.os.front, t._took_over = 9, True
+        self.assertIn("切到别的窗口", self.quick(start).text)
+        t.hwnd.bring_to_front.assert_not_called()
+        t._took_over = False
+        with patch("time.sleep"):
+            self.assertIn("没有开打", self.quick(start).text)
+        t.hwnd.bring_to_front.side_effect = lambda: setattr(self.os, "front", 7)
+        self.assertTrue(self.quick(lambda port: self.assertTrue(port.down("skill"))).ok)
+
+    def test_other_clients_and_no_picture_leave_no_thread(self):
+        self.task._game_lang = "ja"
+        self.assertFalse(self.quick(Mock(side_effect=AssertionError("外服不该开打"))).ok)
+        self.assertIsNone(self.made[-1].thread)
+
+    def test_the_word_reader_does_not_fall_asleep_with_him(self):
+        """他切走的时候去认字，框架会让那条线一直睡到他回来。"""
+        def run(port):
+            self.os.front, self.task.ocr = 9, Mock(side_effect=AssertionError("这时候不该认字"))
+            self.assertEqual(("", False), port._wrong(self.shown))
+        self.quick(run)
+
+    def test_losing_the_front_after_the_last_look(self):
+        """点之前最后再看一眼要半秒，他就在这中间切走：没按成，不能写成「完成」。"""
+        def still(frame):
+            self.os.front = 9
+            return True
+        self.task.next_frame = Mock(return_value=np.zeros((400, 800, 3), np.uint8))
+        with patch.object(self.task, "_new_frame", return_value=np.zeros((400, 800, 3), np.uint8)), self.assertRaisesRegex(ValueError, "失去焦点"):
+            self.task._execute("click", dict(x=.5, y=.5), None, still=still)
+        self.task.click.assert_not_called()
+
+    def test_a_click_that_came_too_late(self):
+        """真要点下去的那一刻过了时限、弹出了月卡：没有点，回执要说得出来。"""
+        self.enterContext(patch("src.kibo.pc_look.covering", return_value=""))
+        seen = []
+        self.task.click = Mock(side_effect=lambda *a, **k: seen.append(self.task._wheel_click_until) or False)
+        self.task._wheel_click_until = 1e12
+        self.assertEqual({"late": True}, self.task._input("click", dict(x=5, y=5, expires=time.monotonic() + 5.)))
+        self.assertLess(seen[0], 1e12)
+        self.assertEqual((1e12, set()), (self.task._wheel_click_until, self.task.held), "用完还回去，也没有记成按着")
+        self.task.click = Mock(return_value=True)
+        self.assertIsNone(self.task._input("click", dict(x=5, y=5)))
 
 
 class PaidNamesTest(unittest.TestCase):

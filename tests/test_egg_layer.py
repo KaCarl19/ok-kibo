@@ -108,6 +108,31 @@ class EggLayerTests(unittest.TestCase):
             self.assertIn(word, asked[0])
         self.assertEqual(["新芽山谷"], self.go(agreed=False)[2])
 
+    def test_an_old_yes_still_goes_and_only_hears_of_the_new_thing(self):
+        """以前点过「捡蛋」、没看过「打掉缠上来的」：不再问，直接去；按钮的提示里顺带一句。"""
+        given = {egg_layer.actions.PICKING}
+        with patch.object(consent, "given", lambda *who: who in given), patch.object(egg_layer.actions, "_task", lambda: SimpleNamespace(config={})), \
+                patch.object(egg_layer.actions, "fetch_eggs", lambda *a, **more: ""):
+            button = EggGo(self.layer)
+            self.addCleanup(button.close)
+            button.ask = lambda text: self.fail("不许再问")
+            button.start(["xysg"])
+            button.refresh()
+            self.assertIn("被奇波缠上", button.toolTip())
+            given.add(egg_layer.actions.CLEARING)
+            button.refresh()
+            self.assertNotIn("被奇波缠上", button.toolTip())
+
+    def test_the_first_yes_covers_fighting_back(self):
+        given = set()
+        with patch.object(consent, "given", lambda *who: who in given), patch.object(consent, "agree", lambda *who: given.add(who) or True), \
+                patch.object(egg_layer.actions, "fetch_eggs", lambda *a, **more: ""):
+            button, asked = EggGo(self.layer), []
+            button.ask = lambda text: asked.append(text) or True
+            button.start(["xysg"])
+        self.assertIn("先打掉它们再捡", asked[0])
+        self.assertEqual({egg_layer.actions.PICKING, egg_layer.actions.CLEARING}, given)
+
     def test_later_it_just_goes(self):
         asked, told, started = self.go(agreed=True)
         self.assertEqual(([], ["新芽山谷"]), (asked, started))

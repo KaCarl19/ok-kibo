@@ -1181,10 +1181,11 @@ class EnterWorldTests(unittest.TestCase):
         self.assertEqual([], desk.sent)
 
     def test_both_buttons_are_left_to_the_user_when_asked(self):
+        """「自动启动游戏」关着（主人 2026-12-25 要的开关）：连启动器也不开。旧约定是打开启动器，两个按钮留给他点。"""
         desk = Desk(self, WORLD)
-        with self.assertRaisesRegex(launch.LaunchPaused, "请点「启动游戏」"):
+        with self.assertRaisesRegex(launch.LaunchPaused, "请自己打开游戏"):
             desk.enter(entry=False)
-        self.assertEqual([("launch", "launcher.exe")], desk.sent)
+        self.assertEqual([], desk.sent)
         desk = Desk(self, TITLE, opened=True)
         with self.assertRaisesRegex(launch.LaunchPaused, "请手动点击「开始旅程」"):
             desk.enter(entry=False)

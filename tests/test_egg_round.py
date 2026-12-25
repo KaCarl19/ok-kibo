@@ -257,8 +257,9 @@ class RoundTests(unittest.TestCase):
 
     def go(self, *results, fly=(True, "已到达")):
         """results：每一次捡的结果，蛋名或者 Miss。"""
-        results = iter(results)
+        return self.go_on(iter(results), fly)
 
+    def go_on(self, results, fly=(True, "已到达")):
         def pick(port, nest, scale):
             got = next(results)
             self.at = fix(nest.x, nest.y, mounted=isinstance(got, egg_pick.Miss) and "挡" in str(got))
@@ -336,6 +337,30 @@ class RoundTests(unittest.TestCase):
         self.assertTrue(self.task._backfill_relocate, "卡在那里骑着没下来：下一次先传送走再飞过去")
         self.assertEqual({1: "picked"}, self.marks)
 
+    def test_he_switched_away_while_it_was_at_a_nest(self):
+        """自己的桌面：切走过的，这一个从头再来，不占回数，也不当成「看清了没有蛋」。总有个头：有的程序会一直抢焦点。"""
+        self.nests = self.nests[:1]
+        for own, tries in ((True, 5), (False, 1)):
+            self.task._took_over, self.task._child, self.task._aways, self.marks = True, None if own else Mock(), 0, {}
+            self.flown.clear()
+
+            def looks():
+                for _ in range(4):
+                    self.task._aways += 1
+                    yield egg_pick.Miss("飞到上面看过了，没有蛋", gone=True)
+                yield "蛋·风"
+            with self.subTest(own=own):
+                self.go_on(looks())
+                self.assertEqual((tries, {1: "picked" if own else "gone"}), (len(self.flown), self.marks))
+        self.task._child, self.flown[:] = None, []
+
+        def always():
+            while True:
+                self.task._aways += 1
+                yield egg_pick.Miss("挡")
+        self.go_on(always())
+        self.assertLess(len(self.flown), 30)
+
     def test_a_hiccup_beside_one_nest_does_not_end_the_round(self):
         """取不到画面、找不到窗口之类的小毛病只算这个没捡成。用户叫停要当场停下。"""
         from ok.task.exceptions import CaptureException, TaskDisabledException
@@ -365,6 +390,36 @@ class RoundTests(unittest.TestCase):
         self.nests, self.flown[:], self.task._run_summary = self.nests[:1], [], RunSummary()
         self.assertEqual([(1, "", "按了 F，没看到「获得」")], self.go(lost(), lost(), lost()))
         self.assertEqual(3, len(self.flown))
+
+    def test_a_guarded_nest_is_left_and_tried_once_more_at_the_end(self):
+        """打不得、没打掉的：不在原地再试，别的都捡过了再来一次；再不行就说清楚。"""
+        from src.tasks.clear_hands import BESET, Beset
+        self.nests = self.nests[:2]
+        self.assertEqual([(1, "蛋·风", ""), (2, "蛋·火", "")], self.go(Beset(BESET), "蛋·火", "蛋·风"))
+        self.assertEqual([1000., 1200., 1000.], [x for x, _ in self.flown])
+        self.flown[:], self.task._run_summary = [], RunSummary()
+        self.assertEqual([(1, "", BESET), (2, "蛋·火", "")], self.go(Beset(BESET), "蛋·火", Beset(BESET)))
+        self.assertEqual(3, len(self.flown))
+
+    def test_beaten_but_away_from_the_nest_gets_one_more_flight(self):
+        """打掉了、人回不到原来站的地方：多飞一回，不占试两回的名额，也只多一回。"""
+        from src.tasks.clear_hands import Beset
+        away = lambda: Beset(egg_pick.STRAYED, again=True)
+        self.nests = self.nests[:1]
+        self.assertEqual([(1, "蛋·风", "")], self.go(away(), away(), "蛋·风"))
+        self.flown[:], self.task._run_summary = [], RunSummary()
+        self.assertEqual([(1, "", egg_pick.STRAYED)], self.go(*(away() for _ in range(5))))
+        self.assertEqual(5, len(self.flown), "头一趟三回，补的那一趟两回")
+
+    def test_a_special_one_beside_the_nest_is_written_down_and_left(self):
+        from src.tasks import chest_hands
+        from src.tasks.clear_hands import Beset
+        self.nests = self.nests[:2]
+        with patch.object(chest_hands, "_tell_special") as told:
+            got = self.go(Beset(egg_pick.SPECIAL), "蛋·火")
+        self.assertEqual([(1, "", egg_pick.SPECIAL), (2, "蛋·火", "")], got)
+        self.assertEqual("捡蛋", told.call_args.args[2])
+        self.assertEqual(2, len(self.flown), "这一趟不再来")
 
     def test_a_full_bag_does_not_fly_to_every_nest(self):
         """蛋背包满了，按 F 没有反应，以前会把剩下的巢一个个都飞一遍，再补一轮，要一两个小时。"""

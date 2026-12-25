@@ -824,8 +824,21 @@ class GroundTests(unittest.TestCase):
         self.assertEqual([(4., 0.)], hp.posts(moat, (-13., 0.), apart))
         wall = self.land(lambda x, z: x * 0., solids=lambda x, z: [(0., 3.)] if 14 < x < 18 else [])
         self.assertEqual([(4., 0.)], hp.posts(wall, (-13., 0.), apart))
-        self.assertEqual([(4., 0.)], hp.posts(flat, (-13., 0.), apart, shut=lambda x, z: x > 20.))
-        self.assertEqual([], hp.posts(moat, (24., 0.), close), "一个都走不过去，就在原地看")
+        self.assertEqual([(4., 0.)], hp.posts(flat, (-13., 0.), apart, shut=lambda x, z: x > 20., edge=False))
+        self.assertEqual([], hp.posts(moat, (24., 0.), close, edge=False), "一个都走不过去，就在原地看")
+
+    def test_goes_as_far_as_the_dry_ground(self):
+        """群落140：三个刷新点都在水里，五趟都是一步没走就说没有重生。走到离它最近、看得到名牌的干地；够不着那么近的还是不去。"""
+        stand, start = ((0., 0., 0.),), (-20., 0.)
+        for wide in (4., 9.):                            # 它四周这么宽的水
+            (at,), = [hp.posts(self.land(lambda x, z: x * 0., water=lambda x, z: abs(x) < wide), start, stand)]
+            self.assertTrue(-hp.SIGHT_M < at[0] <= -wide + .5, (wide, at))
+            self.assertAlmostEqual(0., at[1])
+        self.assertEqual([], hp.posts(self.land(lambda x, z: x * 0., water=lambda x, z: abs(x) < 15.), start, stand), "干地离它太远，看不到")
+        self.assertEqual([(0., 0.)], hp.posts(self.land(lambda x, z: x * 0.), start, stand), "走得到的不变")
+        cliff = self.land(lambda x, z: np.where(x > -5., 8., 0.))
+        (at,), = [hp.posts(cliff, start, stand)]
+        self.assertTrue(-hp.SIGHT_M < at[0] < -5., at)
 
     def test_what_is_under_your_own_feet_does_not_count(self):
         """人站在浅水边、贴着树干：往外走得开就行，脚下那两米不查。"""
@@ -876,8 +889,27 @@ class GroundTests(unittest.TestCase):
 
     def test_steep_everywhere_is_reported_not_hidden(self):
         s = hp.with_ground([spot("a")], self.land(lambda x, z: x * 1.2))[0]
-        self.assertGreater(s.rough, hp.ROUGH_M)
+        self.assertTrue(hp.ROUGH_M < s.rough < math.inf, "有落点，只是陡：不能说成没有能落脚的地方")
         self.assertEqual(hp.choose([s], Want(), RATES, **ANY)[1], {"落点太陡": 1})
+
+    def test_says_when_they_live_in_a_cave(self):
+        """挑不出落点的，以前都说「落点太陡」。头顶和四周全盖着的是在洞里；头上只有一棵树、四周全是水的，是旁边没有能落脚的地方。"""
+        flat = lambda x, z: x * 0.
+        cave = self.land(flat, solids=lambda x, z: [(20., 25.)])
+        tree = self.land(flat, water=lambda x, z: np.hypot(x, z) > 3., solids=lambda x, z: [(5., 9.)] if math.hypot(x, z) < 2. else [])
+        for data, why in ((cave, hp.CAVE), (tree, hp.NO_LAND), (self.land(lambda x, z: x * 0. + 20.), hp.CAVE)):
+            s, = hp.with_ground([spot("a", stands=((0., 0., 5. if data is not cave and data is not tree else 0.),))], data)
+            with self.subTest(why):
+                self.assertEqual({why: 1}, hp.choose([s], Want(), RATES, **ANY)[1])
+        s, = hp.with_ground([spot("a", stands=((0., 0., 0.),))], cave)
+        self.assertEqual({hp.CAVE: 1}, hp.choose([s], Want(), RATES, keep_out=[(0., 0., 50.)], **ANY)[1], "洞上面正好是首领领地，也说在洞里")
+
+    def test_why_not_the_others_in_a_few_words(self):
+        self.assertEqual("", hp.rest({}))
+        self.assertEqual("", hp.rest({hp.LATER: 2, "不在选的那几群里": 5, hp.CLASH: 1}), "这几样别处另有话说，或者是他自己选的")
+        self.assertEqual("另外 2 处不出特殊奇波", hp.rest({"不出特殊奇波": 2, "首领": 0}))
+        self.assertEqual("另外 5 处等级太高；3 处在洞里，头顶盖着，骑着坐骑落不下去；2 处不出特殊奇波；还有 2 处也去不了",
+                         hp.rest({"等级太高": 5, hp.CAVE: 3, "不出特殊奇波": 2, "首领": 1, "任务怪": 1}), "缘故再多也只说三种，别撑乱界面")
 
     def test_hole_or_missing_package_leaves_it_unknown(self):
         hole = self.land(lambda x, z: x * 0.)

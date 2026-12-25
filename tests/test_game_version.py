@@ -1,4 +1,5 @@
 """游戏资源版本检查（game_version）：只看文件名，不碰文件内容。"""
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -36,6 +37,38 @@ class VersionTests(unittest.TestCase):
         self.assertEqual(35614636, game_version.installed(self.exe))
         self.put(".res/raw_streaming_package/ManifestFiles", "00_raw_streaming_package_35700001.bytes")
         self.assertEqual(35700001, game_version.installed(self.exe))
+
+    def test_he_says_which_server_it_is(self):
+        """主人 2026-12-25：允许玩家自己换。选了就不看画面认；改回自动，上回认错的也不算数。"""
+        from src.kibo import game_locale
+        for name, file in (("STORE", "game_version.json"), ("SERVER", "game_server.json"), ("CHOICE", "game_server_choice.json")):
+            self.enterContext(patch.object(game_version, name, self.root / "user_data" / file))
+        self.assertEqual(("", None), (game_version.chosen(), game_version.server()))
+        game_version.met("zh-TW", self.exe)
+        self.assertEqual("zh-TW", game_version.server())
+        game_version.choose("zh-CN")
+        self.assertEqual(("zh-CN", "zh-CN", False), (game_version.chosen(), game_version.server(), game_version.foreign(self.exe)))
+        task = SimpleNamespace(_game_lang="zh-TW")
+        game_locale.observe(task, ["幫助", "心得", "家園中樞", "離開家園"])
+        self.assertEqual("zh-CN", task._game_lang)
+        game_version.choose("ja")
+        game_locale.observe(task, [])
+        self.assertEqual("ja", task._game_lang)
+        game_version.choose("")
+        self.assertEqual(("", None), (game_version.chosen(), game_version.server()))
+        game_version.CHOICE.write_text('{"lang": "别的"}', encoding="utf-8")
+        self.assertEqual("", game_version.chosen(), "写坏了的当自动认")
+
+    def test_two_choices_in_the_same_instant(self):
+        """连着换两次，文件时间一样（云端打包机上碰到过）：也照后一次的，不能还是前一次读的。"""
+        for name, file in (("SERVER", "game_server.json"), ("CHOICE", "game_server_choice.json")):
+            self.enterContext(patch.object(game_version, name, self.root / "user_data" / file))
+        game_version.choose("zh-CN")
+        at = game_version.CHOICE.stat()
+        self.assertEqual("zh-CN", game_version.chosen())
+        game_version.choose("zh-TW")
+        os.utime(game_version.CHOICE, ns=(at.st_atime_ns, at.st_mtime_ns))
+        self.assertEqual("zh-TW", game_version.chosen())
 
     def test_unknown_layout_is_not_guessed(self):
         self.assertIsNone(game_version.installed(self.exe))

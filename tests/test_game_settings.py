@@ -846,6 +846,37 @@ class BeforeRunTests(unittest.TestCase):
         self.assertTrue(task._settings_fit((gs.RUN,)))
         self.assertEqual(["settings"] * 3, self.did)
 
+    def own(self):
+        """自己的桌面：没有助手，窗口也没有 info 这一问。"""
+        self.enterContext(patch("ok.og", NS(device_manager=NS(hwnd_window=NS(hwnd=111)))))
+        task = fit()
+        task._child = None
+        return task
+
+    def test_on_his_own_desktop_it_can_be_shut_again(self):
+        self.assertTrue(tested.DESK, "2026-12-25 实机过了")
+        self.enterContext(patch.object(tested, "DESK", False))
+        task = self.own()
+        self.assertTrue(task._own_settings((gs.RUN,)))
+        self.assertEqual([], self.did)
+        task.log_info.assert_not_called()
+        self.assertTrue(task._own_settings((gs.HUNT,)))
+        self.assertIn("默认的键", self.said(task))
+        self.assertEqual([], self.did)
+
+    def test_on_his_own_desktop_once_it_is_proven(self):
+        """打开以后：同一次开的游戏只看一回，照窗口号认；说话不提后台桌面。"""
+        task = self.own()
+        with patch.object(tested, "DESK", True):
+            self.assertTrue(task._own_settings((gs.RUN,)))
+            self.assertTrue(task._own_settings((gs.RUN,)))
+            self.assertEqual((["settings"], (None, 111, "aaaa1111")), (self.did, task._settings_seen[0]))
+            task._settings_seen = None
+            problems = [NS(stop=True, name="小地图锁定模式", say="改成锁定方向", value="", act="stop")]
+            with patch.object(gs, "problems", return_value=problems), patch.object(gs, "tell", return_value="请改"):
+                self.assertFalse(task._own_settings((gs.RUN,)))
+        self.assertNotIn("后台桌面", self.said(task))
+
     def test_the_account_recognised_on_the_way_is_the_one_that_counts(self):
         """作业开头会认一遍现在是哪个号（见 work.begin）：头一回用、刚换过号的，看之前和看之后写的不是同一个。"""
         task, self.tag = fit(), ""

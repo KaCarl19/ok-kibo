@@ -17,7 +17,7 @@ from tests import _floating_env as env
 from tests.test_home_panels import Board, Home, clipped, inside, settle, space, words
 from tests.test_hunt_panel import Prefs
 from tests.test_shell import RISK, Shelled
-from tests.test_ui_state import BOTH, Film, facts, last, over, running, tally, today
+from tests.test_ui_state import BOTH, Film, facts, last, over, running, tally, today, ui_state
 
 load_tests = env.own_process(__name__)
 ALL = "run", "chest", "egg"
@@ -182,9 +182,8 @@ class Says(Block):
     def test_what_cannot_be_done_says_why(self):
         """灰掉的勾旁边写为什么；时间不算它，也不带进这一趟。"""
         for more, off, note, why, minutes in (
-                (dict(where="desk"), ("chest",), "要在后台跑", "捡宝箱要在后台跑：碰到宝箱怪得马上跑开，用你自己的桌面做不到。", "大约 52 分钟"),
                 (dict(bare=("xysg", "fls")), ("chest", "egg"), "没有地形资料", "这台电脑没有新芽山谷、弗利斯城邦的地形资料，捡蛋先用不了。", "大约 35 分钟"),
-                (dict(server="日服"), ("chest", "egg"), "日服还不能", "日服现在只能跑图，别的还没做好。", "大约 35 分钟")):
+                (dict(server="日服"), ("chest", "egg"), "日服还不能", "日服现在只能跑图，别的还没做好。不是日服的，到「设置」里「是哪个服」选。", "大约 35 分钟")):
             with self.subTest(more):
                 panel = self.show(facts(**today(**SOME), **more))
                 self.assertEqual({kind: kind not in off for kind in ALL}, {kind: panel.ticks[kind].box.isEnabled() for kind in ALL})
@@ -195,15 +194,30 @@ class Says(Block):
                 self.assertNotIn("宝箱", panel.line.text())
                 if "egg" in off:
                     self.assertFalse(panel.cards["egg"].go.isEnabled())
-        self.show(facts(where="desk", **today(**SOME)))
-        self.assertEqual("换成在后台跑", self.panel.cards["chest"].go.text())
-        self.panel.cards["chest"].go.clicked.emit()
-        self.assertEqual([("set_where", "back")], self.did())
-        self.show(facts(where="desk", can_back=False, **today(**SOME)))
-        self.assertFalse(self.panel.cards["chest"].go.isVisible(), "这台电脑开不了后台桌面，按了也没用")
         self.show(facts(bare=("fls",), **today(**SOME)))
         self.assertEqual((True, "这台电脑没有弗利斯城邦的地形资料，捡蛋先用不了。"), (self.panel.ticks["egg"].box.isEnabled(), self.panel.cards["egg"].what.text()))
         self.assertIn("捡蛋（8 处）", self.panel.line.text())
+
+    def test_my_own_desktop_does_all_three(self):
+        """主人 2026-12-25：每一样两种桌面都能用。用自己的桌面，三样都勾得上、点得了，底下写清别碰鼠标键盘、切走了等多久。"""
+        for back in (True, False):
+            panel = self.show(facts(where="desk", can_back=back, **today(**SOME)))
+            self.assertEqual([True] * 3, [panel.ticks[kind].box.isEnabled() for kind in ALL])
+            self.assertEqual(("接着捡宝箱", True), (panel.cards["chest"].go.text(), panel.cards["chest"].go.isEnabled()))
+            for words in ("鼠标键盘", "3 分钟", "自己打开游戏"):
+                self.assertIn(words, panel.foot.text())
+            self.assertEqual([], clipped(panel))
+        self.assertNotIn("鼠标键盘", self.show(facts(**today(**SOME))).foot.text(), "在后台跑的，照常用电脑")
+
+    def test_not_picked_where_yet_goes_home_first(self):
+        """还没选在哪里跑：这一页不拦哪一样，可点大按钮是先去选，什么都不会开始。"""
+        f = facts(ran_before=False, where=None, setup=frozenset(), risk=False, **today(choice=BOTH))
+        self.assertEqual("", ui_state.why_not(f, "chest"))
+        with patch("src.ui.actions.FLIP_S", 0):
+            panel = self.show(f)
+            panel.go.clicked.emit()
+        self.assertEqual([("go_home", None)], self.did())
+        self.assertFalse([kind for kind in ALL if panel.cards[kind].go.isEnabled()])
 
     def test_busy_with_something_else(self):
         for name in ("首页开始的", "在打奇波", "在做作业", "别的程序占着"):
@@ -454,6 +468,31 @@ class Asking(Ready, Shelled):
         self.assertEqual((True, True, "整图全覆盖", BOTH), (config["贴地 30 米（试验）"], config["地形提前爬升"], config["路线来源"], config["整图地图"]))
         self.assertTrue(self.consent.given(*self.actions.CHESTING) and self.consent.given(*self.actions.PICKING))
 
+    def test_an_old_yes_starts_as_before_and_offers_to_fight_back(self):
+        """以前点过头的：开始的时候一句都不问，照旧去捡。大按钮下面多一行「看说明」，说明在原地摊开，点了同意那一行就没了。"""
+        self.assertFalse(self.panel.clear_row.isVisible(), "一样都没点过头的，第一次的说明里会写，不用另说")
+        self.agree_all()
+        self.assertTrue(self.panel.clear_row.isVisible())
+        self.tap(self.panel.clear_see)
+        self.assertIn("不同意也照样捡", self.asked)
+        self.assertIs(self.panel.question.no, QApplication.focusWidget())
+        self.tap(self.panel.question.no)
+        self.assertEqual((False, True, []), (self.consent.given(*self.actions.CLEARING), self.panel.clear_row.isVisible(), self.started))
+        self.tap(self.panel.clear_see)
+        self.tap(self.panel.question.yes)
+        self.assertEqual((True, False, []), (self.consent.given(*self.actions.CLEARING), self.panel.clear_row.isVisible(), self.started), "只是点头，不开始")
+
+    def test_an_old_yes_is_never_asked_again_on_the_way_out(self):
+        self.agree_all()
+        self.tap(self.panel.cards["egg"].go)
+        self.assertEqual((1, "", False), (len(self.started), self.asked, self.consent.given(*self.actions.CLEARING)))
+
+    def test_the_first_yes_covers_fighting_back(self):
+        self.tap(self.panel.cards["egg"].go)
+        self.assertIn("先打掉它们再捡", self.asked)
+        self.tap(self.panel.question.yes)
+        self.assertTrue(self.consent.given(*self.actions.CLEARING))
+
     def test_saying_no_to_one_does_the_others(self):
         self.tap(self.panel.go)
         self.tap(self.panel.question.other)
@@ -701,14 +740,23 @@ class Asking(Ready, Shelled):
         self.tick()
         self.assertEqual((0, ()), (self.actions.counting(), self.actions.daily()))
 
-    def test_barred_kinds_are_left_out_of_the_day(self):
+    def test_my_own_desktop_takes_the_chests_along(self):
+        """用自己的桌面，宝箱照样带着；以前点过头的，先打掉再捡那一行也照样露出来。"""
         self.agree_all()
         self.env.devices.capture = "WGC"
         self.window.run_bar.hotkey = lambda: "F9"
         self.tick()
+        self.assertTrue(self.panel.clear_row.isVisible())
         with patch.object(self.actions, "when_ready", lambda launch: launch() or ""):
             self.tap(self.panel.go)
-        self.assertEqual((("run", "egg"), ()), (self.started[0][0].want, self.started[0][0].chest))
+        self.assertEqual((ALL, {"xysg", "fls"}), (self.started[0][0].want, set(self.started[0][0].chest)))
+
+    def test_barred_kinds_are_left_out_of_the_day(self):
+        from src.ui.panels import p_hunt
+        self.agree_all()
+        with patch.object(p_hunt, "grounds", lambda: dict.fromkeys(("xysg", "fls"), "none")):
+            day, needs = self.actions.day_ahead(BOTH, ALL)
+        self.assertEqual((("run",), (), (), ()), (day.want, day.chest, day.egg, needs))
 
     def test_never_reads_the_ground_while_it_is_unpacked(self):
         """资料正在展开的时候翻到这一页：一次都不去问哪里有蛋，问了窗口要停十来秒。"""
@@ -918,7 +966,7 @@ class OnHome(Home):
             for link in (self.block.chest.go, self.block.egg.go, self.block.all):
                 link.clicked.emit()
         self.assertEqual([("do_daily", (BOTH, "chest")), ("do_daily", (BOTH, "egg")), ("see_block", "daily")], [(call.args[0].do, call.args[0].arg) for call in did.call_args_list])
-        self.assertEqual([("宝箱：今天开了 8 个，29 处没看（要在后台跑）", False), ("蛋：新芽山谷 8，弗利斯城邦 6", True)], self.rows(where="desk", **today(**SOME)), "用自己的桌面捡不了宝箱")
+        self.assertEqual([("宝箱：今天开了 8 个，29 处没看", True), ("蛋：新芽山谷 8，弗利斯城邦 6", True)], self.rows(where="desk", **today(**SOME)), "用自己的桌面也捡得了")
         self.assertEqual(("蛋：新芽山谷 8，弗利斯城邦 6（日服还不能）", False), self.rows(server="日服", **today(**SOME))[1])
         self.assertEqual(("蛋：弗利斯城邦 6（没有地形资料）", False), self.rows(server="", bare=("fls",), **today(xysg=0, eggs=((0, 8), (6, 0)), choice=BOTH))[1], "收起「去捡」，也说为什么")
         self.assertEqual("蛋：跑图时没看到", self.rows(bare=(), **today(xysg=0, fls=0, choice=BOTH))[1][0], "两张图今天都跑过了，不叫他再先跑一趟")
@@ -956,7 +1004,7 @@ class OnHome(Home):
         with patch.object(shell.state.index, "ran_before", True), patch.object(shell, "toast") as said:
             shell._greet_daily()
             shell._greet_daily()
-        self.assertEqual(["捡蛋也放进左边的「每天刷新」了，能挑几样一起做。", "试验：能在后台捡每日宝箱了，在左边的「每天刷新」里。"], [call.args[0] for call in said.call_args_list])
+        self.assertEqual(["捡蛋也放进左边的「每天刷新」了，能挑几样一起做。", "试验：能捡每日宝箱了，在左边的「每天刷新」里。"], [call.args[0] for call in said.call_args_list])
         shell.prefs.put(seen={})
         with patch.object(shell.state.index, "ran_before", False), patch.object(shell, "toast") as said:
             shell._greet_daily()
@@ -1030,7 +1078,7 @@ class Kept(unittest.TestCase):
         from src.ui.texts import TEXTS
         root = Path(__file__).resolve().parents[1] / "src/ui"
         source = "".join(path.read_text("utf-8") for path in root.rglob("*.py") if path.name != "texts.py")
-        made = {f"daily.{a}_{b}" for a, some in (("first", ("chest", "egg", "hit", "catch")), ("agree", ("chest", "egg", "hit", "catch")), ("skip", ("chest", "egg")), ("tick", ("back", "ground", "abroad")),
+        made = {f"daily.{a}_{b}" for a, some in (("first", ("chest", "egg", "hit", "catch")), ("agree", ("chest", "egg", "hit", "catch")), ("skip", ("chest", "egg")), ("tick", ("ground", "abroad")),
                                                  ("home_chest", ("none", "some", "all")), ("run", ("go", "on", "go_both", "on_both")), ("mimic", ("leave", "hit", "catch"))) for b in some}
         made |= {f"daily.mimic_{one}_note" for one in ("leave", "hit", "catch")} | {f"state.chest.{one}" for one in ("say", "title", "line", "line_first", "done", "none")} | {f"daily.{kind}" for kind in ALL} | {"last.chest"}
         mine = [key for key in TEXTS if key.startswith(("daily.", "state.chest.", "state.all.", "toast.daily"))]
@@ -1043,7 +1091,7 @@ class Kept(unittest.TestCase):
         source = (Path(__file__).resolve().parents[1] / "src/tasks/KiboRouteTask.py").read_text("utf-8")
         if "CHESTS, ON_MIMIC" not in source:
             self.skipTest("跑图任务那边还没合进来")
-        for one in (actions.CHESTS, actions.ON_MIMIC, *actions.MIMICS.values(), *(who for _kind, who in (actions.CHESTING, actions.HITTING, actions.CATCHING))):
+        for one in (actions.CHESTS, actions.ON_MIMIC, *actions.MIMICS.values(), *(who for _kind, who in (actions.CHESTING, actions.HITTING, actions.CATCHING, actions.CLEARING)), actions.CLEAR):
             self.assertIn(f'"{one}"', source)
 
 

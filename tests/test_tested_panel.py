@@ -88,11 +88,10 @@ class WhoTests(home.Board):
         from src.kibo import tested
         from src.ui.panels.p_tested import blind
         on, off = {CHECK: True}.get, {CHECK: False}.get
-        for want, args in ((False, ("", True, on)), (False, ("zh-CN", True, on)), (True, ("ja", True, on)), (True, ("zh-TW", True, on)), (True, ("", False, on)), (True, ("", True, off))):
+        for want, args in ((False, ("", True, on)), (False, ("zh-CN", True, on)), (True, ("ja", True, on)), (True, ("zh-TW", True, on)), (False, ("", False, on)), (True, ("ja", False, on)), (True, ("", True, off))):
             self.assertEqual(want, blind(*args), args)
-        with patch.object(tested, "DESK", True):
-            self.assertFalse(blind("", False, on))
-            self.assertTrue(blind("ja", False, on))
+        with patch.object(tested, "DESK", False):
+            self.assertTrue(blind("", False, on))
 
     def test_a_finished_map_proves_it_until_the_mount_fails(self):
         from src.ui.panels.p_tested import proved
@@ -407,6 +406,7 @@ class ActionTests(acts.Running):
 
     def test_the_sheet(self):
         """自己的桌面、软件看不到的，头一次先请他对。对过、换一个号、对的是还没认出号的那一份，都要分得清。"""
+        self.enterContext(patch("src.kibo.tested.DESK", False))         # 软件看不到设置的那种：现在是外服，以前自己的桌面也是
         self.back = False
         self.assertEqual("tested", self.a.start_run())
         self.assertEqual(((), "zh-CN"), self.a.to_ask())
@@ -422,6 +422,7 @@ class ActionTests(acts.Running):
 
     def test_other_trips_only_ask_about_the_sheet(self):
         """捡蛋、去一处、画的线，路线是软件借好的，不问「让软件规划」；软件看不到的照样先请他对。地方由界面给，AI 叫的不拦。"""
+        self.enterContext(patch("src.kibo.tested.DESK", False))         # 软件看不到设置的那种：现在是外服，以前自己的桌面也是
         from src.kibo import consent
         self.task.config[SOURCE] = AUTO
         with patch.object(consent, "given", lambda *_: True):
@@ -503,6 +504,7 @@ class Front(home.Home):
 
 class LineTests(Front):
     def test_green_only_after_everything_was_seen(self):
+        self.enterContext(patch("src.kibo.tested.DESK", False))         # 软件看不到设置的那种：现在是外服，以前自己的桌面也是
         self.assertEqual(WILL, self.said)
         self.account("甲")
         self.looked(self.good(), "甲")
@@ -588,6 +590,7 @@ class LineTests(Front):
 
     def test_who_finished_a_map_is_not_told_he_checked(self):
         """跑完过一整张图的老玩家，从来没对过那三样：不能写成他自己对的。"""
+        self.enterContext(patch("src.kibo.tested.DESK", False))         # 软件看不到设置的那种：现在是外服，以前自己的桌面也是
         self.env.devices.capture = "WGC"
         self.shell.state.index.recent = lambda *_: (last(ended="done"),)
         self.tick()
@@ -734,6 +737,7 @@ class AskTests(Front):
         self.assertTrue(self.notes.checked(""))
 
     def test_check_again(self):
+        self.enterContext(patch("src.kibo.tested.DESK", False))         # 软件看不到设置的那种：现在是外服，以前自己的桌面也是
         self.desk()
         self.notes.check("")
         self.tick()
@@ -754,6 +758,7 @@ class AskTests(Front):
 
     def test_somewhere_else_goes_on_after_the_sheet(self):
         """地图上点的「去这里」「去捡蛋」：先翻到首页请他对，对过了接着做，不用回去再点一次。"""
+        self.enterContext(patch("src.kibo.tested.DESK", False))         # 软件看不到设置的那种：现在是外服，以前自己的桌面也是
         from src.ui import line_layer
         self.desk()
         again = Mock()

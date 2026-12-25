@@ -26,6 +26,13 @@
 > [!CAUTION]
 > **Read this first: you may be banned.** Automatic runs, egg and chest collection, farming and everything else that uses the mouse and keyboard **can get your account banned, in the background too**. The app presses keys and moves the mouse for you, which may break the game's rules. If the publisher detects it, you may be banned. If you do not want that risk, use only the map or 帮我盯着 (Watch for me). Those two never touch your mouse or keyboard. [Read the full risk](#ban-risk)
 
+> [!IMPORTANT]
+> **Check two game settings before the first run. It cannot run without them:**
+> - In 控制 (Controls), 空中骑乘快捷操作 (Quick mount in the air): choose **长按跳跃** (Hold jump). The game's default is 连续跳跃 (Jump repeatedly), so **change it if you never have**.
+> - In 其他 (Other), 小地图锁定模式 (Minimap lock mode): choose **锁定方向** (Fixed direction).
+>
+> For everything else, see [Game settings](#game-settings).
+
 <p align="center">
   <a href="https://github.com/KaCarl19/ok-kibo/releases/latest"><img src="https://img.shields.io/github/v/release/KaCarl19/ok-kibo?style=flat-square&label=latest&labelColor=112f3d&color=ad1a68" alt="Latest version"></a>
   <a href="#requirements"><img src="https://img.shields.io/badge/Windows-10%20%2F%2011%20%C2%B7%2064--bit-1c6545?style=flat-square&labelColor=112f3d" alt="Windows 10 or 11, 64-bit"></a>
@@ -61,7 +68,7 @@ Click a clip to see it on the website (Chinese). Unless noted, these are real re
 
 It follows the real terrain close to the ground, goes around mountains, checks the places where Kibo appear, and goes back for missed spots at the end. In the latest runs, 新芽山谷 took 21 minutes and 弗利斯城邦 took 29, and each missed only two of the places where Kibo appear.
 
-The clip shows a dragon mount. A dragon has not completed a whole map yet, so take the [butterfly mount](#choosing-a-mount) for your first run.
+The clip shows a dragon mount. If in doubt, take the [butterfly mount](#choosing-a-mount) for your first run.
 
 ### Shows where you are on the map
 
@@ -109,7 +116,7 @@ In the background, it opens the official launcher and enters the open world in a
 
 <picture><img src="https://kacarl19.github.io/ok-kibo/media/tag-risk-en.svg" height="38" alt="Uses mouse and keyboard, ban risk"></picture>
 
-Do a run first: the app notes which nests have eggs. Then click 去捡蛋 (Collect eggs), and it flies to them one by one. Over several runs, it collected 59 of the 65 eggs it could reach. Large nests guarded by Kibo cannot be collected.
+Do a run first: the app notes which nests have eggs. Then click 去捡 (Collect) in the egg row under 每天刷新 (Daily) on the home page, and it flies to them one by one. Over several runs, it collected 59 of the 65 eggs it could reach. Large nests guarded by Kibo cannot be collected.
 
 <br clear="all">
 
@@ -129,7 +136,7 @@ Click a spot on the map, then 去这里 (Go here). It stops outside boss areas. 
 
 <picture><img src="https://kacarl19.github.io/ok-kibo/media/tag-risk-en.svg" height="38" alt="Uses mouse and keyboard, ban risk"></picture> <picture><img src="https://kacarl19.github.io/ok-kibo/media/tag-trial-en.svg" height="38" alt="Experimental"></picture>
 
-Choose a few species and it goes round their spots, hoping for a rare one. When one appears, it stops and calls you. Background desktop only. The longest session so far was 22 minutes. Finding one is pure luck and [slow](#before-you-use-repeated-farming).
+Choose a few species and it goes round their spots, hoping for a rare one. When one appears, it stops and calls you. It works on the background desktop and on your own. The longest session so far was 33 minutes, in the background. Finding one is pure luck and [slow](#before-you-use-repeated-farming).
 
 <br clear="all">
 
@@ -151,7 +158,7 @@ Click the one that fits you.
 **Ban risk:** these two only look at the game picture. They send no key presses and do not touch the game's memory. You do not need to tick anything.
 
 1. [Install](#install) and open the app.
-2. Open the game yourself, enter the open world and close all menus, so the whole minimap at the top left is visible. In the game's 设置 (Settings), 其他 (Other), set 小地图 (Minimap) to 锁定方向 (Fixed direction).
+2. Open the game yourself, enter the open world and close all menus, so the whole minimap at the top left is visible. In the game's 设置 (Settings), 其他 (Other), set 小地图锁定模式 (Minimap lock mode) to 锁定方向 (Fixed direction).
 3. Click 地图 (Map) on the left to see where you are, what is around you and which places were checked today.
 4. To have rare Kibo noted while you play, click 帮我盯着 (Watch for me) on the home page.
 
@@ -167,7 +174,7 @@ On the Japanese and Traditional Chinese servers, please use the map only for now
 **Ban risk: yes.** Read the [full risk](#ban-risk) first. If you cannot accept it, do not use this.
 
 1. [Install](#install), open the app and choose 用我现在的桌面 (On my current desktop). It works right away. In 1.1.0 it has only had one short test, so please watch the first few runs. To keep using your PC, take the next one instead.
-2. Open the game yourself and enter the open world. [Change five settings and get on the butterfly mount](#first-run).
+2. Open the game yourself and enter the open world. [Change the game settings](#game-settings) and get on the butterfly mount.
 3. Read the risk notice, tick the box yourself, then click 开始跑图 (Start).
 4. Leave the mouse and keyboard alone while it runs. To stop, click 停止 (Stop) or press <kbd>F9</kbd>.
 5. Look at 发现 (Found) afterwards. You catch the rare Kibo yourself.
@@ -185,10 +192,10 @@ The first run covers only 新芽山谷. The author's own runs took about half an
 
 1. [Install](#install), open the app and choose 在后台跑 (In the background). Try one run on your own desktop first.
 2. Follow [Setting up the background desktop](#setting-up-the-background-desktop). This takes a few extra steps once.
-3. Log in to the game on that desktop, change the five settings and get on the butterfly mount.
+3. Log in to the game on that desktop, change the [game settings](#game-settings) and get on the butterfly mount.
 4. Read the risk notice, tick the box yourself, then click 开始跑图 (Start). You can keep using your PC.
 
-The game and the app use a lot of memory, so a PC with 16 GB may stutter. Whether the background desktop works on Windows Home has not been tested.
+The game and the app use a lot of memory, so a PC with 16 GB may stutter. Close other big programs while it runs. Whether the background desktop works on Windows Home has not been tested.
 
 </details>
 
@@ -213,7 +220,7 @@ Click a step for the details.
 
 <p align="center">
   <a href="#install"><picture><img src="https://kacarl19.github.io/ok-kibo/media/step1-en.svg" width="272" alt="Illustration, step 1: under Assets, pick the installer or the portable version"></picture></a>
-  <a href="#first-run"><picture><img src="https://kacarl19.github.io/ok-kibo/media/step2-en.svg" width="272" alt="Illustration, step 2: in the game's settings, open Other and change four options"></picture></a>
+  <a href="#first-run"><picture><img src="https://kacarl19.github.io/ok-kibo/media/step2-en.svg" width="272" alt="Illustration, step 2: in the game's settings, set the quick mount to hold jump and the minimap to fixed direction"></picture></a>
   <a href="#first-run"><picture><img src="https://kacarl19.github.io/ok-kibo/media/step3-en.svg" width="272" alt="Illustration, step 3: read the risk, tick the box yourself, then click Start"></picture></a>
 </p>
 
@@ -282,22 +289,18 @@ After installing, the home page of the app takes you through three steps of its 
 
 **1. Choose where it runs.** Pick one of three:
 
-- **用我现在的桌面 (On my current desktop), use this the first time:** uses the mouse and keyboard, ban risk. Works right away. Open the game yourself and enter the open world first. Leave the mouse and keyboard alone while it runs.
+- **用我现在的桌面 (On my current desktop), use this the first time:** uses the mouse and keyboard, ban risk. Works right away. Open the game yourself and enter the open world first; the app does not start it for you here. Leave the mouse and keyboard alone while it runs. If you switch to another window, it lets go of the keys and waits for you, for up to 3 minutes. After that it stops.
 - **在后台跑 (In the background), for later:** uses the mouse and keyboard, ban risk. The game runs on a second, hidden desktop, so you can keep using your PC. Disconnect game controllers first: a controller may also control the game in the background. This needs a few minutes of [one-time setup](#setting-up-the-background-desktop), four steps shown in the app.
 - **我自己玩，只帮我盯着 (I play, it only watches):** does not touch the mouse and keyboard. The app only looks at the picture.
 
 **2. Prepare two things in the game.** Press <kbd>Esc</kbd> in the game and click the gear at the top left to open the settings. In the row of small icons at the very bottom, the leftmost is 控制 (Controls) and the rightmost is 其他 (Other).
 
-First set one option in 控制. **Without it the app cannot call your mount, and the run never takes off:**
+It cannot run without these two:
 
-- 空中骑乘快捷操作 (Quick mount in the air): **长按跳跃** (Hold jump). The default is 连续跳跃 (Jump repeatedly).
+- 空中骑乘快捷操作 (Quick mount in the air), in 控制: **长按跳跃** (Hold jump). The default is 连续跳跃 (Jump repeatedly); with that the app cannot call your mount and never takes off.
+- 小地图锁定模式 (Minimap lock mode), in 其他: **锁定方向** (Fixed direction)
 
-Then set four options in 其他:
-
-- 小地图 (Minimap): **锁定方向** (Fixed direction)
-- 移动方向视角辅助 (Camera follows movement): **关闭** (Off)
-- 星结吸附 (Capture aim assist): **开启** (On)
-- 星结吸附强度 (Aim assist strength): **低** (Low)
+While you are there, also set the "better this way" ones in [the table below](#game-settings).
 
 Then get on the butterfly mount. If you do not have it, see [Choosing a mount](#choosing-a-mount).
 
@@ -308,8 +311,8 @@ The first run covers only 新芽山谷. The app first estimates 45 minutes; the 
 **What happens after you click Start** (on your own desktop):
 
 1. It counts down 5 seconds. Take your hands off the mouse and keyboard.
-2. The game comes to the front and the flight begins. It covers the ok-kibo window. That is normal.
-3. The first time, it stops in the air and turns around for about ten seconds to measure the camera. It is not stuck.
+2. The game comes to the front. It covers the ok-kibo window. That is normal. On the first run after opening the game, the app first looks through the game's settings pages. This takes under a minute, and it changes nothing.
+3. The flight begins. The first time, it stops in the air and turns around for about ten seconds to measure the camera. It is not stuck.
 4. To stop, press <kbd>F9</kbd>. It works in any window and can be changed in Settings.
 5. When it is done, press <kbd>Alt</kbd>+<kbd>Tab</kbd> to come back and see what it found.
 
@@ -327,7 +330,7 @@ The game picture is shown on the 后台桌面 (Background desktop) page. Closing
 1. **Turn on the Windows feature.** Choose 在后台跑 (In the background) on the home page. If administrator rights are needed, the app shows a button that restarts it as administrator.
 2. **Sign in to the background desktop.** Click 现在登录 (Sign in now). If it asks for a password, enter your Windows account password, not your PIN. For a Microsoft account, use that account's password. It is stored in Windows Credential Manager and the app does not send it anywhere. No password, a wrong password or a failed sign-in: see [Cannot sign in](#cannot-sign-in) below.
 3. **Open the game in it.** Click 我来打开 (I'll open it) and your mouse works on that desktop. Open the launcher and log in as usual. Close the game and its launcher on your own desktop first.
-4. **Enter the open world.** The step ticks itself once the app knows where you are. Then change the five settings and get on your mount.
+4. **Enter the open world.** The step ticks itself once the app knows where you are. Then change the [game settings](#game-settings) and get on your mount.
 
 Whichever step you are on, the app says there what to do. If the app later asks for your help and your clicks do nothing, turn off 仅查看 (View only) at the bottom right of the 后台桌面 (Background desktop) page.
 
@@ -338,7 +341,7 @@ Whichever step you are on, the app says there what to do. If the app later asks 
 <details>
 <summary><strong>Cannot sign in? No password? Look here</strong></summary>
 
-**Try this first: restart the PC, then click 启动 (Start) without entering a password.** Windows only skips the password if you have signed in to the PC again after this feature was turned on. Signing in with a PIN, fingerprint or face is fine.
+**Try this first: restart the PC, then click 启动 (Start) without entering a password.** Windows only skips the password if you have signed in to the PC again after this feature was turned on. If you sign in with a PIN, fingerprint or face, Windows may still show a small password window after the restart. Then click 填密码 (Enter password) once; the app saves it and Windows stops asking.
 
 If you entered a password before, make the app forget it: on the 后台桌面 (Background desktop) page click 设置 (Settings) at the bottom left, then 忘掉 (Forget) next to 已保存的密码 (Saved password). Otherwise 启动 signs in with the saved one again.
 
@@ -346,6 +349,7 @@ If it still fails, look at the code in the message:
 
 | Code | What it means | What to do |
 | --- | --- | --- |
+| 1 | Not a wrong password. Most likely Windows showed a small window asking for your account and password, and it was closed or cancelled | Click 填密码 (Enter password) and enter your Windows password, not the PIN. For a Microsoft account, use that account's password. Once saved, the window no longer appears. |
 | 2055 | Wrong password | Forget the saved password first, then enter it again: your Windows password, not the PIN. For a Microsoft account, use that account's password. |
 | 3079 | Windows does not allow this account to sign in this way, most likely because it has no password | Forget the saved password, restart, then click 启动 without a password. |
 | 3335 | Too many wrong attempts, the account is locked for a while | Stop trying. Forget the saved password, wait 15 minutes or so, restart, then click 启动 without a password. |
@@ -358,7 +362,7 @@ If it still fails, look at the code in the message:
 - **Your account has no password:** restart as described above. Usually it stops asking.
 - **Passwordless Microsoft account:** try the restart first. If it still asks, the only way is to turn off "Passwordless account" on the security page of your Microsoft account and set a password. Otherwise use your current desktop.
 - **Forgot the password:** try the restart first as well. If it still asks and you use a Microsoft account, set a new password on the Microsoft account website.
-- **Nothing works:** use your current desktop. Map runs and egg collection work the same there; daily chests and repeated farming do not.
+- **Nothing works:** use your current desktop. Map runs, eggs, daily chests and repeated farming all work there too. Just leave the mouse and keyboard alone while it runs.
 
 That no password is needed after a restart comes from Microsoft's documentation. The author has not tried it on a PC without a password.
 
@@ -366,12 +370,52 @@ That no password is needed after a restart comes from Microsoft's documentation.
 
 Whether this works on Windows Home has not been tested.
 
+## Game settings
+
+Press <kbd>Esc</kbd> in the game and click the gear at the top left. In the row of small icons at the very bottom, the leftmost is 控制 (Controls) and the rightmost is 其他 (Other). 图像 (Graphics) is in the same row.
+
+> [!IMPORTANT]
+> **If a required one is wrong, the app does not start the run, or never takes off.** Before the first run after each game start, the app looks through the settings and tells you what to change. It only looks. It never changes them for you.
+
+**Required**
+
+| Page | Setting | Choose | If it is wrong |
+| --- | --- | --- | --- |
+| 控制 Controls | 空中骑乘快捷操作 (Quick mount in the air) | **长按跳跃** (Hold jump) | The mount never comes. The default is 连续跳跃 |
+| 其他 Other | 小地图锁定模式 (Minimap lock mode) | **锁定方向** (Fixed direction) | The app cannot tell where you are |
+| 控制 Controls | 隐藏HUD右侧按键提示 (Hide key hints on the right) | **关闭** (Off) | The app cannot tell whether you have landed. Only shown with a controller connected |
+| 按键 Keys | The keys the app uses | **Leave as they are** | It presses the wrong key, and tells you which one. Swapping only normal attack, counter and dodge with each other is fine: the app follows |
+
+**Better this way**
+
+| Page | Setting | Choose | Why |
+| --- | --- | --- | --- |
+| 其他 Other | 移动方向视角辅助 (Camera follows movement) | **关闭** (Off) | Walking after landing may drift |
+| 其他 Other | 野外BOSS登场演出 (Boss intro scenes) | **关闭** (Off) | A scene may interrupt the run |
+| 其他 Other | 奇波对决邀请 (Kibo duel invitations) | **关闭** (Off) | An invitation may cover the screen |
+| 控制 Controls | 柔和镜头 (Smooth camera) | **0** | The camera lags, so turns may be off |
+| 控制 Controls | 镜头水平反转, 镜头垂直反转 (Invert camera) | **关闭** (Off) | The camera may turn the wrong way. Only shown with a controller connected |
+| 图像 Graphics | 亮度, 饱和度, 对比度 (Brightness, saturation, contrast) | **50** | The app recognizes icons by color |
+| 控制 Controls | 索敌方式 (Targeting) | **镜头方向优先** (Camera direction first) | Only for fighting Kibo: it may hit the one next to the target |
+| 图像 Graphics | 伤害跳字 (Damage numbers) | **Anything but 大** (Large) | Only for fighting Kibo: they may cover the health bar |
+| 其他 Other | 星结瞄准模式准心吸附 (Capture aim assist) | **开启** (On) | Only if the app catches special Kibo for you: cards may miss |
+| 其他 Other | 准心吸附强度 (Aim assist strength) | **低** (Low) | Same as above |
+
+**On or off, as you like**
+
+- 战斗镜头自动回正 (Recenter camera in combat). One lap of fights each way showed no clear difference.
+- 角色技能镜头, 奇波技能镜头, 奇波召唤镜头表现, 奇波合击镜头 (skill and summon cameras).
+- 镜头灵敏度 (Camera sensitivity). The app measures it.
+- 画质, 帧数, 垂直同步 (Quality, frame rate, V-Sync). Lower them if your PC struggles.
+
+The picture must be 16:9, such as 1920×1080 or 2560×1440.
+
 ## Requirements
 
 | Item | Requirement |
 | --- | --- |
 | System | 64-bit Windows 10 or 11 |
-| Memory | The game alone needs more than 9 GB, so 16 GB is tight. |
+| Memory | The game alone needs more than 9 GB and the app another 2 to 3 GB, so 16 GB is tight. |
 | Game | The PC client. Automatic features have only been tested on the mainland China server. On the Japanese and Traditional Chinese servers, please use the map only for now. |
 | Game picture | 1920×1080 or 2560×1440. Both have been used for full runs. Version 1.1.0 was tested mostly at 1920×1080, with one short run at 2560×1440. |
 | Maps | 新芽山谷 and 弗利斯城邦. The more teleport points you have unlocked, the better it works. |
@@ -382,7 +426,7 @@ Whether this works on Windows Home has not been tested.
 
 - In the background, your screen size does not matter: that desktop is always 1920×1080. If Windows display scaling is not 100%, 1.1.0 cannot recognize the game in the background: update to 1.1.1. 125% has been tested in the real game, 150% and 175% have not.
 - On your current desktop with a 16:10 screen such as 2560×1600, set the game to a 1920×1080 window.
-- 1280×720, 1600×900 and 4K have never been flown in the real game.
+- 1600×900 and 1280×720 windows have been flown, but never for a whole map. 4K has not been tried.
 - Ultrawide is not supported.
 
 </details>
@@ -391,7 +435,16 @@ Whether this works on Windows Home has not been tested.
 
 If in doubt, take the **butterfly mount**, and get on it before you start. The app does not change it for you. The default route was recorded on that mount.
 
-With 贴着地面飞 (Fly close to the ground), a few other flying mounts have worked, but were tested only a little. Mounts that can only glide do not work.
+With 贴着地面飞 (Fly close to the ground), these mounts have each completed a whole map without a single bump:
+
+| Mount | Map | Time |
+| --- | --- | --- |
+| Butterfly (森彩灵蝶) | 弗利斯城邦 (Flis) / 新芽山谷 (Xinya) | 26 to 29 min / 20 to 21 min |
+| Bat (怯影之翼) | 弗利斯城邦 (Flis) | 33 min |
+| Eagle (火烈鹰) | 弗利斯城邦 (Flis) | 31 min |
+| Dragon (燎焰炽龙) | 新芽山谷 (Xinya) | 21 min |
+
+Rays and other flying mounts have not flown a whole map yet. Mounts that can only glide do not work.
 
 <p align="center">
   <a href="https://kacarl19.github.io/ok-kibo/#clip-fly"><picture><img src="https://kacarl19.github.io/ok-kibo/media/fly.jpg" width="520" alt="Real picture: flying close to the ground on the butterfly mount. Click for the clip on the website"></picture></a><br>
@@ -402,7 +455,7 @@ With 贴着地面飞 (Fly close to the ground), a few other flying mounts have w
 <summary><strong>Which mount for which route</strong></summary>
 
 - **Default route:** get on the butterfly mount before you start. Others may fly too high or hit a mountain.
-- **Default route with 贴着地面飞 (Fly close to the ground):** the butterfly mount is still the best choice. A few other flying mounts have worked, but were tested only a little. Mounts that can only glide do not work.
+- **Default route with 贴着地面飞 (Fly close to the ground):** the butterfly mount is still the best choice, but every mount in the table above works. Mounts that can only glide do not.
 - **Your own drawn route, or a planned route:** leave 用哪只坐骑 (Which mount) on 软件自己选 (Let the app choose). Put a mount with both a green and an orange icon on the wheel, meaning it can run and fly.
 - **Your own recording, experimental:** use the mount you recorded with.
 
@@ -422,20 +475,20 @@ Switch to 进阶 (Advanced), open 自动跑图 (Automatic run) and look at 飞�
 
 ## Features
 
-Everything below was tested on one PC only, the author's: mostly 1920×1080, background desktop, mainland China server. Running on your current desktop has only had one short test in 1.1.0. Features marked <kbd>Experimental</kbd> have been tested even less, so please watch the first few runs. If you cannot find a page, switch to 进阶 (Advanced) at the top right.
+Everything below was tested on one PC only, the author's: mostly 1920×1080, background desktop, mainland China server. Your current desktop has had far less testing: map runs had one short test in 1.1.0, and repeated farming works there since 1.2.2: the author ran one full round, as fast as in the background. Daily chests work there too, but have not been tried yet. Defeating attackers while collecting has not come up in the real game on either desktop. Features marked <kbd>Experimental</kbd> have been tested even less, so please watch the first few runs. If you cannot find a page, switch to 进阶 (Advanced) at the top right.
 
 **These use the mouse and keyboard, with a [ban risk](#ban-risk):**
 
 - **Daily page:** 每天刷新 on the left. Things that renew at 4:00 every morning, on one page. Pick some and it does them in one go. If you stop halfway, it continues from there next time.
 - **Automatic run:** home page, or 自动跑图 in Advanced. Works. Both maps have been completed.
 - **Let the app plan a route** <kbd>Experimental</kbd>: 自动跑图 in Advanced, route set to 让软件规划. Choose the flight height and the longest time, and it plans a route by itself.
-- **Daily chests** <kbd>Trial</kbd>**:** 每天刷新 (Daily) on the left. The purple chests move every day; the app flies to each place, looks, and opens the chest if there is one. Background only, about 1 to 3 minutes per place. It skips places it cannot see clearly, and runs from mimics without fighting. In one full round of both maps it opened 18 chests in 49 places.
-- **Egg collection:** 去捡蛋 (Collect eggs) under 今天的发现 (Found today) on the home page, and below the map. Works. Do a run first: the app notes which nests have eggs as it passes them. Large nests guarded by Kibo cannot be collected.
-- **Repeated farming** <kbd>Experimental</kbd>: 反复打奇波 in Advanced. Background desktop only. The longest session so far was 22 minutes. You can choose which team member fights. It only uses normal attacks, so pick a melee character whose normal attacks are strong.
+- **Daily chests** <kbd>Trial</kbd>**:** 每天刷新 (Daily) on the left. The purple chests move every day; the app flies to each place, looks, and opens the chest if there is one. About 1 to 3 minutes per place. It works on both desktops; on your own since 1.2.2, not tried there yet. It skips places it cannot see clearly, and runs from mimics without fighting. If ordinary Kibo attack, it defeats them first. If you agreed to egg or chest collection in an older version, agree once more under 看说明 on this page. In one full round of both maps in the background it opened 26 chests in 56 places; most of the rest had no chest that day.
+- **Egg collection:** 去捡 (Collect) in the egg row under 每天刷新 (Daily) on the home page, or 去捡蛋 (Collect eggs) below the map. Works. Do a run first: the app notes which nests have eggs as it passes them. If ordinary Kibo attack, it defeats them first. If you agreed to egg or chest collection in an older version, agree once more under 看说明 on the 每天刷新 (Daily) page. On your own desktop it does this since 1.2.2; it has not come up yet. The Kibo guarding the fixed large nests are around level 82, and it does not fight them with a party far below that.
+- **Repeated farming** <kbd>Experimental</kbd>: 反复打奇波 in Advanced. It works on both desktops; on your own since 1.2.2. The longest session so far was 33 minutes, in the background; on the author's own desktop, 11 minutes, a little over one round. If the app has looked through your characters in 配队养成, it picks the most upgraded one in the party; you can also choose. It only uses normal attacks, so strong normal attacks matter most.
 - **Go to a place** <kbd>Experimental</kbd>: click a spot on the map, then 去这里 (Go here). It stops outside boss areas.
 - **Draw a line and fly it** <kbd>Experimental</kbd>: 画路线 (Draw route) on the map, then 飞这条 (Fly this).
   Lines you drew in APbetterMap can be brought over: click 搜索与图层 (Search and layers) on the map, open the 画线 (Draw) tab and click 从更好的地图导入 (Import from APbetterMap). It accepts the old app's whole folder, a route file it saved, or a share code starting with `APBR1:`. You get a list first, showing how much of each line can be flown, and tick what you want. Each stroke becomes its own line. The old app's files are not changed.
-- **Warehouse and homestead** <kbd>Experimental</kbd>: 仓库家园 in Advanced. It pages through the game screens, then suggests which Kibo could be released and how to staff the homestead. It only looks: you do the locking, releasing and assigning yourself from its lists.
+- **Warehouse and homestead** <kbd>Experimental</kbd>: 仓库家园 in Advanced. It pages through the game screens, then suggests which Kibo could be released and how to staff the homestead. It can lock the good unlocked ones for you: open 照着自己上锁 (Lock them yourself), then 让软件替你锁 (Let the app lock them). It shows the list first, ticks ten to start with, and acts only after you agree. Releasing and assigning you still do yourself.
 - **Connect your own AI** <kbd>Experimental</kbd>: AI in Advanced. You need your own API key and pay that provider directly. Asking it questions does not use the mouse and keyboard. Letting it look through the game, or letting another AI program on your PC operate the app, does.
 - **Teams and upgrades:** 配队养成. Suggests what to farm today and which characters to bring. The results have not been compared with real fights. Entering characters and levels yourself does not use the mouse and keyboard. 去游戏里看一遍 (Look through the game), which pages through your characters and bag for you, does.
 
@@ -458,17 +511,20 @@ Everything below was tested on one PC only, the author's: mostly 1920×1080, bac
 <details>
 <summary><strong>Before you use repeated farming</strong></summary>
 
-- Kibo come back 10 minutes after they are beaten, so one round is planned to fit into 10 minutes. It sometimes takes longer: of the last 8 full rounds, the fastest took 7 min 55 s, the slowest about 12 and a half minutes, and three went over. After a slow round the app visits fewer places. The page names the ones it leaves out.
+- On your own desktop: open the game yourself and enter the open world first; the app does not start it for you. Leave the mouse and keyboard alone while it farms. If you switch to another window, it lets go of the keys, stops fighting and waits for you, for up to 3 minutes. Your character stands there meanwhile and may get hit. To stop, press the stop key (normally <kbd>F9</kbd>); there is no need to switch away. It still has to restore your world level, so stay in the game until it has stopped. The author has run one full round this way, so please watch the first few runs.
+- Kibo come back 10 minutes after they are beaten, so one round is planned to fit into 10 minutes. It sometimes takes longer: of the last 8 full rounds in the background, the fastest took 7 min 55 s, the slowest about 12 and a half minutes, and three went over. After a slow round the app visits fewer places. The page names the ones it leaves out.
 - Getting a rare one is pure luck and slow. At the author's pace, farming two kinds together takes about 20 hours on average, and a single kind takes one to four days.
+- After it has beaten the expected number it still turns a full circle and looks further away, and leaves only when none are left nearby.
+- Some species have very few places the app can reach; the page says why. Most bats live in caves, where you cannot land on a mount.
 - Ordinary Kibo of other species are hit only when they stand right in the way. Rare ones are never attacked, whatever the species: the app stops and calls you.
 - Tall or high-flying Kibo are often not defeated.
-- The app lowers your world level first and restores it when it stops. Check the top left of the in-game map afterwards.
+- The app lowers your world level first. When a rare one appears, it raises the level to the highest before you catch it, because levels and potential are better there; to skip this, set 抓之前先把世界等级调到 (World level before catching) to 不调 (Leave it). It restores your level when it stops. Check the top left of the in-game map afterwards.
 
 </details>
 
 ## Updating
 
-This page describes **1.2.1**. The interface is completely different from 1.0. If you are updating from 1.0, start with [what changes](#coming-from-10). If you still use 1.0.8, read the [1.0.8 guide](https://github.com/KaCarl19/ok-kibo/blob/v1.0.8/README.md) (Chinese).
+This page describes **1.2.2**. The interface is completely different from 1.0. If you are updating from 1.0, start with [what changes](#coming-from-10). If you still use 1.0.8, read the [1.0.8 guide](https://github.com/KaCarl19/ok-kibo/blob/v1.0.8/README.md) (Chinese).
 
 If a run is in progress, stop it first. How the update happens depends on how you open the app:
 

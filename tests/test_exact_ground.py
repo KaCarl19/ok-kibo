@@ -4,6 +4,7 @@ import math
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 
@@ -349,6 +350,24 @@ class PackageTest(unittest.TestCase):
             self.assertEqual("甲", data.places[0].name)
             self.assertIsNone(game_data.load("fls", root))
             del data
+            game_data._load.cache_clear()
+
+    def test_the_light_one_leaves_the_solid_things_on_disk(self):
+        """只要地面、水面、传送点的，不读碰撞体：那一份一张图占六七十兆。别的和整份一样。"""
+        from src.kibo import colliders
+        with tempfile.TemporaryDirectory() as root:
+            self.write(root)
+            whole = game_data.load("xysg", root)
+            with patch.object(colliders.Table, "load", side_effect=AssertionError("不该读碰撞体")):
+                light = game_data.light("xysg", root)
+            self.assertIsNone(light.solids)
+            self.assertIsNotNone(whole.solids)
+            for name in ("region", "version", "centre", "side", "limit_y", "places"):
+                self.assertEqual(getattr(whole, name), getattr(light, name))
+            for mine, theirs in ((light.ground.values, whole.ground.values), (light.surface.values, whole.surface.values), (light.flags, whole.flags)):
+                np.testing.assert_array_equal(mine, theirs)
+            self.assertIsNone(game_data.light("fls", root))
+            del whole, light, mine, theirs
             game_data._load.cache_clear()
 
     def test_landing_points_without_a_height_are_dropped(self):

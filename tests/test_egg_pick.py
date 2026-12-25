@@ -4,7 +4,7 @@ import math
 import random
 import unittest
 from types import SimpleNamespace as NS
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from src.kibo import egg_pick, look_down
 from src.kibo.spot_approach import press_seconds
@@ -142,6 +142,9 @@ class World:
         if self.gap() > 1.2 or math.dist((x, y), (1000, 1000)) * SCALE < 1.2:
             self.x, self.y = x, y
 
+    def clear(self):
+        return False
+
     def take(self):
         self.pressed.append(self.offers()[0])
         if "蛋" in self.pressed[-1] and self.t >= self.calm:              # 刚下来还没站稳，按了没用
@@ -162,6 +165,78 @@ class World:
 
     def still(self, name):
         pass
+
+
+class Guarded(World):
+    """旁边有奇波追着打：打着的时候按 F，捡的动作会被撞断。since：几时开始有人打；knocked：打完人离开了蛋巢。"""
+
+    def __init__(self, seed=1, since=0., knocked=False, able=True, **more):
+        super().__init__(seed, **more)
+        self.since, self.knocked, self.able, self.beaten = since, knocked, able, 0
+
+    def beset(self):
+        return not self.riding and not self.beaten and self.t >= self.since
+
+    def clear(self):
+        if not self.able or not self.beset():
+            return False
+        self.t, self.beaten = self.t + 8., 1
+        self.x += 6. / SCALE * self.knocked
+        return True
+
+    def take(self):
+        if self.beset():
+            self.pressed.append(self.offers()[0])
+        else:
+            super().take()
+
+
+class GuardedTests(unittest.TestCase):
+    """2026-12-25 主人问的：捡蛋会进战斗，进了战斗按 F 没用。"""
+
+    def test_beaten_first_and_then_picked(self):
+        got = 0
+        for seed in range(20):
+            world = Guarded(seed)
+            try:
+                egg = egg_pick.pick(world, NEST, SCALE)
+            except egg_pick.Miss:                       # 偶尔落到窝外面，和没人守着的一样
+                continue
+            got += 1
+            self.assertEqual(("普通奇波蛋·风", 1, 1), (egg, world.beaten, len(world.pressed)), "打掉了才按，一下就捡到")
+        self.assertGreaterEqual(got, 17)
+
+    def test_knocked_out_of_the_first_press(self):
+        """按下去的那一刻才被打：没捡成，打掉它，再按。"""
+        world = Guarded(3)
+        real, world.since = world.take, math.inf
+
+        def take():
+            if not world.pressed:
+                world.since = world.t
+            real()
+        world.take = take
+        self.assertEqual("普通奇波蛋·风", egg_pick.pick(world, NEST, SCALE))
+        self.assertEqual((1, 2), (world.beaten, len(world.pressed)))
+
+    def test_away_from_the_nest_afterwards(self):
+        world = Guarded(3, knocked=True)
+        with self.assertRaises(egg_pick.Miss) as got:
+            egg_pick.pick(world, NEST, SCALE)
+        self.assertEqual((egg_pick.STRAYED, True, []), (str(got.exception), got.exception.extra, world.pressed))
+
+    def test_left_alone_nothing_is_pressed(self):
+        world = Guarded(3)
+        world.clear = Mock(side_effect=egg_pick.Miss("被奇波缠住了，没捡成"))
+        with self.assertRaisesRegex(egg_pick.Miss, "缠住"):
+            egg_pick.pick(world, NEST, SCALE)
+        self.assertEqual([], world.pressed)
+
+    def test_switched_off_it_presses_as_before(self):
+        world = Guarded(3, able=False)
+        with self.assertRaises(egg_pick.Miss) as got:
+            egg_pick.pick(world, NEST, SCALE)
+        self.assertEqual((egg_pick.SILENT[1], egg_pick.TAKES), (str(got.exception), len(world.pressed)))
 
 
 class PickTests(unittest.TestCase):

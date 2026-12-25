@@ -304,10 +304,8 @@ class CardTests(Running):
                 self.assertEqual("", self.task.cards)
             self.task.enabled = False
             self.now += 60
-        self.back = False
-        self.assertEqual((False, "start.note_desk"), (actions.wants_cards(self.task), actions.why_no_catch(self.task)))
-        self.back = True
-        self.assertEqual((True, ""), (actions.wants_cards(self.task), actions.why_no_catch(self.task)))
+        for self.back in (False, True):
+            self.assertEqual((True, ""), (actions.wants_cards(self.task), actions.why_no_catch(self.task)), "两种桌面都会去抓")
         self.assertEqual((False, ""), (actions.wants_cards(None), actions.why_no_catch(None)))
 
     def test_other_troubles_come_first(self):
@@ -351,7 +349,7 @@ class CardTests(Running):
             self.task.enabled, self.task.config[actions.RISK], actions._run.started_at = False, True, float("-inf")
 
     def test_called_off_while_counting(self):
-        """用自己的桌面跑本来就不问。数着的时候换过来的、带着凭证的，反悔了、开始不了了都收回。"""
+        """用自己的桌面要先数几秒。数着的时候反悔了、开始不了了，带着的凭证都收回。"""
         self.back = False
         for undo in (actions.cancel_count, actions.stop_all, lambda: (self.task.config.update({actions.RISK: False}), self.step(6))):
             self.task.config[actions.RISK] = True
@@ -636,6 +634,16 @@ class ResumeTests(Running):
         self.step(5)
         self.task.unpause.assert_called_once_with()
         self.start_task.assert_not_called()
+
+    def test_on_hold_is_the_same_trip(self):
+        """外壳照它决定「接着跑」点下去要不要把游戏切到最前面。停下了、另开一趟的不算。"""
+        self.assertFalse(actions.on_hold())
+        self.task.enabled = self.task.paused = True
+        self.assertTrue(actions.on_hold())
+        self.task.paused, self.executor.paused = False, True
+        self.assertTrue(actions.on_hold())
+        self.task.enabled = False
+        self.assertFalse(actions.on_hold())
 
     def test_a_run_stopped_while_counting_stays_stopped(self):
         self.back, self.task.enabled, self.task.running, self.task.paused = False, True, True, True

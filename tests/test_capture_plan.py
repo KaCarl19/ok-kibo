@@ -156,6 +156,20 @@ class ChooseTests(unittest.TestCase):
         self.assertIn("金卡", got.why)
         self.assertNotIn("放宽", self.pick(Stock(PLAIN, 9, .01)).why)
 
+    def test_worked_out_too_low_is_looked_at_first(self):
+        """算式偏低，高的那几档常常算成零：说不值得投以前，先选上许可的里面最好的那张，看画面写多少。画面上也不到一成才不投。"""
+        cards = [Stock(PLAIN, 9, None, .0), Stock(GREAT, 9, None, .0), Stock(FLAWLESS, 9, None, .0)]
+        got = self.pick(*cards)
+        self.assertEqual(("look", GREAT), (got.do, got.key))
+        cards[1] = Stock(GREAT, 9, .6, .0)
+        self.assertEqual(("throw", GREAT), (lambda one: (one.do, one.key))(self.pick(*cards)))
+        cards[1] = Stock(GREAT, 9, .04, .0)
+        got = self.pick(*cards)
+        self.assertEqual("leave", got.do)
+        self.assertIn(plan.NOT_WORTH, got.why)
+        one = choose((Stock(PLAIN, 9, None, .01),), Rules(), 3, only=PLAIN)
+        self.assertEqual(("look", PLAIN), (one.do, one.key))
+
     def test_cap_is_the_users(self):
         gold = Stock(FLAWLESS, 141, .9)
         got = self.pick(gold)

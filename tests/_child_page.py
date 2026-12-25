@@ -21,13 +21,15 @@ class Desk:
         self.user = None               # Windows 说里面有没有人登录：True、False，None 是问不到
         self.calls = []                # 界面让它做了什么
         self.window = None
+        self.opens = "opened"          # 请助手开启动器，结果怎样
+        self.barred = False            # Windows 不许这一次登录在里面提权
 
     @property
     def tab(self):
         return self.window.child_session_tab
 
     def status(self) -> dict:
-        info = dict(session=self.session, elevated=True, exists=self.game, title="蓝色星原：旅谣", width=1920, height=1080) if self.agent else None
+        info = dict(session=self.session, elevated=True, exists=self.game, title="蓝色星原：旅谣", width=1920, height=1080, barred=self.barred) if self.agent else None
         return dict(enabled=self.enabled, session=self.session, state=None, saved_user=self.saved and self.saved[0], agent=info)
 
     def look(self) -> None:
@@ -53,7 +55,7 @@ def put_on(case, settings=None) -> Desk:
     from ok.ui.qt.MainWindow import MainWindow
     from ok.ui.qt.child_session import child_session_tab as module
     import src.config  # noqa: F401  换成我们的中文要它先打上补丁
-    from src.kibo import child_apps
+    from src.kibo import child_apps, child_logon
     from ok.ui.qt.util import app as framework
     framework.install_translator(env.app())
     desk, build = Desk(), MainWindow.__init__
@@ -79,6 +81,7 @@ def put_on(case, settings=None) -> Desk:
                            current_session_id=lambda: OWN, session_state=lambda _s: None, sign_in_name=lambda: "PC\\me", logoff=lambda *_a, **_k: desk.calls.append("logoff") or True)),
             (credentials, dict(load=lambda: desk.saved, load_for_connect=lambda: desk.saved, forget=forget, save=lambda *one: setattr(desk, "saved", one))),
             (child_apps, dict(has_user=lambda _session: desk.user)),
+            (child_logon, dict(open_launcher=lambda _manager: desk.calls.append("launcher") or desk.opens, account=lambda: "")),
             (launcher, dict(launch_agent_in_session=lambda *_a, **_k: (True, ""))),
             (host, dict(settings=lambda: mine, sync_agent_config=lambda *_a: {}, remove_autostart=lambda *_a: False,
                         StartupAppsLogonGuard=lambda *_a, **_k: NS(restore=lambda: None))),

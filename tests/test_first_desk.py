@@ -42,10 +42,11 @@ class Words(unittest.TestCase):
         self.assertEqual(["第一次先用这个", "用熟了再开", ""], [one.tag for one in got.options])
         self.assertEqual([True, False, False], [one.best for one in got.options], "只有一样是主色的")
         self.assertNotIn("推荐", " ".join(one.name + one.tag + one.note for one in got.options))
-        for said in ("马上能用", "先别碰", "「反复打奇波」不能"):
+        for said in ("马上能用", "先别碰", "停下来等你", "3 分钟"):
             self.assertIn(said, desk.note)
-        for said in ("接着用电脑", "几分钟", "密码", "另开一次游戏", "「反复打奇波」只能"):
+        for said in ("接着用电脑", "几分钟", "密码", "另开一次游戏"):
             self.assertIn(said, back.note)
+        self.assertNotIn("反复打奇波", desk.note + back.note, "两种都能打，不用在这里挑")
 
     def test_step_one_says_why_the_other_one_did_not_open(self):
         """选了后台、Windows 没让开的：以前只弹一句，几秒就没了。现在一直写在那一项上。"""
@@ -192,7 +193,7 @@ class Words(unittest.TestCase):
         import re
         from src.ui import desk
         from src.ui.texts import t
-        rows = {tuple(map(int, t(f"trouble.login.{n}_at").split("、"))): t(f"trouble.login.{n}") for n in range(1, 7)}
+        rows = {tuple(map(int, t(f"trouble.login.{n}_at").split("、"))): t(f"trouble.login.{n}") for n in range(1, 8)}
         self.assertEqual({code for codes in rows for code in codes}, set(desk.FAILS))
         for n, (codes, said) in enumerate(rows.items(), 1):
             forget = t(f"trouble.login.{n}_forget") if n <= 3 else ""
@@ -203,6 +204,14 @@ class Words(unittest.TestCase):
                 self.assertLessEqual(note.count("忘掉"), 1, "按钮自己会先忘掉，不说两遍")
         table = re.findall(r"^\| ([\d、]+) \|", (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8"), re.M)
         self.assertEqual(set(rows), {tuple(map(int, one.split("、"))) for one in table})
+
+    def test_cut_off_on_this_computer_is_not_a_wrong_password(self):
+        """玩家 2026-12-25：1.0.8 登进去过一次，以后换哪一版都是代码 1。那是没给密码、Windows 弹的小窗关掉了，不能说没见过、叫他重启。"""
+        row = self.steps(on=True, stage="password", code=1)[1]
+        self.assertTrue(row.note.startswith("没登录进去（代码 1）：密码没有错"))
+        self.assertEqual("desk_password", row.go.do)
+        self.assertIn(f"「{row.go.text}」", row.note)
+        self.assertEqual("desk_login", self.steps(on=True, stage="saved", code=1)[1].go.do, "存着密码的不叫他重填")
 
     def test_just_switched_on_says_restart_first(self):
         self.assertIn("先重启一次电脑", self.steps(on=True, fresh=True)[1].note)
@@ -623,6 +632,49 @@ class Page(Shelled):
         self.tick()
         self.tap(self.row().go)
         self.assertFalse(self.row().go.isVisible())
+
+    def test_the_software_opens_the_launcher_for_him(self):
+        """12-24 第四位：在里面自己点启动器，弹「不支持该请求」。按「我来打开」就由助手去开，不用他点。"""
+        self.shell.do(types.SimpleNamespace(do="set_where", arg="back"))
+        self.desk.signed_in()
+        self.tick()
+        self.shell.do(types.SimpleNamespace(do="desk_hands", arg=None))
+        for _ in range(100):                                    # 在后台那条线里开
+            if "launcher" in self.desk.calls:
+                break
+            env.pump(.02)
+        self.assertEqual(1, self.desk.calls.count("launcher"))
+
+    def test_not_while_it_is_running_or_the_game_is_there(self):
+        self.shell.do(types.SimpleNamespace(do="set_where", arg="back"))
+        self.desk.signed_in(game=True)
+        self.tick()
+        self.shell.do(types.SimpleNamespace(do="desk_hands", arg=None))
+        self.assertNotIn("替他打开启动器", self.shell._busy)
+        self.assertNotIn("launcher", self.desk.calls)
+
+    def test_could_not_open_it_says_so(self):
+        for got, said in (("unknown", "装在哪"), ("failed", "没能替你打开"), (None, "没能替你打开")):
+            with self.subTest(got), patch.object(self.shell, "toast") as toast:
+                self.shell._launcher_opened(got)
+                self.assertIn(said, toast.call_args.args[0])
+                self.assertIn("用我现在的桌面", toast.call_args.args[0])
+        with patch.object(self.shell, "toast") as toast:
+            self.shell._launcher_opened("opened")
+            toast.assert_not_called()
+
+    def test_the_button_stays_when_he_cannot_open_it_himself(self):
+        from src.ui.ui_state import desk_page
+        self.shell.do(types.SimpleNamespace(do="set_where", arg="back"))
+        self.shell.go("child")
+        self.desk.barred = True
+        self.desk.signed_in()
+        self.tick()
+        self.assertTrue(self.shell.state.facts.desk.barred)
+        self.shell.do(types.SimpleNamespace(do="desk_hands", arg=None))
+        self.tick()
+        self.assertTrue(self.row().go.isVisible())
+        self.assertIn("不支持该请求", desk_page(self.shell.state.facts).todo[2].note)
 
     def test_starting_from_home_leaves_the_picture_ready(self):
         """人在首页点了开始，后台桌面自己去登录：那一页藏着，画面照样先露出来。"""

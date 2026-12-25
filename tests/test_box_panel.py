@@ -531,8 +531,8 @@ class Board(unittest.TestCase):
 
     def setUp(self):
         from src.ui.panels import p_box
-        self.p = p_box
-        self.enterContext(patch.object(p_box, "HANDS_ON", True))         # 露不露另有测试，别的都照露着的测
+        self.p, self.shipped = p_box, (p_box.LOCK_ON, p_box.SEND_ON)
+        self.enterContext(patch.multiple(p_box, LOCK_ON=True, SEND_ON=True))         # 露不露另有测试，别的都照露着的测
         from ok import og
         from PySide6.QtWidgets import QWidget
         from src.kibo import consent
@@ -1597,7 +1597,8 @@ class Letting(Board):
 
     def test_untried_hands_stay_out_of_sight(self):
         """没在真游戏里试过的，1.1.0 不露出来：锁、放两张单子照样看得到，只是没有「让软件替你」。"""
-        self.p.HANDS_ON, self.hands.PROVEN = False, True
+        self.assertEqual((True, False), self.shipped, "锁试过了，派驻没有")
+        self.p.LOCK_ON, self.hands.PROVEN = False, True
         panel = self.open()
         for button in (panel.lock, panel.release):
             self.tap(button)
@@ -1638,6 +1639,16 @@ class Letting(Board):
         self.assertEqual(replace(plan, count=2, items=tuple(i for i in plan.items if i.pet != pet)), self.received())
         self.flip(1)
         self.assertNotIn(pet, panel.wanted, "交代下去的单子不能再改")
+
+    def test_a_long_list_starts_with_a_short_batch(self):
+        """127 只一口气锁要二十多分钟。先勾排在最前的几只，要多锁的点「全勾上」；放生的照旧全勾着。"""
+        self.enterContext(patch.object(self.p, "LOCK_FEW", 2))
+        panel = self.sheet()
+        first = [item.pet for item in panel.data.plans["lock"].items]
+        self.assertEqual(set(first[:2]), panel.wanted)
+        self.says("锁这 2 只")
+        self.tap(panel.tick_all)
+        self.assertEqual(set(first), panel.wanted)
 
     def test_another_account_in_the_middle(self):
         """做到一半换了号，或者是别的一份界面交代的：单子已经不在了，怎么收场的在右下角说一声。照常做完的写在单子上，不再说。"""
@@ -2007,7 +2018,7 @@ class Sending(Board):
         consent.agree(*self.actions.SENDING)
 
     def test_untried_hands_stay_out_of_sight(self):
-        self.p.HANDS_ON = False
+        self.p.SEND_ON = False
         self.assertFalse(self.open().trial.isVisible())
 
     def shown(self):

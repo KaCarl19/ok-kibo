@@ -83,10 +83,10 @@ class AfterTests(Picks):
         self.assertEqual(["记", ("fls", "宝箱"), ("xysg", "宝箱")], self.after(self.ALL))
         self.assertTrue(any("捡蛋" in line and "点头" in line for line in said(self.task)))
 
-    def test_only_in_the_background(self):
+    def test_on_my_own_desktop_too(self):
+        """1.2.2 起，用自己的桌面也捡宝箱。"""
         self.task._child = None
-        self.assertEqual(["记", ("fls", "蛋"), ("xysg", "蛋")], self.after(self.ALL))
-        self.assertTrue(any("后台" in line for line in said(self.task)))
+        self.assertEqual(self.ORDER, self.after(self.ALL))
 
     def test_before_it_is_ready_the_word_is_never_said(self):
         with patch.object(chest_book, "READY", False):
@@ -173,12 +173,11 @@ class StartTests(Picks):
             self.assertIsNone(self.start(chest_only=(102010,)), "没有眼睛绝不起飞")
             self.task._restore_game.assert_not_called()
 
-    def test_needs_a_yes_and_the_background(self):
-        self.assertIsNone(self.start(_child=None))
-        self.assertIn("后台", said(self.task)[-1])
+    def test_needs_a_yes_on_both_desktops(self):
         self.given = {"捡蛋"}
-        self.assertIsNone(self.start(_child="助手"))
-        self.assertIn("让软件自己去捡宝箱，第一次要你点头：在新界面左边的「每天刷新」点「去捡宝箱」", said(self.task)[-1])
+        for child in ("助手", None):
+            self.assertIsNone(self.start(_child=child))
+            self.assertIn("让软件自己去捡宝箱，第一次要你点头：在新界面左边的「每天刷新」点「去捡宝箱」", said(self.task)[-1])
 
     def test_which_game_settings_are_looked_at(self):
         run, eggs, chest = game_settings.RUN, game_settings.EGGS, game_settings.CHEST

@@ -5,7 +5,7 @@ import unittest
 from types import SimpleNamespace as NS
 from unittest.mock import Mock, patch
 
-from src.kibo import goto, run_index
+from src.kibo import goto, run_index, tested
 from src.kibo.game_launcher import LaunchPaused
 from src.kibo.goto import Goal
 from src.kibo.run_summary import FOUND, BackfillEnd, RunSummary
@@ -220,6 +220,19 @@ class TripTests(unittest.TestCase):
                 goto_hands.run(self.task, Goal("xysg", 1300., 1000., "唤雷遗迹"), Mock(), state, Mock(side_effect=gone if limit == 99 else [(True, "已到达")]))
             self.assertEqual((False, "没跑完（后台桌面的助手断了，等了 3 分钟没接上）：没到唤雷遗迹（新芽山谷）。"), self.task.went)
             self.assertLessEqual(len(seen), limit + 1)
+
+    def test_on_foot_all_the_way(self):
+        """没召出坐骑、走着去的，会卡在水边、崖下。说「路上有东西挡着」，他不知道要改设置（玩家 2026-12-25）。"""
+        said = tested.stop_mount(None, None).rstrip("。")
+        for why, never, rode, mounted, tells in (("补飞受阻", 1, False, False, True), ("没到", 2, False, False, True), ("补飞受阻", 0, False, False, False), ("补飞受阻", 1, True, False, False),
+                                                 ("补飞受阻", 1, False, True, False), ("在空气墙围住的地方里，飞不进去", 1, False, False, False)):
+            with self.subTest(why=why, never=never, rode=rode, mounted=mounted):
+                self.at = fix(mounted=mounted)
+                vars(self.task).update(_no_mount=never, _rode=rode)
+                self.go(Goal("xysg", 1300., 1000., "唤雷遗迹"), *[(False, why)] * 2)
+                self.assertEqual(tells, self.task.went[1].startswith(f"没跑完（{said}）："), self.task.went[1])
+                self.assertEqual(tells, ("游戏准备", f"{said}。") in [call.args for call in self.task.info_set.call_args_list], "首页要整句的，才摆得出步骤")
+                self.task.info_set.reset_mock()
 
     def test_the_flight_and_the_choice_go_by_the_same_rules(self):
         """有真实地形的不看老的障碍图，没有的要看，不然刚出发就说飞不进去。"""

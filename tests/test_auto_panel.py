@@ -595,6 +595,25 @@ class HabitTests(AutoPanels):
                     self.allowed(key, on)
         self.after_restart()
 
+    def test_starting_the_game_on_the_settings_page(self):
+        """设置页上那个显眼的开关，和跑图习惯里的是同一项：哪边改了，两边都变。用自己的桌面，写清还是要自己先打开。"""
+        body = self.show("boot")
+        self.assertTrue(body.boot.isChecked())
+        self.window._kibo_state.facts.where = "back"
+        self.beat()
+        self.assertIn("打开启动器，进到能走动的画面", body.line.note.text())
+        self.window._kibo_state.facts.where = "desk"
+        self.beat()
+        self.assertIn("要自己先打开游戏", body.line.note.text())
+        self.assertIn("开始旅程", body.line.note.text(), "这一下还是替他点的")
+        self.flick(body.boot, False)
+        self.assertIs(False, self.config(BOOT)[0])
+        self.assertIn("不替你打开", body.line.note.text())
+        self.assertFalse(self.show("habits").boot.isChecked())
+        self.a.plan().put({BOOT: True})
+        env.pump()
+        self.assertTrue(body.boot.isChecked())
+
     def test_checking_the_game_settings(self):
         """默认开着，写清楚会看多久、不会替人改；关掉也写清会怎样。"""
         from src.kibo import game_settings
@@ -608,9 +627,16 @@ class HabitTests(AutoPanels):
         self.assertIn("开跑前核对游戏设置", [change.name for change in self.a.changed()])
         self.flick(body.check, True)
         self.window._kibo_state.facts.where = "desk"
+        shut = patch("src.kibo.tested.DESK", False)
+        shut.start()
+        self.addCleanup(patch.stopall)
         self.beat()
-        self.assertIn("只有在后台跑的时候才看。用自己的桌面跑，它不替你看，要自己对一遍。", texts_in(body))
+        self.assertIn("用自己的桌面跑，它还不替你看，要自己对一遍；打奇波时照游戏默认的按键按。在后台跑的才看。", texts_in(body))
         self.assertFalse(body.check.isEnabled(), "这会儿勾不勾都一样，不能让人以为它会看")
+        shut.stop()                                                  # 平常是打开的，两种桌面一样
+        self.beat()
+        self.assertIn("每次打开游戏看一遍，不到一分钟。对不上的告诉你在哪改，软件自己不改。", texts_in(body))
+        self.assertTrue(body.check.isEnabled())
 
     def test_dodging_is_all_the_old_keys_at_once(self):
         body = self.show("habits")

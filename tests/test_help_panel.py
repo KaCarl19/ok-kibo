@@ -275,7 +275,7 @@ class TroubleTests(HelpPanels):
             with self.subTest(one.id):
                 self.flick(body.heads[one.id], True)
                 shown, steps = " ".join(texts_in(body)), body.steps[one.id]
-                self.assertIn(len(steps), (2, 3) if one.id not in ("pass", "login") else (4, 8))
+                self.assertIn(len(steps), (2, 3) if one.id not in ("pass", "login") else (4, 9))
                 for key, line in steps:
                     self.assertTrue(line.text().strip() and line.isVisible())
                     self.assertIn(t(key, go=t("state.help.go_back"), key="F9").replace("下面的大按钮", "首页的大按钮"), shown)

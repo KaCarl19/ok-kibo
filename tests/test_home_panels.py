@@ -79,6 +79,10 @@ def hunts() -> dict:
     yours = ("yours", "找到一只闪光异色奇波，软件停下来等你抓，不是出错。它在「演示的地方」往外约 120 米。走回去试了 3 回，用掉 5 张卡，都没抓到。处理完告诉我，我就接着打：", ("抓到了", "没抓到", "先不管它"))
     return {"hunt": hunting(), "hunt-asked": hunting(phase="ask", ask=SWEEP), "hunt-yours": hunting(phase="ask", ask=yours),
             "hunt-held": replace(hunting(phase="paused", held="有个窗口我不敢替你点，请你看一眼，处理好以后再点继续。"), phase="pause", keys_up=True),
+            **{f"hunt-desk-{name}": replace(f, where="desk") for name, f in dict(run=hunting(phase="fight"), yours=hunting(phase="ask", ask=yours), asked=hunting(phase="ask", ask=SWEEP),
+                                                                                 closing=hunting(phase="clean", closing=True)).items()},
+            **{f"hunt-away-{name}": replace(f, where="desk", live="covered") for name, f in dict(run=hunting(phase="fight"), aim=hunting(phase="act"), closing=hunting(phase="clean", closing=True),
+                                                                                                 plain=hunting(phase="clean", closing=True, tier="")).items()},
             "hunt-closing": hunting(phase="clean", closing=True), "hunt-still": replace(hunting(phase="travel", closing=True), phase="stopping"),
             "hunt-keep": replace(hunting(ask=("keep", "那只闪光异色奇波还没处理。现在把档位调回「灵之星流」，它会不会消失没人试过。", ("先不调，我自己处理", "调回去")), closing=True), phase="stopping"),
             "hunt-over": over("done", flown="hunt", hunt=replace(HUNT, tier=""), told=told, carry=None), "hunt-stopped": over("stopped", flown="hunt", hunt=HUNT, told=told, carry=None)}
@@ -199,7 +203,7 @@ class Fits(Board):
     def test_narrowest_column_still_shows_the_big_button_whole(self):
         """最窄的一栏可以滚，但大按钮一直在，字一个都不切。"""
         self.panel.setGeometry(0, 0, 408, 452)              # 最窄 420，这一栏要滚的时候再让出 12 给滚动条
-        for name, f in (cases() | chores() | trips()).items():
+        for name, f in (cases() | chores() | trips() | {name: f for name, f in hunts().items() if "desk" in name or "away" in name}).items():
             with self.subTest(name):
                 panel = self.feed(self.panel, f)
                 self.assertEqual([], clipped(panel))
@@ -319,7 +323,7 @@ class Buttons(Board):
         for one in (desk, back):
             self.assertTrue(one.focusPolicy() & Qt.FocusPolicy.TabFocus)
             self.assertEqual(QAccessible.Role.CheckBox, QAccessible.queryAccessibleInterface(one).role())
-        for f, said, able, do in ((facts(where="desk", can_back=False), "这台电脑开不了，用自己的桌面一样能跑图", False, None),
+        for f, said, able, do in ((facts(where="desk", can_back=False), "这台电脑开不了，用自己的桌面一样能跑图、打奇波", False, None),
                                   (facts(where="desk", desk=Desk(on=False, refused="no")), "Windows 没让打开，可能是家庭版", False, None),
                                   (facts(where="desk", desk=Desk(on=False, refused="admin")), "要用管理员身份才打得开，点这里重开软件", True, "restart_admin")):
             with self.subTest(said):
@@ -1138,7 +1142,7 @@ class Sizes(Home):
         self.assertEqual(("home/today", "found/one", "map"), (bench.slot("today", "home"), bench.slot("one", "found"), bench.slot("map", "home")))
         self.assertEqual({"start", "today", "daily_home", "todo", "last", "watch", "plan", "bag", "team", "finder", "boxes", "homework", "myai", "aicost",
                           "aisent", "gateway", "nods", "history", "one", "runs", "disk", "routeset", "habits", "calib", "tally", "share", "guide", "more", "newbie", "keys", "trouble", "check",
-                          "look", "hotkey", "notify", "consent", "software", "about", *registry.CATCHING}, {key for key, panel in registry.PANELS.items() if not panel.one})
+                          "look", "hotkey", "notify", "consent", "boot", "server", "software", "about", *registry.CATCHING}, {key for key, panel in registry.PANELS.items() if not panel.one})
         pages = dict(registry.PAGES)
         pages["found"] = registry.PageSpec("found", "nav.found", "star", ((1, ("today", "one")),))
         self.task.config, self.task.default_config = {}, {}      # 框架的任务页造表单时不认普通字典里的设置

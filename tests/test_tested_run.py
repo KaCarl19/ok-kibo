@@ -611,6 +611,16 @@ class RecordTests(Start):
         seen = self.noted()
         self.assertEqual((3, td.BACK), (seen["g.smooth"], seen["p.where"]))
 
+    def test_settings_read_on_his_own_desktop_are_written_down_too(self):
+        """自己的桌面接管以后才看设置，比写记录晚：看完要再写一回，不然玩家发来的包里没有。"""
+        def read(task, doing):
+            task._settings_now = {"柔和镜头": 3}
+            return True
+        with patch.object(KiboRouteTask, "_own_settings", read), patch("src.kibo.map_service.uses_child_session", return_value=False):
+            self.go()
+        first, seen = [call.kwargs["conditions"] for call in self.recorder.return_value.flight.call_args_list if "conditions" in call.kwargs]
+        self.assertEqual((False, 3), ("g.smooth" in first, seen["g.smooth"]))
+
     def test_a_run_that_follows_swapped_keys_says_so(self):
         """清单上不算不对，记录里要看得出来：对调过的号没实机打过，玩家说打不着的时候先看这里。"""
         task = Task()
@@ -839,11 +849,14 @@ class StoryTests(unittest.TestCase):
                 task._teleport_to_start(route, lambda: here, force=True)
             self.assertEqual(td.STOPS["story"] if stops else None, task.info.get("游戏准备"))
 
-    def mount(self, says, times, rides=(), denied="", at={}, **config):
+    def mount(self, says, times, rides=(), denied="", at={}, hud=None, known=None, lang=None, more=None, **config):
         """按住空格召坐骑，第 rides 几回骑上了，别的没有。says(第几回, 松手以后几秒) 是那时整屏上的字，denied 是顶上那一条。返回 (任务, 每回的结果)。"""
         task, now, results = Task(**config), [0, 0.], []
-        vars(task).update(_transfer_pending=False, _in_combat=lambda: False, _recall_kibo=Mock(), _mounted=lambda: now[0] in rides, _wheel_hud=lambda: None, _flight_rates=NS(model="吊挂"),
-                          _mount_fail_streak=0, _feedback=Mock(), _align_mount_camera=Mock(return_value=0.), _level_camera=Mock())
+        vars(task).update(_transfer_pending=False, _in_combat=lambda: False, _recall_kibo=Mock(), _mounted=lambda: now[0] in rides, _wheel_hud=lambda: hud[now[0]] if isinstance(hud, tuple) else hud, _flight_rates=NS(model="吊挂"),
+                          _mount_fail_streak=0, _feedback=Mock(), _align_mount_camera=Mock(return_value=0.), _level_camera=Mock(), _game_lang=lang)
+        if known:
+            task._settings_now = {"空中骑乘快捷操作": known}
+        vars(task).update(more or {})
         task.frame_now = picture()
         task.ocr = lambda *part, frame=None, **more: [word(denied)] if part else [word(says(*now), **at)]
         task._tap = lambda *args: now.__setitem__(1, 0.)
@@ -878,14 +891,44 @@ class StoryTests(unittest.TestCase):
         """游戏说了这里不能骑：缘故就是那一句，不是主线。那一条只亮两三秒，要先看它。"""
         self.assertEqual([MOUNT_DENIED] * 3, self.mount(lambda k, after: self.SAYS, 3, denied="此处无法使用坐骑")[1])
 
+    def test_three_times_and_never_a_mount(self):
+        """玩家 2026-12-25：「去这里」飞不过去，只说路上有东西挡着。没改过设置的都是「连续跳跃」，按住空格召不出坐骑：这一趟一次都没骑上过的，三回就停，说去改哪一项。"""
+        quiet = lambda k, after: "新芽山谷"
+        self.assertEqual([module.MOUNT_FAILED] * 2, self.mount(quiet, 2, hud="步行")[1])
+        for known, lang, words, never in ((None, None, ("控制", "空中骑乘快捷操作", "长按跳跃", "轮盘"), ()), ("长按跳跃", None, ("轮盘", "空旷"), ("空中骑乘快捷操作",)),
+                                          ("连续跳跃", None, ("空中骑乘快捷操作",), ()), (None, "ja", ("操作", "飛行騎乗ショートカット操作", "長押しジャンプ"), ("空中骑乘快捷操作",))):
+            with self.subTest(known=known, lang=lang), self.assertRaises(LaunchPaused) as got:
+                self.mount(quiet, 3, hud="步行", known=known, lang=lang)
+            for word in words:
+                self.assertIn(word, str(got.exception))
+            for word in never:
+                self.assertNotIn(word, str(got.exception))
+
+    def test_what_an_earlier_trip_saw_does_not_count(self):
+        """上一趟在后台桌面看过、是对的，这一趟换了号、用自己的桌面，没再看过：照样要说去改哪一项。这一趟没看清、拿以前的补上的也一样。"""
+        right = {"空中骑乘快捷操作": "长按跳跃"}
+        for more in (dict(_settings_seen=(1, right), _settings_now={}), dict(_settings_seen=(1, right), _settings_now=right, _settings_old={"空中骑乘快捷操作"})):
+            with self.subTest(more), self.assertRaises(LaunchPaused) as got:
+                self.mount(lambda k, after: "新芽山谷", 3, hud="步行", more=more)
+            self.assertIn("空中骑乘快捷操作", str(got.exception))
+
+    def test_when_three_times_is_not_enough(self):
+        """骑上过的，设置就是对的，照旧；游戏说这里不能骑、右下的提示没看清（可能已经骑着、只是没认出来），也不照这一条停。"""
+        quiet = lambda k, after: "新芽山谷"
+        self.assertEqual([True, *[module.MOUNT_FAILED] * 4], self.mount(quiet, 5, rides=(0,), hud="步行")[1])
+        self.assertEqual([module.MOUNT_FAILED] * 4, self.mount(quiet, 4)[1])
+        self.assertEqual([module.MOUNT_FAILED] * 4, self.mount(quiet, 4, hud="地面")[1])
+        self.assertEqual([module.MOUNT_FAILED] * 4, self.mount(quiet, 4, hud=(None, None, "步行", "步行"))[1])
+        self.assertEqual([MOUNT_DENIED] * 4, self.mount(quiet, 4, hud="步行", denied="此处无法使用坐骑")[1])
+
 
 class EveryRunTests(Start):
     def test_what_the_last_run_learned_is_dropped(self):
         """下一趟可能换了号：骑上过没有、哪个传送点没点亮，都从头认。"""
         task = Task()
-        vars(task).update(_rode=True, _map_opened=True, _panel_fail={("xysg", 1, 2): 2})
+        vars(task).update(_rode=True, _map_opened=True, _no_mount=2, _walking=2, _panel_fail={("xysg", 1, 2): 2})
         self.assertTrue(self.go(task)[0])
-        self.assertEqual((False, False, {}), (task._rode, task._map_opened, task._panel_fail))
+        self.assertEqual((False, False, 0, 0, {}), (task._rode, task._map_opened, task._no_mount, task._walking, task._panel_fail))
 
 
 if __name__ == "__main__":

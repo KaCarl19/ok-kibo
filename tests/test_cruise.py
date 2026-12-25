@@ -300,6 +300,59 @@ class DailyCardTests(unittest.TestCase):
                 task._restore_game.assert_not_called()
                 self.assertGreater(self.now, 1400, "一直等到用户自己关了")
 
+    def own(self, *walks, on=True, held=None, lent=False):
+        """用自己的桌面跑、已经接管过：关的那条路换成假的，一回一个结果。"""
+        from src.tasks.KiboRouteTask import KiboRouteTask
+        walks, self.walked = iter(walks), []
+
+        def go(hands, need):
+            self.assertTrue(hands.own)
+            self.walked.append(need)
+            got = next(walks)
+            self.now += 5
+            if got is not None:
+                raise got
+            self.world = True
+            return "world_ride"
+        real = KiboRouteTask._refresh_guard
+
+        def guard(task, **more):
+            task._took_over, task._game_front, task._require_front = True, lambda: True, Mock()
+            if lent:
+                task._ai_child = None
+            return real(task, **more)
+        with patch("src.kibo.channel.work.go", go), patch.object(KiboRouteTask, "_refresh_guard", guard):
+            return self.fly_into("reward", child=False, on=on, held=held)
+
+    def test_on_his_own_desktop_it_is_closed_too(self):
+        task = self.own(None, held=100.)
+        self.assertEqual((1, []), (len(self.walked), self.sent), "没有助手可用；也不用再点一下前进")
+        task._restore_game.assert_not_called()
+        self.assertLess(self.now, 1060)
+
+    def test_on_his_own_desktop_he_switches_away_in_the_middle(self):
+        from src.kibo.channel import work
+        task = self.own(work.Away(work.AWAY), work.Away(work.AWAY), None)
+        self.assertEqual((3, 2), (len(self.walked), task._require_front.call_count))
+        self.assertLess(self.now, 1060)
+
+    def test_on_his_own_desktop_it_leaves_it_to_him(self):
+        """开关关着的、正借着出口按别的：不关。关不掉的：请他自己关，接着等。"""
+        from src.kibo.channel import work
+        self.own(on=False)
+        self.assertEqual([], self.walked)
+        self.own(lent=True)
+        self.assertEqual([], self.walked)
+        task = self.own(work.Halted("画面上写着「购买」，软件没有碰它。请自己关掉这个画面。"))
+        self.assertTrue(any("请自己关掉" in call.args[0] and call.kwargs.get("notify") for call in task.log_info.call_args_list))
+        self.assertGreater(self.now, 1400)
+
+    def test_on_his_own_desktop_a_sign_out_still_stops(self):
+        from src.kibo.channel.work import SignedOut
+        from src.kibo.game_launcher import LaunchPaused
+        with self.assertRaises(LaunchPaused):
+            self.own(SignedOut("在别的设备上登录了"))
+
     def test_when_it_cannot_be_closed_the_user_does_it(self):
         from src.kibo.game_launcher import LaunchPaused
         task = self.fly_into("reward", restore=LaunchPaused("遇到氪金画面"))

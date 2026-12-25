@@ -197,6 +197,37 @@ print(json.dumps([used() - mark, seen.hexdigest()]))
 """
 
 
+class Shaded(unittest.TestCase):
+    """大地图上把图外描暗的那一份：一份 48 MB，只留正看着的那张图。"""
+
+    def test_only_the_map_on_screen_is_kept(self):
+        from bsm import render
+        self.addCleanup(render.clear_region_render_cache)
+        render.clear_region_render_cache()
+        made = []
+
+        def shade(source, geometry, factor, left, top, theme):
+            made.append((geometry, factor))
+            return source.copy()
+        maps = {name: type("Map", (), {"display": {f: np.full((4, 4, 3), n, np.uint8) for f in (2, 8)}})() for n, name in enumerate("甲乙")}
+        look = lambda name, factor: render._shaded_display(maps[name], name, factor, "dark")
+        with patch.object(render, "_shade_source", shade):
+            for name, factor in (("甲", 2), ("甲", 8), ("甲", 2), ("甲", 8), ("乙", 2), ("乙", 2), ("甲", 8), ("甲", 2)):
+                np.testing.assert_array_equal(maps[name].display[factor], look(name, factor))
+        self.assertEqual([("甲", 2), ("甲", 8), ("乙", 2), ("甲", 2)], made)
+
+
+class Matrices(unittest.TestCase):
+    def test_one_thread_is_set_before_numpy_comes_in(self):
+        """一个核心 32 MB，装 numpy 的时候就要走了，晚一句都不管用。"""
+        for name in ("main.py", "main_debug.py"):
+            with self.subTest(name):
+                text = (ROOT / name).read_text("utf-8")
+                self.assertLess(text.index('os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")'), min(
+                    text.index(line) for line in ("\nimport ok\n", "\n    import ok\n") if line in text))
+                self.assertTrue(text.replace("\r", "").startswith("import os\n"))
+
+
 class Reading(unittest.TestCase):
     def grow(self, **more):
         env = {k: v for k, v in os.environ.items() if k != "ONEDNN_PRIMITIVE_CACHE_CAPACITY"}

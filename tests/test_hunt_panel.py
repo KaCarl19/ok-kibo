@@ -2,6 +2,8 @@
 奇波用的是真名字，住在哪、概率多少都是编的，从源头喂进去：几处能去、怎么排路线走的都是真的那一套。"""
 from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
+import logging
+import threading
 import time
 import types
 import unittest
@@ -61,6 +63,17 @@ def fed(case, world):
     for part in (patch.object(hunt_plan, "load", lambda region, root=None: world().load(region)), patch.object(hunt_plan, "load_rates", lambda *_a, **_k: world().rates()),
                  patch.object(hunt_hands, "team_level", lambda: world().level)):
         case.enterContext(part)
+
+
+class Site:
+    """看过地形的一张图（hunt_hands.Site）。caves：在哪几个横坐标上的那几处在洞里。"""
+    bosses, shut = (), None
+
+    def __init__(self, spots, caves=()):
+        self.spots, self.caves = spots, caves
+
+    def fit(self, spots):
+        return [replace(one, land=None, rough=float("inf"), cave=True) if one.x in self.caves else replace(one, land=(one.x + 15., one.z), rough=0.) for one in spots]
 
 
 class Prefs:
@@ -259,7 +272,7 @@ class Sums(unittest.TestCase):
     def test_what_is_handed_over(self):
         """一种一种地交过去，各自写着带不带进化形态；这张图上去不了的那几种不带。"""
         got = self.order(land(), BABY, (CHICK, False), (HEN, False), hours=4, after="continue", tiers=False)
-        self.assertEqual(dict(kinds=[(BABY, True), (CHICK, False)], region="xysg", hours=4., after="continue", tiers=False, who=0, most=24, anyway=True), got,
+        self.assertEqual(dict(kinds=[(BABY, True), (CHICK, False)], region="xysg", hours=4., after="continue", tiers=False, who=0, raise_first=True, most=24, anyway=True), got,
                          "该问的这一页都问过了，进了游戏不再问一遍，那时候人可能走开了")
 
     def test_goes_on_unless_he_said_stop(self):
@@ -274,9 +287,10 @@ class Sums(unittest.TestCase):
     def test_remembered_and_mended(self):
         """存盘的样子读回来还是它；哪一项坏了只丢那一项。"""
         from src.ui.panels.p_hunt import Draft
-        mine = self.draft(BABY, (RABBIT, False), region="fls", hours=8, after="continue", tiers=False, who=3)
+        mine = self.draft(BABY, (RABBIT, False), region="fls", hours=8, after="continue", tiers=False, who=3, raise_first=False)
         self.assertEqual(mine, Draft.of(mine.row()))
-        for bad in (None, [], "x", {"wants": 5}, {"wants": True}, {"hours": 2.0}, {"region": "别处", "hours": True, "after": 3, "tiers": "是", "who": 4}, {"who": True}, {"who": "2"}):
+        self.assertEqual(-1, Draft.of({"who": -1}).who)
+        for bad in (None, [], "x", {"wants": 5}, {"wants": True}, {"hours": 2.0}, {"region": "别处", "hours": True, "after": 3, "tiers": "是", "who": 4, "raise_first": 1}, {"who": True}, {"who": "2"}):
             self.assertEqual(Draft(), Draft.of(bad))
         got = Draft.of({"wants": [["没有这种", True], ["500297", True], [BABY], [RABBIT, "是"], [CHICK, True], [CHICK, False]], "hours": 7, "region": "fls"})
         self.assertEqual((1, CHICK, "fls", 2), (len(got.wants), got.wants[0].code, got.region, got.hours))
@@ -293,9 +307,12 @@ class Sums(unittest.TestCase):
         from pathlib import Path
         from tempfile import TemporaryDirectory
         from src.tasks import hunt_hands
-        order = self.order(land(), BABY, (CHICK, False), hours=1, who=2)
+        from src.ui.panels.p_hunt import WHO
+        order = self.order(land(), BABY, (CHICK, False), hours=1, who=2, raise_first=False)
         with TemporaryDirectory() as folder, patch.object(hunt_hands, "ORDER", Path(folder) / "order.json"):
             made = hunt_hands.write_order(**order)
+            self.assertEqual(hunt_hands.HERE, hunt_hands.write_order(**{**order, "who": WHO[-1]}).who)
+        self.assertEqual((hunt_hands.AUTO, hunt_hands.HERE, False, None), (WHO[0], WHO[-1], made.raise_first, made.high))
         self.assertEqual(("xysg", 1., "continue", True, True, 24, 2), (made.region, made.hours, made.after, made.tiers, made.anyway, made.most, made.who))
         self.assertEqual([("水灵仔一系", (BABY, CHILD, GROWN)), ("苗鸡", (CHICK,))], [(line.text, line.codes) for line in made.lines])
 
@@ -312,6 +329,9 @@ class Page(Board):
             stack.enter_context(part)
         from src.ui import hunting as reader
         reader.passed.clear()
+        self.site, self.waits = lambda region, mark: None, True          # 默认没有地形：照资料说「大约」
+        from src.tasks import hunt_hands
+        stack.enter_context(patch.object(hunt_hands, "site_of", lambda region, mark=(): self.site(region, mark)))
         self.given = True
         stack.enter_context(patch.object(p_hunt.consent, "given", lambda *_who: self.given))
 
@@ -328,7 +348,7 @@ class Page(Board):
     def ready(self, panel):
         """等后台算完。"""
         until = time.monotonic() + 20
-        while (panel.behind.busy or panel.land is None) and time.monotonic() < until:
+        while (panel.behind.busy or panel.land is None or self.waits and panel.digging.busy) and time.monotonic() < until:
             env.pump(.02)
         self.feed(panel, self.last, **self.more)
         settle()
@@ -353,10 +373,19 @@ class Adding(Page):
         self.assertEqual((False, "先加一种想打的奇波。"), (panel.go.isEnabled(), panel.why.text()))
         self.assertFalse(panel.card.isVisible() or panel.finder.isVisible())
 
-    def test_my_own_desktop_is_said_before_anything_else(self):
-        """用自己桌面的人，一种都还没加，头一眼就知道打不了，旁边就是「换成在后台跑」。"""
+    def test_my_own_desktop_can_hunt_too(self):
+        """主人 2026-12-25：每一样两种桌面都能用。用自己桌面的人，这一页和在后台跑的一样填，不叫他换。"""
         panel = self.page(where="desk")
-        self.assertEqual(("只能在后台桌面里打。你现在选的是用自己的桌面。", True), (panel.why.text(), panel.back.isVisible()))
+        self.assertEqual(("先加一种想打的奇波。", False), (panel.why.text(), panel.back.isVisible()))
+        self.assertEqual(("", False), self.p.barred("xysg", facts(where="desk"), {}))
+        self.assertIn("没有新芽山谷的地形", self.p.barred("xysg", facts(where="desk"), {"xysg": "none"})[0])
+
+    def test_where_not_picked_is_said_before_anything_else(self):
+        """还没选在哪里跑的：一种都还没加，头一眼就知道要先去选，旁边就能去。不替他选。"""
+        panel = self.page(where=None)
+        self.assertEqual(("还没选在哪里跑。先回首页选一个，两种都能打。", "回首页去选", True), (panel.why.text(), panel.back.text(), panel.back.isVisible()))
+        panel.back.clicked.emit()
+        self.assertEqual([("go_home", None)], self.did())
 
     def test_one_after_another(self):
         panel = self.page()
@@ -372,18 +401,32 @@ class Adding(Page):
         self.assertRegex(panel.within.text(), r"^打 2 小时，出一只的机会大约 \d+%。$")
         self.assertRegex(panel.why.text(), r"^平均 .+出一只特殊的，每小时大约打 \d+ 只。会自己打开游戏", "窗口小的时候，不用往下翻也看得到")
         self.assertEqual(2, len(panel.each.text().splitlines()), "先写总的，再一种一种分开")
-        self.assertEqual({"region": "xysg", "wants": [[BABY, True], [RABBIT, True]], "hours": 2, "then": "continue", "tiers": True, "who": 0}, self.prefs.data["hunt"])
+        self.assertEqual({"region": "xysg", "wants": [[BABY, True], [RABBIT, True]], "hours": 2, "then": "continue", "tiers": True, "who": 0, "raise_first": True}, self.prefs.data["hunt"])
 
     def test_who_fights(self):
-        """没进游戏就能选，下次打开还在，跟着单子交过去。没选过的是「现在在场的」。"""
+        """没进游戏就能选，下次打开还在，跟着单子交过去。没选过的是「自动」，以前存着 0 的也是；谁在场谁打另有一项。"""
         panel = self.page()
         self.assertEqual("0", panel.who.current_key())
-        self.assertIn("只用普攻打，所以选普攻伤害高的近战。骑一趟坐骑，在场的常常会换人；想固定用谁，就选几号位。", words(panel))
+        self.assertIn("自动：从队里挑练度最高的，差不多的挑远程。要先看过一遍角色和背包；认不清队里是谁，就谁在场谁打。", words(panel))
         panel.who.set_current("2")
         self.add(panel, "水灵仔")
         self.assertEqual(2, self.prefs.data["hunt"]["who"])
         self.assertEqual(2, self.p.order_of(panel.draft, panel.told)["who"])
         self.assertEqual("2", self.page().who.current_key())
+        panel.who.set_current("-1")
+        self.assertEqual(-1, self.p.order_of(panel.draft, panel.told)["who"])
+
+    def test_which_tier_to_catch_in(self):
+        """抓之前先调到最高档，是默认；关掉的照他的，下次还在。这个号还不能调世界等级的，不问。"""
+        panel = self.page()
+        self.add(panel, "水灵仔")
+        self.assertEqual(("top", True), (panel.raising.current_key(), self.p.order_of(panel.draft, panel.told)["raise_first"]))
+        panel.raising.set_current("stay")
+        self.assertEqual((False, False), (self.prefs.data["hunt"]["raise_first"], self.p.order_of(panel.draft, panel.told)["raise_first"]))
+        self.assertEqual("stay", self.page().raising.current_key())
+        self.assertFalse(panel.raise_row.isHidden())
+        panel._set(tiers=False)
+        self.assertTrue(panel.raise_row.isHidden())
 
     def test_still_there_next_time(self):
         panel = self.page()
@@ -428,6 +471,17 @@ class Adding(Page):
         with patch.object(panel, "_reckon"):                              # 改了打几小时，新的还没算出来：去不去得了和这个没关系，不能闪回「大约有 1 处」
             panel.hours.set_current("4")
             self.assertEqual((no, True), (self.notes(panel)[0], panel.go.isEnabled()))
+
+    def test_why_not_the_others(self):
+        """玩家问「蝙蝠为什么只有 2 处」：去得了几处后面，接着说别的几处为什么不去。"""
+        self.land = crowd((0, [RABBIT]), (30, "首领"), (500, [RABBIT]), (900, [RABBIT]))
+        self.land.homes["xysg"] = tuple(replace(one, special=one.x != 900.) for one in self.land.homes["xysg"])
+        panel = self.page()
+        self.add(panel, "目绒兔")
+        (_, note), = self.notes(panel)
+        self.assertTrue(note.startswith("新芽山谷大约有 1 处。另外 1 处"), note)
+        self.assertIn("1 处在首领领地里", note)
+        self.assertIn("1 处不出特殊奇波", note)
 
     def test_only_where_it_is_mixed(self):
         """有不混的就只去不混的，只能去混着的那一种照样去，混着谁写在「大概会怎样」里。"""
@@ -692,7 +746,7 @@ class Going(Page):
     def test_straight_on(self):
         panel = self.ordered()
         self.press(panel.go)
-        self.assertEqual([("start_hunt", dict(kinds=[(RABBIT, True)], region="xysg", hours=2., after="continue", tiers=True, who=0, most=24, anyway=True))], self.did())
+        self.assertEqual([("start_hunt", dict(kinds=[(RABBIT, True)], region="xysg", hours=2., after="continue", tiers=True, who=0, raise_first=True, most=24, anyway=True))], self.did())
         panel.refuse("单子上哪里不对。")
         self.assertEqual(("单子上哪里不对。", "bad"), (panel.why.text(), panel.why.property("ink")))
         panel.hours.set_current("4")
@@ -777,11 +831,11 @@ class Going(Page):
         self.press(panel.question.yes)
         self.assertEqual([], self.did(), "问的时候还没有那一只")
         self.assertIn("标出过 3 只", panel.question.text.text())
-        self.last = facts(done_today=BOTH, where="desk", can_back=True)                   # 又换成了用自己的桌面
+        self.last = facts(done_today=BOTH, where="desk", link="none", located=False)      # 又换成了用自己的桌面，游戏没开着
         self.ready(panel)
         self.press(panel.question.yes)
         self.assertEqual([], self.did())
-        self.assertIn("只能在后台桌面里打", panel.why.text())
+        self.assertIn("先自己打开游戏", panel.why.text())
         self.last = facts(done_today=BOTH)
         self.asked.clear()
         self.more = dict(today=(self.find("a"), self.find("d")))
@@ -794,6 +848,39 @@ class Going(Page):
         self.ready(panel)
         self.press(panel.go)
         self.assertEqual(["start_hunt"], [do for do, _arg in self.did()])
+
+    def test_what_to_mind_on_my_own_desktop(self):
+        """用自己的桌面：第一次用的那段话后面多说几句；以前点过同意的看不到那一段，所以按钮下面那一句必须写全。"""
+        from src.tasks.hunt_hands import FIRST
+        panel = self.ordered()
+        self.assertNotIn("别碰鼠标键盘", panel.why.text())
+        self.last = facts(done_today=BOTH, where="desk")
+        self.ready(panel)
+        must = "别碰鼠标键盘", "3 分钟", "F9", "头几次请在旁边看着"
+        for words_ in ("先数 5 秒", "停手等你", *must):
+            self.assertIn(words_, panel.why.text())
+        self.assertNotIn("会自己打开游戏", panel.why.text())
+        self.given = False
+        self.press(panel.go)
+        asked = panel.question.text.text()
+        self.assertTrue(asked.startswith(FIRST))
+        for words_ in ("自己打开游戏", "挨打", "小窗", *must):
+            self.assertIn(words_, asked[len(FIRST):])
+        self.press(panel.question.no)
+        self.last = facts(done_today=BOTH, where="desk", hotkey="", hotkey_ok=False)
+        self.ready(panel)
+        self.assertIn("停止键", panel.why.text())
+
+    def test_the_month_card_on_my_own_desktop(self):
+        """过了凌晨 4 点那句：用自己的桌面，月卡画面还没试过能不能自己关掉，先说清楚。"""
+        from datetime import datetime
+        late = datetime(2026, 12, 22, 3, tzinfo=facts().now.tzinfo)
+        panel = self.ordered()
+        for where, there in (("back", False), ("desk", True)):
+            self.last = replace(facts(done_today=BOTH, where=where), now=late)
+            self.ready(panel)
+            self.assertIn("凌晨 4 点", panel.night.text())
+            self.assertEqual(there, "还没试过" in panel.night.text(), where)
 
     def test_double_click_cannot_agree_to_the_next_question(self):
         """两句接着问，「好」在同一个地方。双击第一句，第二下不能把没看过的那段说明也点过去。"""
@@ -845,8 +932,8 @@ class Going(Page):
     def test_why_it_cannot_start(self):
         from src.ui.ui_state import Chore
         panel = self.ordered()
-        for more, why, back in ((dict(where="desk"), "只能在后台桌面里打。你现在选的是用自己的桌面。", True),
-                                (dict(where="desk", can_back=False), "只能在后台桌面里打，这台电脑开不了后台桌面。", False),
+        for more, why, back in ((dict(where="desk", link="none", located=False), "先自己打开游戏，走到能走动的画面，再点开始。", False),
+                                (dict(where=None), "还没选在哪里跑。先回首页选一个，两种都能打。", True),
                                 (dict(phase="run"), "软件正忙着，停下来以后才能开始。", False),
                                 (dict(chore=Chore(1, "看一遍家园")), "软件正忙着，停下来以后才能开始。", False)):
             with self.subTest(why):
@@ -855,18 +942,13 @@ class Going(Page):
                 self.assertEqual((False, why, back), (panel.go.isEnabled(), panel.why.text(), panel.back.isVisible()))
                 self.press(panel.go)
                 self.assertEqual([], self.did())
+        self.last = facts(done_today=BOTH, where="desk", link="none", located=False)
+        self.ready(panel)
+        panel.refuse("先自己打开游戏，走到能走动的画面，再点开始。")          # 从首页「再打一次」被拦下、带到这里来的
         self.last = facts(done_today=BOTH, where="desk")
         self.ready(panel)
-        panel.refuse("只能在后台桌面里打。你现在选的是用自己的桌面。")          # 从首页「再打一次」被拦下、带到这里来的
-        self.press(panel.back)
-        self.assertEqual([("set_where", "back")], self.did())
-        self.asked.clear()
-        self.last = facts(done_today=BOTH)
-        self.ready(panel)
-        self.assertNotIn("用自己的桌面", panel.why.text(), "已经换好了，那句就不该还在")
-        self.last = facts(done_today=BOTH, where=None)
-        self.ready(panel)
-        self.assertEqual(("只能在后台桌面里打。你还没选在哪里跑，点下面换成后台。", True), (panel.why.text(), panel.back.isVisible()), "还没选过的，不能说他选了自己的桌面")
+        self.assertNotIn("先自己打开游戏", panel.why.text(), "已经开好了，那句就不该还在")
+        self.assertTrue(panel.go.isEnabled())
         self.last = facts(done_today=BOTH, chore=Chore(1, "看一遍家园", ok=True, text="看完了。"))
         self.ready(panel)
         self.assertTrue(panel.go.isEnabled(), "看完了的不算")
@@ -936,6 +1018,126 @@ class Going(Page):
         panel = self.page()
         self.assertEqual((True, False), (panel.call.radio.isChecked(), panel.catch.isEnabled()))
         self.assertTrue(panel.catch_row.isHidden())
+
+
+class Digging(Page):
+    """看地形：放在后台，看好以前照资料说「大约」，看好了换成和开跑时一样的几处。"""
+
+    def setUp(self):
+        super().setUp()
+        self.asked, self.gate, self.caves = [], threading.Event(), ()
+        self.addCleanup(self.gate.set)
+        self.gate.set()
+
+        def site(region, mark):
+            self.asked.append((region, threading.current_thread() is threading.main_thread()))
+            self.gate.wait(10)
+            return Site(self.land.homes[region], self.caves)
+        self.site = site
+
+    def test_about_until_the_ground_has_been_read(self):
+        self.land, self.caves, self.waits = crowd(*((x, [RABBIT]) for x in (0, 200, 400))), (200., 400.), False
+        self.gate.clear()
+        panel = self.page()
+        self.add(panel, "目绒兔")
+        self.assertEqual([("目绒兔", "新芽山谷大约有 3 处。")], self.notes(panel))
+        self.assertTrue(panel.go.isEnabled(), "没看完也能开始打，不用等它")
+        panel.add.clicked.emit()
+        settle()
+        self.assertIn("加过了", panel.list.rows.said(panel.list.rows.rows[0]))
+        panel.shut.clicked.emit()
+        self.gate.set()
+        self.waits = True
+        self.ready(panel)
+        self.assertEqual([("目绒兔", "新芽山谷有 1 处。另外 2 处在洞里，头顶盖着，骑着坐骑落不下去。")], self.notes(panel))
+        self.assertIn("一圈 1 处", panel.all.text())
+        self.assertEqual([("xysg", False)], self.asked, "不在界面线程里看")
+
+    def test_the_list_too(self):
+        self.land, self.caves = crowd((0, [RABBIT]), (200, [RABBIT]), (400, [CHICK])), (200., 400.)
+        panel = self.page()
+        panel.add.clicked.emit()
+        settle()
+        self.assertEqual(["目绒兔，1 处"], [panel.list.rows.said(one) for one in panel.list.rows.rows], "全在洞里的不摆出来")
+        panel.word.setText("苗鸡")
+        self.assertIn("在洞里 1 处", panel.nothing.text())
+
+    def test_all_of_them_are_in_caves(self):
+        self.land, self.caves = crowd((0, [RABBIT]), (200, [RABBIT])), (0., 200.)
+        self.prefs.data["hunt"] = {"wants": [[RABBIT, True]]}
+        panel = self.page()
+        self.assertIn("新芽山谷有 2 处，去不了（在洞里 2 处）", self.notes(panel)[0][1])
+        self.assertFalse(panel.go.isEnabled())
+
+    def test_each_map_is_read_once(self):
+        panel = self.page()
+        for region in ("fls", "xysg", "fls"):
+            panel.region.set_current(region)
+            self.ready(panel)
+        self.assertEqual(["xysg", "fls"], [region for region, _ in self.asked])
+        self.add(panel, "菜鸡")
+        self.assertEqual([("菜鸡", "弗利斯城邦有 2 处。")], self.notes(panel))
+
+    def test_no_ground_on_this_computer(self):
+        """看不成的照旧说「大约」，不一遍遍地试；没有地形文件的，看都不看。"""
+        def broken(region, mark):
+            self.asked.append(region)
+            raise OSError("读不了")
+        self.site = broken
+        logging.disable(logging.NOTSET)                                     # 离屏环境平时不让写日志
+        self.addCleanup(logging.disable, logging.WARNING)
+        with self.assertLogs("src.ui.panels.p_hunt", "WARNING"):
+            panel = self.page()
+            self.ready(panel)
+        self.add(panel, "目绒兔")
+        self.ready(panel)
+        self.assertEqual((["xysg"], [("目绒兔", "新芽山谷大约有 1 处。")]), (self.asked, self.notes(panel)))
+        self.asked, self.bad = [], {"xysg": "none"}
+        self.page()
+        self.assertEqual([], self.asked)
+
+    def test_leaving_while_it_is_being_read(self):
+        """看到一半换了图、资料换了、这一页关了：都不能崩。换了图的，看好的那张记着；资料换过的不要了，照新的再看。"""
+        self.gate.clear()
+        self.waits = False
+        panel = self.page()
+        panel.region.set_current("fls")
+        self.ready(panel)
+        self.gate.set()
+        self.waits = True
+        self.ready(panel)
+        self.ready(panel)
+        self.assertEqual((["xysg", "fls"], True, True), ([region for region, _ in self.asked], panel.land.sure("xysg"), panel.land.sure("fls")))
+        self.gate.clear()
+        self.asked, self.stamp, self.waits = [], ("乙",), False
+        for _ in range(3):
+            self.ready(panel)
+        self.assertEqual(["fls"], [region for region, _ in self.asked])
+        self.stamp = ("丙",)
+        for _ in range(3):
+            self.ready(panel)
+        self.gate.set()
+        self.waits = True
+        for _ in range(3):
+            self.ready(panel)
+        self.assertEqual((["fls", "fls"], True), ([region for region, _ in self.asked], panel.land.sure("fls")))
+        self.gate.clear()
+        self.waits = False
+        gone = self.page()
+        self.assertTrue(gone.digging.busy)
+        gone.hide()
+        gone.setParent(None)
+        gone.deleteLater()
+        env.pump(.05)
+        self.gate.set()
+        env.pump(.2)
+
+    def test_not_while_the_software_is_running_something(self):
+        panel = self.page(phase="run", maps=("xysg",), seg=2, total=3, pct=43)
+        self.assertEqual([], self.asked)
+        self.last = facts(done_today=BOTH)
+        self.ready(panel)
+        self.assertEqual(["xysg"], [region for region, _ in self.asked])
 
 
 class Under(Page):
@@ -1021,6 +1223,17 @@ class Looks(Page):
                 self.ready(panel)
                 self.assertEqual([], clipped(panel))
                 self.assertTrue(inside(panel, panel.go) and inside(panel, panel.agree))
+                self.last = facts(done_today=BOTH, where="desk")          # 用自己的桌面，按钮下面、第一次那段话都长一截
+                self.ready(panel)
+                self.assertEqual([], clipped(panel))
+                self.assertTrue(inside(panel, panel.go))
+                self.given = False
+                panel.go.clicked.emit()
+                settle()
+                self.assertEqual([], clipped(panel))
+                self.assertTrue(inside(panel, panel.question.yes))
+                self.given = True
+                panel.question.no.clicked.emit()
                 each = tuple(f"{name}：打了约 312 只，出了 0 只。每小时约打 48 只、约 11.3 小时出一只。" for name in ("水灵仔一系", "目绒兔", "菜鸡一系", "木灵苞一系"))
                 yours = "yours", "找到一只异色奇波，软件停下来等你抓，不是出错。它在「目绒兔」旁边。回不到它那里：它旁边没有能落脚的平地，请你自己过去。处理完告诉我，我就收尾：", ("抓到了", "没抓到", "先不管它")
                 for more in (dict(each=each), dict(each=each * 6), dict(each=each * 6, phase="ask", ask=yours)):
@@ -1058,15 +1271,13 @@ class Looks(Page):
 
 
 class FirstTimeInTheBack(Page):
-    """从自己的桌面换过来，后台桌面还没弄好的。"""
+    """换成在后台跑，后台桌面还没弄好的。"""
 
     def test_what_is_left_to_do_is_written_here_too(self):
         from src.ui.desk import Desk
         panel = self.page(where="desk")
         self.add(panel, "目绒兔")
-        self.assertEqual(("换成在后台跑", True, False), (panel.back.text(), panel.back.isVisible(), panel.desk_row.isVisible()))
-        panel.back.clicked.emit()
-        self.assertEqual([("set_where", "back")], self.did())
+        self.assertEqual((False, False), (panel.back.isVisible(), panel.desk_row.isVisible()))
         new = dict(where="back", done_today=BOTH, desk_new=True, link="none", located=False)
         for desk, said in ((Desk(on=True), "还差 3 步"), (Desk(on=True, stage="password"), "密码")):
             with self.subTest(said):
