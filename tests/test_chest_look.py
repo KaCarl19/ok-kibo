@@ -28,6 +28,35 @@ def chest(image, right, ahead, below):
     return image
 
 
+def on_a_leaf(box=True, right=0., ahead=0., below=18.):
+    """大叶子上的宝箱：叶子绿得发亮，光圈发白不发紫，箱子也晒淡了（2026-12-25 照片 102207）。"""
+    image, (u, v) = ground(color=(40, 215, 165)), project(right, ahead, below)
+    x, y, r = round(960 + u * 1080), round(540 + v * 1080), FOCAL * chest_look.WIDE_M / (BEHIND_M + below * math.sin(PITCH) + ahead * math.cos(PITCH)) * 540
+    if box:
+        for k, share in enumerate((1., .88)):
+            cv2.ellipse(image, (x + k, y), (round(r * share), round(r * share * .97)), 0, 0, 360, (205, 240, 225), max(1, round(r * .05)), cv2.LINE_AA)
+        cv2.ellipse(image, (x, y), (round(r * .47), round(r * .36)), 60, 0, 360, (140, 105, 75), -1, cv2.LINE_AA)
+    return image
+
+
+def on_blue_stone(box=True, right=0., ahead=0., below=15., color=(170, 125, 105)):
+    """蓝石板上的宝箱：石板的颜色和翅膀上的飘带一样，整块被当成盖着（2026-12-25 照片 102104）。"""
+    image, (u, v) = ground(), project(right, ahead, below)
+    x, y, r = round(960 + u * 1080), round(540 + v * 1080), round(FOCAL * chest_look.WIDE_M / (BEHIND_M + below * math.sin(PITCH)) * 1190)
+    cv2.rectangle(image, (x - r, y - r), (x + r, y + r), color, -1)
+    return chest(image, right, ahead, below) if box else image
+
+
+def from_behind(ahead, below):
+    """从背后看，人在画面正中偏下：深色的腿，两边垂着浅蓝的飘带，凑起来差不多一整圈（2026-12-24 照片 100803_2，没有箱子）。"""
+    image, (_, v) = ground(), project(0., ahead, below)
+    y, r = round(540 + v * 1080), round(FOCAL * chest_look.WIDE_M / (BEHIND_M + below * math.sin(PITCH) + ahead * math.cos(PITCH)) * 540)
+    cv2.rectangle(image, (960 - round(r * .4), 540 - r), (960 + round(r * .4), y + round(r * .4)), (90, 50, 40), -1)
+    for side in (0, 180):
+        cv2.ellipse(image, (960, y), (round(r * .95), round(r * .95)), side, -82, 82, (225, 215, 160), round(r * .2), cv2.LINE_AA)
+    return image
+
+
 def judge(image, right=0., ahead=0., below=15., sigma=1.5, body=None):
     return chest_look.judge(chest_look.rings(image, body), right, ahead, below, sigma)
 
@@ -44,6 +73,63 @@ class LookTests(unittest.TestCase):
         says, ring = judge(chest(ground(), 0, 0, 21.), below=12., sigma=5.)
         self.assertEqual("有", says)
         self.assertGreater(chest_look.depth(ring), 17.)
+
+    def test_right_where_it_should_be_it_needs_neither_purple_nor_bare_ground(self):
+        """箱子完整露着却没认出来的两种（2026-12-25 弗利斯，102104、102207）：光圈发白，石板像翅膀。就在该在的地方 1 米以内，照形状认。"""
+        for scene in (on_a_leaf, on_blue_stone):
+            for below in (12., 15., 18.):
+                for body in (180., 0.):
+                    for off in (0., .6):
+                        says, ring = judge(scene(right=off, below=below), below=below, body=body)
+                        self.assertEqual("有", says, (scene.__name__, below, body, off))
+                        self.assertLess(abs(chest_look.depth(ring) - below), .2 * below, (scene.__name__, below))
+                    self.assertNotEqual("有", judge(scene(False, below=below), below=below, body=body)[0], (scene.__name__, below, "空的"))
+
+    def test_that_only_holds_right_there_and_with_a_height_to_trust(self):
+        for scene, below in ((on_a_leaf, 18.), (on_blue_stone, 15.)):
+            self.assertNotEqual("有", judge(scene(right=2.6), below=below)[0], "偏太多")
+            self.assertNotEqual("有", judge(scene(), below=below, sigma=5.)[0], "高度不可信")
+        empty, (u, v) = on_a_leaf(False), project(0, 0, 18.)
+        cv2.circle(empty, (round(960 + u * 1080), round(540 + v * 1080)), 50, (205, 240, 225), 5, cv2.LINE_AA)
+        self.assertNotEqual("有", judge(empty, below=18.)[0], "圈里没有箱子")
+
+    def test_our_own_legs_and_ribbons_are_not_a_chest(self):
+        """宝箱该在的地方正好压在自己身上：身子凑出来的一整圈不算。箱子从身子底下露出来的，照样认得。"""
+        for ahead, below in ((1.3, 11.7), (1.6, 13.), (2., 17.)):
+            self.assertLess(project(0, ahead, below)[1], .19)
+            self.assertNotEqual("有", judge(from_behind(ahead, below), ahead=ahead, below=below, body=0.)[0], (ahead, below))
+        self.assertEqual("有", judge(on_a_leaf(ahead=-1., below=12.), ahead=-1., below=12., body=0.)[0])
+
+    def test_a_ring_with_a_gap_counts_at_the_right_place_and_size(self):
+        """树枝挡掉小半边的（102311）：亮五成多，只有位置、深浅都对得上才算。"""
+        bare = chest_look.rings(ground(), 180.)
+        for off, below, score, says in ((.5, 15., .5, True), (.5, 15., .48, False), (1.3, 15., .55, False), (0., 21., .55, False), (0., 12., .5, True)):
+            u, v = project(off, 0, below)
+            seen = chest_look.Rings((chest_look.Ring(u, v, FOCAL * chest_look.WIDE_M / (BEHIND_M + below * math.sin(PITCH)), score),))
+            seen.bare, seen.purple = bare.bare, bare.purple
+            self.assertEqual(says, chest_look.judge(seen, 0, 0, 15., 1.5)[0] == "有", (off, below, score))
+            self.assertNotEqual("有", chest_look.judge(seen, 0, 0, 15., 4.5)[0], "高度不可信的不放宽")
+
+    def test_a_ring_too_far_off_is_only_unclear(self):
+        """真的那一只，位置当场认出来、高度可信、飞得又高的时候，从没离该在的地方 1.8 米以外过；偏得更远的都是石板、花草。
+        不当成有，也绝不因此说没有。一整圈很亮的照旧信：账会错几十米。"""
+        bare = chest_look.rings(ground(), 180.)
+        for off, below, score, sigma, fresh, says in ((2.5, 15., .62, 1.5, True, "没看清"), (1.7, 15., .62, 1.5, True, "有"), (2.5, 15., .62, 1.5, False, "有"),
+                                                      (2.5, 8., .62, 1.5, True, "有"), (2.5, 15., .62, 4.5, True, "有"), (-2.5, 15., .8, 1.5, True, "有")):
+            u, v = project(off, 0, below)
+            seen = chest_look.Rings((chest_look.Ring(u, v, FOCAL * chest_look.WIDE_M / (BEHIND_M + below * math.sin(PITCH)), score),))
+            seen.bare, seen.purple = bare.bare, bare.purple
+            self.assertEqual(says, chest_look.judge(seen, 0, 0, below, sigma, fresh)[0], (off, below, score, sigma, fresh))
+
+    def test_an_arc_too_far_off_is_only_unclear(self):
+        """露出来一段弧的也一样。"""
+        for off, says in ((2.4, "没看清"), (1.2, "有")):
+            image, (u, v) = chest(ground(), off, 0, 15.), project(off, 0, 15.)
+            x, y = round(960 + u * 1080), round(540 + v * 1080)
+            cv2.rectangle(image, (x + 5, y - 200), (x + 300, y + 200), WING, -1)
+            seen = chest_look.rings(image)
+            self.assertEqual("有", chest_look.judge(seen, 0, 0, 15., 1.5)[0], off)
+            self.assertEqual(says, chest_look.judge(seen, 0, 0, 15., 1.5, True)[0], off)
 
     def test_works_at_night_and_on_stone(self):
         self.assertEqual("有", judge(chest(ground(color=(50, 55, 45)), 0, 0, 17.), below=17.)[0])
@@ -107,7 +193,7 @@ class LookTests(unittest.TestCase):
         for below, says in ((15., "没看清"), (8., "没有")):
             seen = chest_look.rings(ground(), 180.)
             u, v = project(0, 0, below)
-            like = chest_look.Ring(u, v, FOCAL * chest_look.WIDE_M / (BEHIND_M + below * math.sin(PITCH)), .5)
+            like = chest_look.Ring(u, v, FOCAL * chest_look.WIDE_M / (BEHIND_M + below * math.sin(PITCH)), .48)
             again = chest_look.Rings((like,))
             again.bare, again.purple = seen.bare, seen.purple
             self.assertEqual(says, chest_look.judge(again, 0, 0, 15., 1.5)[0], below)

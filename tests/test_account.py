@@ -835,6 +835,8 @@ class KeeperTest(KeeperCase):
         self.assertFalse(is_confirmed(got))          # 先不算数，也就不会写进长期记录
         self.assertEqual([1000], self.on_map())
         seen_at = self.now.timestamp()
+        self.clock += 1
+        self.see(5000, 5000)                                 # 看准过两眼，补记时才进长期记录
         self.tick(SMALL, times=account.NEW)
         self.assertEqual([5000], self.on_map())
         self.assertEqual(seen_at, self.marks.marks()[0]["first"])                    # 照原来看到的时刻
@@ -1060,6 +1062,15 @@ class EnteredTest(KeeperCase):
         with mock.patch.object(swept, "live", lambda: object()):
             self.enter(SMALL)
         self.assertEqual(self.book.id_of(BIG), self.book.now)
+
+    def test_painting_where_you_walk_is_not_a_flight(self):
+        """开着「帮我盯着」也有一本看过的地方的账，那不是正在跑图：照样要问是谁。"""
+        from src.kibo import swept
+        self.fill("大")
+        self.tick(BIG, times=account.NEW)
+        with mock.patch.object(swept, "live", lambda: swept.Tracker("20261222_103841-hand", hand=True)):
+            self.enter(SMALL)
+        self.assertEqual(self.book.id_of(SMALL), self.book.now)
 
     def test_when_it_cannot_be_separated_the_reason_is_shown(self):
         from src.kibo.game_launcher import LaunchPaused

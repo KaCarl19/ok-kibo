@@ -125,6 +125,142 @@ class Shelled(env.Case):
         return [each for each in actions.before_start if getattr(each, "__self__", None) is shell]
 
 
+class BesideMap(Shelled):
+    """大地图摆在别的页旁边：只剩一张地图。主人 2026-12-26 原话：「不用把所有地图功能都放上去，跟地图页面同步就行」。"""
+    PAGES = "home", "daily", "hunt"
+
+    def setUp(self):
+        super().setUp()
+        self.window.resize(1600, 900)
+        self.map = self.shell.widgets["map"]
+        self.shell.go("map")
+        env.pump()
+
+    def bare(self):
+        page = self.map
+        extra = page.tools, page.below, page.layers, page.day_bar, page.chest_bar, page.preview_bar, page.track_note
+        return page.beside and page.canvas.isVisible() and page.whole.isVisible() and not any(one.isVisible() for one in extra)
+
+    def whole(self):
+        page = self.map
+        return not page.beside and page.canvas.isVisible() and page.tools.isVisible() and page.below.isVisible() and not page.whole.isVisible() and page.tools.isAncestorOf(page.special_notice)
+
+    def test_only_the_map_beside_and_everything_on_its_own_page(self):
+        for mode in ("advanced", "simple"):
+            self.window._kibo_mode.choose(mode)
+            for key in self.PAGES if mode == "advanced" else self.PAGES[:2]:
+                with self.subTest(mode, page=key):
+                    self.shell.go(key)
+                    env.pump()
+                    self.assertTrue(self.bare())
+                    self.assertEqual(self.map.canvas.size(), self.shell.bench.shells["map"].size(), "整块都是地图")
+                    self.assertTrue(self.map.canvas.rect().contains(self.map.whole.geometry()))
+                    self.map.whole.clicked.emit()
+                    env.pump()
+                    self.assertEqual("map", self.shell.bench.current)
+                    self.assertTrue(self.whole())
+
+    def test_the_toolbar_never_flashes(self):
+        """换页那一下，工具条和下面那几条一次都不许在旁边画出来。"""
+        class Watch(QObject):
+            def eventFilter(self, watched, event):
+                if event.type() == QEvent.Type.Paint and bench.current != "map":
+                    seen.append(watched)
+                return False
+        seen, page, bench, watch = [], self.map, self.shell.bench, Watch(self.window)
+        for one in (page.tools, page.below, page.layers):
+            one.installEventFilter(watch)
+        page.layers_button.setChecked(True)
+        for key in (*self.PAGES, "map", "daily", "map"):
+            self.shell.go(key)
+            env.pump(.02)
+        self.assertEqual([], seen)
+
+    def test_the_panel_stays_open_and_drawing_is_put_down(self):
+        from src.kibo.mesh_sketch import Drafts
+        page, drafts = self.map, Drafts()
+        self.enterContext(patch("src.ui.MapTab.drafts", drafts))
+        page.canvas.region = "xysg"
+        page._sync_view()
+        drafts.commit("xysg", [(4000., 4000.), (4100., 4100.)])
+        page.draw_route.setChecked(True)
+        self.assertTrue(page.canvas.drawing and page.layers.isVisible())
+        self.shell.go("daily")
+        env.pump()
+        self.assertTrue(self.bare())
+        self.assertFalse(page.canvas.drawing or page.find_key.isEnabled())
+        self.assertEqual(2, len(drafts.snapshot("xysg").points))
+        self.shell.do(env.NS(do="see_day_chests", arg="xysg"))
+        self.shell.go("map")
+        env.pump()
+        self.assertTrue(self.whole() and page.layers.isVisible() and page.layers_button.isChecked())
+        self.assertTrue(page.find_key.isEnabled())
+
+    def test_narrow_page_with_its_panel_open_still_shows_the_map_beside(self):
+        self.window.resize(800, 700)
+        self.map.layers_button.setChecked(True)
+        env.pump()
+        self.assertFalse(self.map.map_area.isVisible())
+        self.window.resize(1600, 900)
+        self.shell.go("home")
+        env.pump()
+        self.assertTrue(self.bare())
+
+    def test_special_notice_is_still_there(self):
+        self.shell.go("home")
+        self.map.special_notice.present(self.map, env.NS(text="特殊提示待查看 · 附近", review=object(), places=(), stopped=False))
+        env.pump()
+        self.assertTrue(self.map.special_notice.isVisible() and self.bare())
+        self.shell.go("map")
+        env.pump()
+        self.assertTrue(self.map.special_notice.isVisible() and self.whole())
+
+    def test_go_there_never_covers_the_way_to_the_whole_map(self):
+        """点在地图下边，「去这里」那一条贴到上边去，也不压着「打开地图」；够宽碰不到的，还是贴着最上边。"""
+        page = self.map
+        page.canvas.region = "xysg"
+        for wide, high in ((1100, 700), (1280, 720), (1600, 900)):
+            with self.subTest(wide=wide):
+                self.window.resize(wide, high)
+                self.shell.go("daily")
+                env.pump()
+                canvas, bar = page.canvas, page.go_bar
+                self.assertTrue(page.whole.isVisible())
+                bar.pick("xysg", canvas.center[0], canvas.center[1] + (canvas.height() / 2 - 20) / canvas.zoom)
+                self.assertTrue(bar.isVisible() and bar.up)
+                self.assertFalse(bar.geometry().intersects(page.whole.geometry()) or bar.geometry().contains(bar._at().toPoint()))
+                self.assertEqual(wide == 1600, bar.y() == 12)
+                bar.drop()
+
+    def test_its_own_window_is_whole_and_a_page_window_is_not(self):
+        self.shell.go("daily")
+        self.out(self.map)
+        self.assertTrue(self.whole())
+        self.host.dock(self.map)
+        env.pump()
+        self.assertTrue(self.bare())
+        self.out(self.host._on_page("daily"))
+        self.assertTrue(self.bare())
+        self.map.whole.clicked.emit()                            # 主窗口里也没有完整的：单独拿出来一个
+        env.pump()
+        self.assertTrue(self.host.alone_out(self.map) and self.whole())
+
+    def test_the_locator_speed_follows_where_it_is(self):
+        for key, beside in (("home", True), ("map", False)):
+            self.shell.go(key)
+            with patch.object(self.map.canvas, "on_frame") as frame:
+                self.map._on_event("frame", None)
+            frame.assert_called_once_with(beside)
+
+    def test_a_chest_list_opens_on_the_whole_map(self):
+        """「小工具」里点「在地图上看」要打开右边那一页，只有「地图」页上有。"""
+        self.shell.go("home")
+        with patch.object(self.map, "open_chests") as opened:
+            self.shell.do(env.NS(do="see_chests", arg=("xysg", ())))
+        self.assertEqual("map", self.shell.bench.current)
+        opened.assert_called_once_with("xysg", ())
+
+
 class Install(Shelled):
     tabs = env.ALL
 
@@ -793,6 +929,68 @@ class Alerts(Shelled):
             update.assert_called_once()
         self.assertEqual([], self.says()[1:])
 
+    def test_new_version_when_opened_from_the_icon(self):
+        """从图标打开的换不了自己：只说怎么换，设置里那个「更新」点了也是这一句。"""
+        from src.kibo import launcher_version
+        with patch.object(type(self.window), "_update_to_version") as update, patch.object(launcher_version, "by_icon", True), \
+                patch.object(launcher_version, "_launcher_open", return_value=True) as busy:
+            self.window.about_tab.update_card.new_version_available.emit("1.9.0")
+            row = self.shell.stack.rows[0]
+            self.assertIn("1.9.0", row.line.full)
+            self.assertIn("ok-kibo 启动器", row.line.full)
+            self.assertEqual(["知道了"], [button.text() for button in row.buttons])
+            row.buttons[0].clicked.emit()
+            self.assertEqual([], self.titles(self.shell.stack))
+            self.shell._do_update("1.9.0")
+            self.assertIn("ok-kibo 启动器", self.shell.stack.rows[0].line.full)
+            update.assert_not_called()
+            busy.return_value = False                            # 启动器没开着的，说清楚会先关掉，再请它换
+            self.shell.on_update("1.9.0")
+            row = self.shell.stack.rows[0]
+            self.assertIn("软件会先关掉", row.line.full)
+            self.assertIn("启动应用", row.line.full)
+            row.buttons[0].clicked.emit()
+            update.assert_called_once_with("1.9.0")
+
+    def test_asked_from_the_settings_page_it_is_said_first(self):
+        """从图标打开的，设置里点「去更新」只把话摆出来，提醒条上那一颗才换。"""
+        from src.kibo import launcher_version
+        from src.ui.ui_state import Button
+        with patch.object(type(self.window), "_update_to_version") as update, patch.object(launcher_version, "by_icon", True), \
+                patch.object(launcher_version, "_launcher_open", return_value=False):
+            self.shell.do(Button("", "ask_update", "1.9.0"))
+            update.assert_not_called()
+            row = self.shell.stack.rows[0]
+            self.assertIn("软件会先关掉", row.line.full)
+            row.buttons[0].clicked.emit()
+            update.assert_called_once_with("1.9.0")
+
+    def test_what_he_saw_is_kept_before_the_launcher_ends_us(self):
+        """启动器换新版是直接结束软件的，「看过的地方」最后那一段要先存。没换成的，「帮我盯着」接着盯。"""
+        from src.kibo import watch
+        card, order, spy = self.window.about_tab.update_card, [], watch.shared()
+
+        def ask(_window, _version):
+            order.append("换")
+            card._busy = busy
+        self.addCleanup(setattr, card, "_busy", False)
+        with patch.object(type(self.window), "_update_to_version", ask), patch.object(spy, "state", lambda: watch.Watching(on)), \
+                patch.object(spy, "stop", lambda **how: order.append(("存", how))), patch.object(spy, "start", lambda: order.append("接着盯")):
+            for on in (True, False):
+                with self.subTest(on=on):
+                    order.clear()
+                    busy = True
+                    self.shell._do_update("1.9.0")
+                    self.assertEqual([("存", dict(handover=True)), "换"], order)
+                    card._update_finished.emit((False, "timeout"))
+                    self.assertEqual(["接着盯"] * on, order[2:])
+                    card._update_finished.emit((False, "timeout"))
+                    self.assertEqual(["接着盯"] * on, order[2:], "只接一次")
+            on, busy = True, False                               # 根本没开始换：没有「换完了」那一声
+            order.clear()
+            self.shell._do_update("1.9.0")
+            self.assertEqual([("存", dict(handover=True)), "换", "接着盯"], order)
+
     def test_what_happened_while_away(self):
         shell = self.shell
         with patch.object(shell.state, "while_away", return_value="你不在的时候：跑完了 2 趟") as asked:
@@ -863,6 +1061,10 @@ class OldHome(Shelled):
         self.now(**self.HELP)
         shell.card.fill(shell.state.view)
         self.assertNotEqual(buttons, shell.card.findChildren(QAbstractButton))
+        from src.ui.hunting import Hunting
+        self.now(phase="stopping", flown="hunt", where="desk", live="card", hunt=Hunting("甲", tier="灵之星流", closing=True))
+        shell.card.fill(shell.state.view)
+        self.assertIn("马上放手", [button.text() for button in shell.card.findChildren(QAbstractButton)], "大按钮点不动了，这张小卡上也得放得了手")
 
 
 class OldPages(Shelled):
@@ -1110,7 +1312,7 @@ class Eggs(Shelled):
         with patch.object(actions, "fetch_eggs", return_value="first"):
             self.shell.do(ui_button("fetch_eggs", "弗利斯城邦"))
         self.assertIs(self.page("MapTab"), self.window.current_page())
-        self.assertIn("让软件自己去捡蛋，要你先点头。点地图右边的「去捡蛋」。", self.says())
+        self.assertIn("让软件自己去捡蛋，要你先点头。点地图下面的「去捡蛋」。", self.says())
 
 
 class GoThere(Shelled):
@@ -1148,7 +1350,7 @@ class GoThere(Shelled):
             self.shell.do(ui_button("go_again"))
         go.assert_not_called()
         self.assertIs(self.page("MapTab"), self.window.current_page())
-        self.assertIn("不记得刚才要去哪了，在大地图上再点一次。", self.says())
+        self.assertIn("不记得刚才要去哪了，在「地图」上再点一次。", self.says())
 
 
 def ui_button(do, arg=None):
@@ -1545,7 +1747,12 @@ class Hunts(Shelled):
         self.hunt(tier="灵之星流", closing=True)
         self.now(phase="stopping", flown="hunt", where="desk", live="covered", hunt=self.shell.state.facts.hunt)
         self.assertEqual("go_game", self.shell.state.view.main.do)
-        self.assertEqual(["马上放手"] * 3, [button.text() for button in (self.shell.strip.stop, frame.stop_strip.stop_button, self.shell.tray.stop)])
+        said = lambda: [button.text() for button in (self.shell.strip.stop, frame.stop_strip.stop_button, self.shell.tray.stop)]
+        self.assertEqual(["马上放手"] * 3, said())
+        self.now()
+        self.hunt(tier="灵之星流", closing=True)
+        self.now(phase="stopping", flown="hunt", where="desk", hunt=self.shell.state.facts.hunt)
+        self.assertEqual((False, ["马上放手"] * 3), (self.shell.state.view.main.on, said()), "没切走的：首页的大按钮点不动，这几处照样放得了手")
 
     def test_the_stop_button_changes_its_word_everywhere(self):
         """收尾时再点一下是马上放手，等级就留在低的那一档了。哪里的按钮上都要写清楚，不能还写着「停止」。"""
@@ -1962,6 +2169,20 @@ class Closing(Shelled):
         self.window.exit_event.set()
         self.close_once()
         self.assertIsNone(self.shell._ask)
+
+
+class LastSave(Shelled):
+    def test_what_he_saw_himself_is_saved_when_the_program_closes(self):
+        """开着「帮我盯着」直接关软件：等它把最后几秒看过的地方存完。定位归地图页自己收。"""
+        from src.kibo import watch
+        with patch.object(watch.Watch, "stop") as stop:
+            self.env.app.app.aboutToQuit.emit()
+            stop.assert_called_with(handover=True)
+            before = stop.call_count                       # 前面别的测试留下的窗口也会叫
+            stop.reset_mock()
+            self.window._kibo_shell.unbuild()
+            self.env.app.app.aboutToQuit.emit()
+            self.assertEqual(before - 1, stop.call_count, "拆了就不再叫")
 
 
 class TrayIcon(Shelled):

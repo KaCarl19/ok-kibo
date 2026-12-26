@@ -495,6 +495,32 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(self.server.held, set())
         self.assertEqual(self.backend.events[-1], ("key", ord("W"), False))
 
+    def test_someone_who_never_pressed_a_key_leaves_the_others_alone(self):
+        """2026-12-26 审查复现：跑图按着 W 飞，另开一条连接请助手关启动器，它一断开，W 也跟着松了，人停在半空。"""
+        def talk(*lines):
+            a, b = socket.socketpair()
+            th = threading.Thread(target=ca.serve_connection, args=(self.server, b), daemon=True)
+            th.start()
+            f = a.makefile("rwb")
+            for line in ({"cmd": "hello", "token": self.server.token}, *lines):
+                f.write((json.dumps(line) + "\n").encode())
+                f.flush()
+                f.readline()
+            def leave():
+                f.close()
+                a.close()
+                th.join(3)
+            return leave
+        flying = talk({"cmd": "key_down", "key": "w"})
+        self.assertIn(87, self.server.held)
+        with patch("src.kibo.launcher_off.lend_hand") as hand:
+            for lines in ((), ({"cmd": "ping"},), ({"cmd": "launcher_off"},)):
+                talk(*lines)()
+                self.assertIn(87, self.server.held, lines)
+        hand.assert_called_once()
+        flying()
+        self.assertNotIn(87, self.server.held)                                    # 按着键的那条自己断了，照旧全松
+
     def test_connection_auth_and_release_on_disconnect(self):
         a, b = socket.socketpair()
         th = threading.Thread(target=ca.serve_connection, args=(self.server, b))
@@ -1214,9 +1240,9 @@ class OwnInputTests(unittest.TestCase):
         self.assertEqual({"ok": True, "late": True}, tell(self.own, "key_down", key="mouse_left", expires=time.monotonic() - 1.))
         self.assertEqual([], self.os.sent)
 
-    def test_the_helper_did_not_change(self):
-        """后台桌面的助手一句话都没变：版本号不动，它照样自己找窗口。"""
-        self.assertEqual((13, "子会话里没找到游戏窗口"), (ca.VERSION, ca.SendInputBackend.MISSING))
+    def test_the_helper_still_finds_the_window_itself(self):
+        """自己桌面上的改动没带到后台桌面的助手里。版本号跟着命令走，加了命令才动。"""
+        self.assertEqual((14, "子会话里没找到游戏窗口"), (ca.VERSION, ca.SendInputBackend.MISSING))
 
 
 if __name__ == "__main__":

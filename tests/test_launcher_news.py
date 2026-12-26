@@ -4,6 +4,8 @@ from itertools import chain, repeat
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+import numpy as np
+
 from src.kibo import game_launcher as launch
 from src.tasks.KiboRouteTask import KiboRouteTask
 
@@ -28,10 +30,76 @@ class LauncherNewsTests(unittest.TestCase):
         boxes = page()
         self.assertEqual(launch.launcher_decision([b.name for b in boxes]), "更新")
         self.assertEqual(launch.launcher_decision(launch.launcher_labels(boxes, FRAME)), "启动")
-        for i in (1, 2, 3, 4, 5, 7):
+        for i in (4, 5, 7):                                 # 标题、日期、按钮
             changed = page()
             changed[i].y = 320
             self.assertEqual(launch.launcher_decision(launch.launcher_labels(changed, FRAME)), "更新")
+
+    def test_the_stop_notice_is_known_without_the_tabs(self):
+        """2026-12-24 真的画面（本机时间，字和位置照日志抄）：页签只读出一两个，停机公告被当成要更新。"""
+        foot, head = label("当前版本：1.0.0", .8094, .9579), [label("蓝色星原", .09, .12), label("X", .96, .1), label("专题页", .07, .685)]
+        tab, second = label("新闻", .26, .794), label("活动", .3324, .794)
+        for name, more, seen in (("04:07", [tab], [(.298, .8977), (.4211, .897)]), ("04:54", [tab, second, label("", .5, .2)], [(.2977, .8977), (.4211, .8957)]),
+                                 ("22:41", [tab], [(.2977, .8977), (.4207, .897)]), ("一个页签都没有", [], [(.2977, .8977), (.4207, .897)])):
+            with self.subTest(name):
+                notice, date = label("12月17日更新维护停机公告", *seen[0]), label("12.14", *seen[1])
+                boxes = [*head, *more, notice, date, foot, label("启动游戏", .805, .895)]
+                self.assertEqual("启动", launch.launcher_decision(launch.launcher_labels(boxes, FRAME)))
+                for word, x, y in (("更新", .805, .8), ("立即更新", .5, .5), ("下载中", .6, .93), ("需要更新", .3, .85), ("更新", .3, .85), ("确认", .5, .6)):
+                    names = launch.launcher_labels([*boxes, label(word, x, y)], FRAME)
+                    with self.assertRaises(launch.LaunchPaused, msg=word):
+                        launch.block_sensitive(names, launcher=True)
+
+    def test_half_a_headline_beside_it_is_looked_at_again(self):
+        """13:15 那次多一条只读出后半截的标题。认不清就不点，照旧当成「要更新」再看一眼，不能变成当场停下。"""
+        boxes = [label("新闻", .26, .794), label("活动", .3324, .794), label("挂违规行为处理情况", .3348, .8523), label("12.24", .4215, .8523),
+                 label("12月17日更新维护停机公告", .2973, .897), label("12.14", .4211, .8957), label("启动游戏", .805, .895)]
+        with self.assertRaises(launch.UpdateRequired):
+            launch.block_sensitive(launch.launcher_labels(boxes, FRAME), launcher=True)
+
+    def test_the_same_words_elsewhere_still_stop(self):
+        notice = "12月17日更新维护停机公告"
+        for why, rows in (("正中的弹窗", [label(notice, .45, .5), label("12.14", .55, .5)]), ("没有日期", [label(notice, .298, .8977)]),
+                          ("日期不在同一行", [label(notice, .298, .8977), label("12.14", .4211, .85)]), ("日期在左边", [label(notice, .298, .8977), label("12.14", .2, .8977)]),
+                          ("在按钮那一边", [label(notice, .7, .86), label("12.14", .82, .86)]), ("左上角", [label(notice, .298, .3), label("12.14", .4211, .3)]),
+                          ("多了字", [label(notice + "请更新", .298, .8977), label("12.14", .4211, .8977)]), ("少了字", [label("更新维护停机公告", .298, .8977), label("12.14", .4211, .8977)])):
+            with self.subTest(why), self.assertRaises(launch.UpdateRequired):
+                launch.block_sensitive(launch.launcher_labels([*rows, label("启动游戏", .805, .895)], FRAME), launcher=True)
+
+    def test_the_log_never_says_what_was_on_the_screen(self):
+        private = ["小明的秘密基地", "UID88664422", "mingming@example.com", "5月5日小明生日"]
+        boxes = [label("新闻", .26, .794), label("启动游戏", .805, .895), label("请先登录", .5, .6), label("支付6元", .6, .6), label("05.05", .425, .85),
+                 *(label(text, .3, y) for text, y in zip(private, (.6, .65, .7, .85)))]
+        with patch.object(launch, "_told", None), self.assertLogs(launch.logger, "INFO") as said:
+            for _ in range(3):
+                launch.launcher_labels(boxes, FRAME)
+            boxes[0].name = "活动"
+            launch.launcher_labels(boxes, FRAME)
+        told = "\n".join(said.output)
+        self.assertEqual(2, len(said.output), "同一个画面连着看三眼只写一次")
+        for text in (*private, "小明", "88664422", "mingming", "请先", "05.05", "6元"):
+            self.assertNotIn(text, told)
+        for part in ("登录", "支付", "价格", "新闻有 活动无 公告无", "中文 7 字，在 0.30,0.60，把握 0.99", "带日期的标题 8 字", "字母 11 字"):
+            self.assertIn(part, told)
+
+    def test_a_page_that_went_away_by_itself_leaves_a_picture(self):
+        """日志里不写原文，那就得有图：看一两眼就自己过去的，以前一张都没留。登录画面照旧不留。"""
+        frame, half = np.zeros((772, 1280, 3), np.uint8), [label("挂违规行为处理情况", .3348, .8523), label("12.24", .4215, .8523)]
+        for why, more, eyes, kept in (("要更新", [label("需要更新")], 2, 1), ("半截标题", half, 2, 1), ("换了一样", None, 2, 2), ("登录", [label("请先登录")], 1, 0)):
+            pages = [[b for b in page() if b.name != "公告"] + (more or [label("需要更新" if k else "下载中", .5, .5)]) for k in range(eyes)]
+            info = iter((*(dict(exists=False, session=4), WINDOW) * eyes, dict(exists=True, session=4)))
+            agent, press = Mock(), Mock()
+            agent.frame.return_value = frame
+            agent.call.side_effect = lambda cmd, **kw: next(info) if cmd == "window_info" else None
+            with self.subTest(why), patch.object(launch, "launcher_path", return_value=True), patch.object(launch, "save_shot") as shot:
+                try:
+                    self.assertTrue(launch.start_via_launcher(agent, "AzurPromilia.exe", Mock(side_effect=pages), Mock(), press, sleep=Mock(), session=4))
+                except launch.UpdateRequired:
+                    raise
+                except launch.LaunchPaused:
+                    self.assertEqual("登录", why)
+                self.assertEqual(kept, shot.call_count)
+                press.assert_not_called()
 
     def test_never_hide_other_controls(self):
         for words in (("更新",), ("需要", "更新"), ("下载中",), ("确认",), ("登录",),

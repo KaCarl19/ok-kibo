@@ -49,6 +49,52 @@ class SightingsTests(unittest.TestCase):
         todo = eggs.todo("xysg", at("2026-12-22 20:00"))
         self.assertEqual([(1, 100., 100., 50.), (3, 700., 100., 50.)], [(n.id, n.x, n.y, n.height) for n in todo])
 
+    def test_nests_out_of_reach_are_known_but_not_left(self):
+        """地形挡着的照随包的表；首领旁边的照这台电脑学到的圈现比；地形换了版、表没跟上的，当都去得了。"""
+        table = {"data": "1", "xysg": {"shut": {"1": "头顶有东西盖着，从旁边也飞不进去"}, "bosses": {"2": [[400, 160, 60.]], "3": [[700, 200, 100.]], "1": [[90, 100, 10.]]}}}
+        self.enterContext(patch.object(eggs, "_shipped", lambda: table))
+        self.enterContext(patch.object(eggs, "TERRITORY", self.folder / "boss_territory.json"))
+        eggs.update(self.fly("20261222_160000", 1, 2, 3))
+        when = at("2026-12-22 20:00")
+        self.assertEqual(({1: "在首领的领地里", 2: "在首领的领地里", 3: ""}, [3]),
+                         ({nest.id: nest.shut for nest in eggs.there("xysg", when)}, [nest.id for nest in eggs.todo("xysg", when)]))
+        eggs.boss_territory.record(eggs.TERRITORY, "xysg", (700, 200), 90.)          # 学到更大的圈
+        self.assertEqual([], eggs.todo("xysg", when))
+        self.assertEqual(3, len(eggs.there("xysg", when)))
+        with patch.object(eggs.no_go, "zones", return_value=[SimpleNamespace(contains=lambda at: at == (100., 100.))]):
+            self.assertEqual("在禁飞区里", eggs.there("xysg", when)[0].shut, "几样都占的，和 egg_pick.closed 说得一样")
+        table["data"] = "2"
+        self.assertEqual([1, 2, 3], [nest.id for nest in eggs.todo("xysg", when)])
+
+    def test_one_with_a_way_in_from_the_side_is_left_to_do(self):
+        """从上面下不去、从旁边进得去的：算还剩，带着从哪面进；在首领圈里的照样不去。"""
+        side = eggs.side_way.Side(20., 20., 0., 0., 0., 2.)
+        table = {"data": "1", "xysg": {"shut": {"1": "头顶有东西盖着，从旁边也飞不进去", "2": "头顶有东西盖着，从旁边也飞不进去"}, "bosses": {"2": [[400, 160, 60.]]}}}
+        self.enterContext(patch.object(eggs, "_shipped", lambda: table))
+        self.enterContext(patch.object(eggs, "TERRITORY", self.folder / "boss_territory.json"))
+        self.enterContext(patch.object(eggs.side_way, "sides", lambda region, version: {1: side, 2: side} if (region, version) == ("xysg", "1") else {}))
+        eggs.update(self.fly("20261222_160000", 1, 2))
+        when = at("2026-12-22 20:00")
+        self.assertEqual([(1, side)], [(nest.id, nest.side) for nest in eggs.todo("xysg", when)])
+        self.assertEqual("在首领的领地里", eggs.there("xysg", when)[1].shut)
+        table["xysg"]["bosses"]["1"] = [[100, 5, 95.]]                  # 巢离首领 95 米，起点只有 76 米
+        self.assertEqual([1], [nest.id for nest in eggs.todo("xysg", when)])
+        eggs.boss_territory.record(eggs.TERRITORY, "xysg", (100, 5), 65.)
+        self.assertEqual("在首领的领地里", eggs.there("xysg", when)[0].shut, "巢在圈外，飞进去的那条线在圈里")
+        with patch.object(eggs.no_go, "zones", return_value=[SimpleNamespace(contains=lambda at: 80. < at[1] < 90.)]):
+            self.assertEqual("在禁飞区里", eggs.there("xysg", when)[0].shut)
+
+    def test_the_shipped_table_goes_with_the_shipped_terrain(self):
+        """换了数据包没重做这张表，就又会一直叫人「接着做」。"""
+        pack, = (eggs.ROOT / "assets" / "game_data").glob("ok-kibo-data-*.zip")
+        table = eggs._shipped()
+        self.assertEqual(pack.stem.rpartition("-")[2], table["data"], "重跑 tools/build_nest_shut.py")
+        with patch.object(eggs, "TERRITORY", self.folder / "none.json"):
+            shut = {region: eggs._shut(region, SimpleNamespace(version=table["data"], scale=1., pixel=None), []) for region in ("xysg", "fls")}
+        nine = {"fls": (150218, 150226), "xysg": (150101, 150145, 2100026)}         # 玩家 2026-12-26 的日志里那九个，除了禁飞区那一个：那要真的地形才算得出；150211、150234、150149 后来从旁边进得去了
+        self.assertEqual([], [nest for region, some in {"fls": (150211, 150234), "xysg": (150149,)}.items() for nest in some if nest in shut[region]])
+        self.assertEqual([], [nest for region, some in nine.items() for nest in some if nest not in shut[region]])
+
     def test_a_map_nothing_was_ever_seen_on_does_not_need_the_terrain(self):
         """新电脑第一次打开，画大地图时就会来问。为它去读地形，要等数据包展开完，窗口才出得来。"""
         with patch.object(eggs, "_map", side_effect=AssertionError("不该去读地形")):

@@ -278,13 +278,13 @@ class Says(Block):
     def test_where_they_are_can_always_be_looked_at(self):
         """「看在哪」只是看：忙着、没点过头、用自己的桌面、没看过风险，都点得了。选一张图开那张，两张一起开还没看完的头一张。"""
         for name, f in states().items():
-            see = self.show(f).see
+            see = self.show(f).sees["chest"]
             self.assertTrue(see.isVisible() and see.isEnabled(), name)
         for chests, name, region in (((20, 29), BOTH, "xysg"), ((tally(0, 20, 8), 29), BOTH, "fls"), ((tally(0, 20, 8), tally(0, 29, 18)), BOTH, "xysg"),
                                      ((20, 29), "弗利斯城邦", "fls"), ((tally(0, 20, 8), 29), "新芽山谷", "xysg")):
             self.show(facts(**today(chests=chests, choice=name)))
             self.asked.clear()
-            self.panel.see.clicked.emit()
+            self.panel.sees["chest"].clicked.emit()
             self.assertEqual([("see_day_chests", region)], [(press.do, press.arg) for press in self.asked])
 
     def test_mimics_fold_into_one_line(self):
@@ -605,13 +605,45 @@ class Asking(Ready, Shelled):
     def test_says_why_when_there_is_nothing_to_start(self):
         """别处按的「去捡」、「接着做剩下的」，按下去才发现没有可做的：不许一律说「都做完了」。"""
         self.nests = {"xysg": 0, "fls": 0}
-        self.shell._eggs = None, (), {}
+        self.shell._eggs = None, (), {}, ()
         self.tick()
         self.shell.do(types.SimpleNamespace(do="do_daily", arg=(BOTH, "egg"), text=""))
         self.assertIn("还不知道哪里有蛋。先跑一趟图，路过时会认出来。", self.says())
         self.assertNotIn("勾着的都做完了。", self.says())
         self.panel.begin(types.SimpleNamespace(do="do_daily", arg=(BOTH, "egg"), text=""))
         self.assertEqual("还不知道哪里有蛋。先跑一趟图，路过时会认出来。", self.panel.foot.text())
+
+    def test_eggs_out_of_reach_are_not_left_to_do(self):
+        """玩家 2026-12-26：剩下的 9 个都是软件去不了的，按钮还写着「接着做剩下的」，点一次进一次游戏，马上又结束。"""
+        from src.kibo import egg_sightings
+        self.nests, self.tallies = {"xysg": 0, "fls": 0}, {"xysg": tally(0, 20, 8), "fls": tally(0, 29, 18)}
+        why = {"xysg": ["在首领的领地里"] * 3 + ["头顶有东西盖着，从旁边也飞不进去"], "fls": ["在首领的领地里"] * 2 + ["头顶有东西盖着，从旁边也飞不进去"] * 2 + ["在禁飞区里"]}
+        shut = {region: [egg_sightings.Nest(i, "随机蛋巢", 0., 0., 0., egg_sightings.HAS, None, one) for i, one in enumerate(some)] for region, some in why.items()}
+        self.shell._eggs = None, (), {}, ()
+        with patch.object(egg_sightings, "there", lambda region, when=None: shut.get(region, [])):
+            self.tick()
+            f = self.shell.state.facts
+            self.assertEqual((9, ()), (len(f.far), f.nests))
+            self.assertIn("有 9 个软件去不了，要自己去捡：5 个在首领的领地里，3 个头顶有东西盖着，1 个在禁飞区里。「地图」上画着蛋。", " ".join(spoken(self.panel)))
+            self.shell.do(types.SimpleNamespace(do="do_daily", arg=(BOTH, "egg"), text=""))
+            self.assertEqual([], self.started)
+
+    def test_what_is_said_when_only_his_eggs_are_left(self):
+        from src.ui.panels import p_daily
+        far = tuple(("fls", "在首领的领地里") for _ in range(2))
+        done = dict(xysg=0, fls=0, chests=(tally(0, 20, 8), tally(0, 29, 18, reach=29)))
+        for eggs, name, say, tick, all_said in (
+                (((0, 0), (0, 0)), BOTH, "剩下 2 个蛋，软件去不了", "要自己去捡", "有 2 个软件去不了，要自己去捡：2 个在首领的领地里。「地图」上画着蛋。"),
+                (((0, 8), (0, 6)), BOTH, "知道有蛋的都捡了，这周捡了 14 个", "做完了", "勾着的都做完了。蛋要等到周三凌晨 4 点。有 2 个软件去不了，要自己去捡：2 个在首领的领地里。「地图」上画着蛋。"),
+                (((0, 8), (0, 6)), "新芽山谷", "知道有蛋的都捡了，这周捡了 8 个", "做完了", "勾着的都做完了。蛋要等到周三凌晨 4 点。")):
+            f = facts(far=far, **today(**done, eggs=eggs, choice=name))
+            card, low = p_daily.egg_card(f, name), p_daily.bottom(f, ui_state.view(f), name, ("egg",))
+            self.assertEqual((say, False), (card.say, card.go.on))
+            self.assertEqual((tick, all_said, False), (low.ticks["egg"][2], low.line, low.go.on))
+        f = facts(far=far, bare=("fls",), **today(**done, choice=BOTH))
+        self.assertNotIn("软件去不了", p_daily.egg_card(f, BOTH).what, "那张图没有地形，说的是缺地形")
+        f = facts(far=far, **today(choice=BOTH))
+        self.assertEqual("知道的 2 个蛋软件都去不了。再跑一趟图，看看别处还有没有。", p_daily.egg_card(f, BOTH).say, "图还没跑完，别处可能还有")
 
     def test_choosing_to_fight_is_asked_on_the_spot(self):
         panel = self.panel
@@ -761,7 +793,7 @@ class Asking(Ready, Shelled):
     def test_never_reads_the_ground_while_it_is_unpacked(self):
         """资料正在展开的时候翻到这一页：一次都不去问哪里有蛋，问了窗口要停十来秒。"""
         self.reads.clear()
-        self.shell._eggs = None, (), {}
+        self.shell._eggs = None, (), {}, ()
         with patch("src.kibo.data_pack.busy", return_value=True):
             self.shell.go("home")
             self.shell.go("daily")
@@ -789,13 +821,15 @@ class Where(Asking):
                     self.now(phase="run", daily=DAY, maps=("xysg",), at="run", **today(chests=(tally(0, 20, 8), 29)))
                 else:
                     self.tick()
-                self.panel.see.clicked.emit()
+                self.panel.sees["chest"].clicked.emit()
                 settle()
-                self.assertTrue(page.isVisible() and page.day_chests.on and page.day_bar.isVisible())
+                self.assertTrue(page.isVisible() and page.day_chests.on)
+                self.assertEqual(narrow, page.day_bar.isVisible(), "摆在旁边的只有一张地图，那一条说的在左边")
                 self.assertEqual("fls", page.canvas.region)
                 self.assertTrue(narrow or self.panel.isVisible(), "够宽的时候地图就在旁边，不翻页")
                 self.assertEqual(narrow, page.day_bar.home.isVisible(), "就在旁边的，不用再摆一个回去的按钮")
                 self.assertEqual(([], ""), (self.started, self.asked))
+                self.assertEqual((not narrow, not narrow), (page.beside, self.panel.offs["chest"].isVisible()))
                 page.day_bar.home.clicked.emit()
                 settle()
                 self.assertEqual("daily", self.shell.bench.current)
@@ -806,6 +840,157 @@ class Where(Asking):
             self.shell.go(place)
             settle()
             self.assertEqual(button, page.day_bar.home.isVisible(), place)
+
+
+class Side(Asking):
+    """旁边那张地图上的宝箱和蛋，在左边这一页就能换图、收起来；地图上别的都收着，回到「地图」页一样不少。"""
+    for _name in [name for name in dir(Asking) if name.startswith("test_")]:
+        locals()[_name] = None
+    del _name
+
+    def setUp(self):
+        from src.kibo import egg_sightings
+        nests = {region: [egg_sightings.Nest(1, "随机蛋巢", 3000., 3000., 0., egg_sightings.HAS, None, ""), egg_sightings.Nest(2, "随机蛋巢", 5000., 5000., 0., egg_sightings.HAS, None, "")] for region in ("xysg", "fls")}
+        self.enterContext(patch.object(egg_sightings, "there", lambda region, when=None: nests.get(region, [])))
+        super().setUp()
+        self.window.resize(1500, 900)
+        self.service.state.return_value = env.NS(fix=True, region="xysg", x=4000., y=4000., heading=0., notice=None)
+        self.map = self.shell.widgets["map"]
+        self.map._fill_regions()
+        self.map._on_event("frame", None)
+        self.tick()
+
+    def links(self, kind):
+        return [link.text() for link in (self.panel.sees[kind], self.panel.offs[kind]) if link.isVisible()]
+
+    def test_look_swap_and_put_away_from_the_left(self):
+        canvas = self.map.canvas
+        for kind, drawn in (("chest", lambda: self.map.day_chests.on), ("egg", lambda: canvas.eggs.on)):
+            with self.subTest(kind):
+                self.assertEqual(["看在哪"], self.links(kind))
+                zoom = canvas.zoom
+                self.tap(self.panel.sees[kind])
+                self.assertEqual((True, "xysg", False, ["看另一张", "不画了"]), (drawn(), canvas.region, canvas.follow, self.links(kind)))
+                self.tap(self.panel.sees[kind])
+                self.assertEqual((True, "fls", ["看另一张", "不画了"]), (drawn(), canvas.region, self.links(kind)))
+                self.tap(self.panel.sees[kind])
+                self.assertEqual("xysg", canvas.region)
+                self.tap(self.panel.sees[kind])
+                self.tap(self.panel.offs[kind])
+                self.assertEqual((False, "xysg", True, (4000., 4000.), zoom, None, ["看在哪"]),
+                                 (drawn(), canvas.region, canvas.follow, canvas.center, canvas.zoom, self.map.region_box.currentData(), self.links(kind)), "收起来就回到他自己那里")
+        self.assertEqual([], self.started)
+        self.service.set_region.assert_not_called()
+
+    def test_putting_one_away_leaves_the_other_where_it_is(self):
+        self.tap(self.panel.sees["chest"])
+        self.tap(self.panel.sees["egg"])
+        center = self.map.canvas.center
+        self.tap(self.panel.offs["chest"])
+        self.assertEqual((center, True), (self.map.canvas.center, self.map.canvas.eggs.on))
+
+    def test_eggs_show_even_when_the_swept_places_were_off(self):
+        self.map.swept_switch.setChecked(False)
+        self.map.egg_toggle.setChecked(False)
+        self.tick()
+        self.tap(self.panel.sees["egg"])
+        self.assertIn("egg", self.map.shown()[2])
+
+    def view(self):
+        page, canvas = self.map, self.map.canvas
+        return page.region_box.currentData(), canvas.region, canvas.center, canvas.zoom, canvas.follow
+
+    def look_and_put_away(self, *kinds):
+        for kind in kinds:
+            self.tap(self.panel.sees[kind])
+            self.tap(self.panel.sees[kind])                     # 看另一张
+            self.assertNotEqual(self.was, self.view())
+        self.tap(self.panel.offs[kinds[-1]])
+
+    def test_putting_away_goes_back_to_what_he_was_looking_at(self):
+        """不跟着人的、认不出人在哪的、图是他自己选的，都还回原来那张、那一处、那么大。"""
+        canvas = self.map.canvas
+        for name in ("lost", "dragged", "chosen"):
+            for kinds in (("chest",), ("egg",), ("chest", "egg")):
+                with self.subTest(name, kinds=kinds):
+                    self.map.day_chests.draw(False)
+                    self.map.region_box.setCurrentIndex(self.map.region_box.findData("fls" if name == "chosen" else None))
+                    self.service.state.return_value.fix = name != "lost"
+                    canvas.region, canvas.center, canvas.zoom, canvas.follow = "fls" if name == "chosen" else "xysg", (4300., 4050.), .8, name == "lost"
+                    self.tick()
+                    self.was = self.view()
+                    self.look_and_put_away(*kinds)
+                    self.assertEqual((self.was, None), (self.view(), self.map._turned))
+                    self.service.state.return_value.fix = True
+
+    def test_going_home_himself_forgets_the_old_size(self):
+        canvas = self.map.canvas
+        for kind in ("chest", "egg"):
+            with self.subTest(kind):
+                canvas.zoom = .5
+                self.tap(self.panel.sees[kind])
+                canvas.mouseDoubleClickEvent(None)
+                canvas.zoom = 1.5
+                self.tick()
+                self.assertEqual("看在哪", self.links(kind)[0])
+                self.tap(self.panel.sees[kind])
+                self.tap(self.panel.offs[kind])
+                self.assertEqual((1.5, (4000., 4000.)), (canvas.zoom, canvas.center))
+        canvas.zoom = .5
+        self.tap(self.panel.sees["chest"])
+        self.map.day_bar.off.clicked.emit()                     # 「地图」页那一条上的「不画了」
+        canvas.zoom, canvas.center = 1.2, (3500., 3500.)
+        self.tick()
+        self.tap(self.panel.sees["chest"])
+        self.tap(self.panel.offs["chest"])
+        self.assertEqual((1.2, (3500., 3500.), False), (canvas.zoom, canvas.center, canvas.follow))
+
+    def test_only_the_one_he_asked_for_gets_the_two_lines(self):
+        self.map.canvas.follow = False                          # 只是拖了一下
+        self.tick()
+        self.assertEqual((["看在哪"], ["看在哪"]), (self.links("chest"), self.links("egg")))
+        self.tap(self.panel.sees["chest"])
+        self.assertEqual((["看另一张", "不画了"], ["看在哪"]), (self.links("chest"), self.links("egg")))
+        self.tap(self.panel.sees["egg"])
+        self.assertEqual((["看在哪", "不画了"], ["看另一张", "不画了"]), (self.links("chest"), self.links("egg")))
+
+    def test_layers_turned_on_for_the_eggs_are_turned_back_off(self):
+        page = self.map
+        for was in ((False, True), (True, False), (False, False)):
+            for home in (False, True):
+                with self.subTest(was, home=home):
+                    page.swept_switch.setChecked(was[0])
+                    page.egg_toggle.setChecked(was[1])
+                    self.tick()
+                    self.tap(self.panel.sees["egg"])
+                    if home:                                    # 双击回去了，替他打开的还收得掉
+                        page.canvas.mouseDoubleClickEvent(None)
+                        self.tick()
+                    self.tap(self.panel.offs["egg"])
+                    self.assertEqual(was, (page.swept_switch.isChecked(), page.egg_toggle.isChecked()))
+        page.swept_switch.setChecked(False)
+        self.tick()
+        self.tap(self.panel.sees["egg"])
+        page.swept_switch.setChecked(False)
+        page.swept_switch.setChecked(True)                      # 看的时候他自己又打开过：照他的
+        self.tap(self.panel.offs["egg"])
+        self.assertTrue(page.swept_switch.isChecked())
+        page.swept_switch.setChecked(False)
+        self.tick()
+        self.tap(self.panel.sees["egg"])
+        page.egg_toggle.setChecked(False)                       # 在「地图」页点「有蛋的几处」收起来，「看过的地方」留着看
+        self.tick()
+        self.tap(self.panel.sees["egg"])
+        self.tap(self.panel.offs["egg"])
+        self.assertTrue(page.swept_switch.isChecked())
+
+    def test_no_eggs_no_link(self):
+        self.nests = {"xysg": 0, "fls": 0}
+        self.shell._eggs = None, (), {}, ()
+        from src.kibo import egg_sightings
+        with patch.object(egg_sightings, "there", lambda region, when=None: []):
+            self.tick()
+            self.assertEqual([], self.links("egg"))
 
 
 class Unready(Asking):
@@ -823,19 +1008,21 @@ class Unready(Asking):
         self.assertEqual([()], [day.chest for day, *_ in self.started])
 
     def test_not_a_word_anywhere(self):
-        from src.ui.panels import p_daily
+        from src.ui import newbie
+        from src.ui.texts import t
+        once = t("more.tools_note")                                             # 帮助页上「小工具」那一行，说的也是开过一次就没了的
+        self.assertNotIn("宝箱", newbie.tip("daily", None).words)
         for mode in ("simple", "advanced"):
             self.window._kibo_mode.choose(mode)
             for page in [key for key in self.shell.bench.pages if key not in ("map", "tasks", "tools")]:         # 「小工具」里的是开过一次就没了的那种，另一回事
                 self.shell.go(page)
                 self.tick()
-                self.assertFalse([text for text in spoken(self.window) if "宝箱" in text], (mode, page))
+                self.assertFalse([text for text in spoken(self.window) if "宝箱" in text and once not in text], (mode, page))
         self.shell.go("home")
         self.shell.host.set_unlocked(True)
         self.shell.drawer.toggle()
         settle()
         self.assertTrue(self.shell.drawer.isVisible())
-        from src.ui.texts import t
         other = t("chest.find"), t("says.finder")                               # 「加面板」里「小工具」的那一块，说的是开过一次就没了的
         self.assertFalse([text for text in spoken(self.window) if "宝箱" in text and not any(one in text for one in other)])
         self.assertNotIn("宝箱", self.window.tray.toolTip())
@@ -920,12 +1107,12 @@ class Keyboard(Asking):
         self.task.config[RISK] = False
         self.tick()
         panel, seen = self.panel, self.walk()
-        want = [panel.region.item(BOTH), panel.see, panel.edit, *(panel.ticks[kind].box for kind in ALL), panel.agree]
+        want = [panel.region.item(BOTH), panel.sees["chest"], panel.edit, panel.sees["egg"], *(panel.ticks[kind].box for kind in ALL), panel.agree]
         self.assertEqual([one.accessibleName() for one in want], [one.accessibleName() for one in seen])
         self.task.config[RISK] = True
         self.tick()
         cards = panel.cards
-        want = [panel.region.item(BOTH), cards["run"].go, panel.see, cards["chest"].go, panel.edit, cards["egg"].go, *(panel.ticks[kind].box for kind in ALL), panel.go]
+        want = [panel.region.item(BOTH), cards["run"].go, panel.sees["chest"], cards["chest"].go, panel.edit, panel.sees["egg"], cards["egg"].go, *(panel.ticks[kind].box for kind in ALL), panel.go]
         self.assertEqual([one.accessibleName() for one in want], [one.accessibleName() for one in self.walk()])
 
     def test_focus_stays_in_the_block(self):
@@ -1078,7 +1265,7 @@ class Kept(unittest.TestCase):
         from src.ui.texts import TEXTS
         root = Path(__file__).resolve().parents[1] / "src/ui"
         source = "".join(path.read_text("utf-8") for path in root.rglob("*.py") if path.name != "texts.py")
-        made = {f"daily.{a}_{b}" for a, some in (("first", ("chest", "egg", "hit", "catch")), ("agree", ("chest", "egg", "hit", "catch")), ("skip", ("chest", "egg")), ("tick", ("ground", "abroad")),
+        made = {f"daily.{a}_{b}" for a, some in (("first", ("chest", "egg", "hit", "catch")), ("agree", ("chest", "egg", "hit", "catch")), ("skip", ("chest", "egg")), ("tick", ("ground", "abroad", "far")),
                                                  ("home_chest", ("none", "some", "all")), ("run", ("go", "on", "go_both", "on_both")), ("mimic", ("leave", "hit", "catch"))) for b in some}
         made |= {f"daily.mimic_{one}_note" for one in ("leave", "hit", "catch")} | {f"state.chest.{one}" for one in ("say", "title", "line", "line_first", "done", "none")} | {f"daily.{kind}" for kind in ALL} | {"last.chest"}
         mine = [key for key in TEXTS if key.startswith(("daily.", "state.chest.", "state.all.", "toast.daily"))]

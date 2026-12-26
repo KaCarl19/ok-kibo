@@ -18,6 +18,8 @@ from tests.test_shell import RISK, Shelled, with_old_home
 from tests.test_ui_state import HUNT, NOW, SETTINGS, SPENT, SWEEP, facts, hunting, last, over, running
 from tests.test_ui_texts import JARGON
 
+from src.kibo import standing          # 要排在 _floating_env 后面：它看 src 引进来过没有，认这个进程是不是新开的
+
 load_tests = env.own_process(__name__)
 NEW = dict(ran_before=False, risk=False, where=None, setup=frozenset())
 MAP, SOURCE, FIRST, FOUND = "整图地图", "路线来源", "从第几段开始", "发现后"
@@ -62,8 +64,10 @@ def trips() -> dict:
             "third-desk": facts(**(third | dict(where="desk"))), "third-ticked": facts(**(third | dict(where="desk", risk=True, key_tried="F9"))),
             "third-busy": facts(**(third | dict(where="desk", hotkey_ok=False))), "ready-new-desk": facts(**(three | dict(where="desk"))), "ready-new-back": facts(**(three | dict(where="back"))),
             "open": facts(**shut), "open-looked": facts(looked=True, **shut), "open-new": facts(**(three | shut | dict(looked=True))), "open-resume": facts(last=last(), looked=True, **shut),
-            "open-new-world": facts(**(three | shut | dict(link="on", looking=True, lost_for=9))), "open-world": facts(**(shut | dict(link="on", looking=True, lost_for=9))), "open-count": facts(phase="count", count=5, **shut), "open-boot": facts(phase="boot", **shut),
+            "open-new-world": facts(**(three | shut | dict(link="on", looking=True, lost_for=9))), "open-world": facts(**(shut | dict(link="on", looking=True, lost_for=9))), "open-count": facts(phase="count", count=5, **shut), "open-boot": facts(phase="boot", **shut), "open-boot-off": facts(phase="boot", enter=False, **shut),
             "open-late": facts(ending="unopened", looked=True, **shut), "away": running(live="covered", where="desk"), "left": over("left", where="desk"),
+            "away-load": facts(phase="boot", live="covered", loading=True, where="desk", located=False), "out-load": facts(phase="pause", stand=standing.WHY["window"], loading=True, keys_up=True, where="desk", located=False),
+            "left-load": facts(ending="left", ending_text="你切到别的窗口去了，等了 5 分钟没有切回来", where="desk", located=False),
             "rates": facts(phase="boot", doing="rates", where="desk"), "rates-run": running(doing="rates", where="desk", recent=("14:23", "dodge")),
             "done-teach": over("done", teach=True, today=2, reached=(3, 3), missed=0, carry=None), "done-found": over("done", today=2, reached=(3, 3), missed=0, carry=None),
             "done-same": over("done", **(done | dict(today=3))), "done-none": over("done", **done), "done-other": over("done", **(done | dict(reached=(3, 3), done_today=frozenset({"xysg"})))),
@@ -209,6 +213,63 @@ class Fits(Board):
                 self.assertEqual([], clipped(panel))
                 self.assertTrue(panel.view.main is None or inside(panel, panel.go))
                 self.assertTrue(panel.view.second is None or inside(panel, panel.second))
+
+    def test_stop_is_where_it_was_after_he_switches_away(self):
+        """他记着停止在哪，切出来就往那儿点。换成「你切出来了」以后，原来那个按钮的正中还得是停止。"""
+        for size in ((604, 536), (571, 536), (408, 452)):
+            self.panel.setGeometry(0, 0, *size)
+            for name, f in dict(run=running(), fight=hunting(phase="fight"), aim=hunting(phase="act")).items():
+                with self.subTest(name, size=size):
+                    self.feed(self.panel, replace(f, where="desk"))
+                    spot = self.panel.go.mapTo(self.panel, self.panel.go.rect().center())
+                    self.feed(self.panel, replace(f, where="desk", live="covered"))
+                    self.assertTrue(self.panel.second.isVisible())
+                    self.assertEqual("stop_all", self.panel.go.press.do)
+                    self.assertTrue(QRect(self.panel.go.mapTo(self.panel, QPoint(0, 0)), self.panel.go.size()).contains(spot))
+                    self.feed(self.panel, replace(f, where="desk", phase="pause", keys_up=True, stand=standing.WHY["window"]))
+                    self.assertEqual("stop_all", self.panel.go.press.do, "最小化切出来的也一样")
+                    self.assertTrue(QRect(self.panel.go.mapTo(self.panel, QPoint(0, 0)), self.panel.go.size()).contains(spot))
+
+    def test_letting_go_is_a_small_line(self):
+        """用自己的桌面收尾：大按钮点不动，「马上放手」是上面一行小字，看得见、点得到。"""
+        late = replace(hunting(phase="clean", closing=True), where="desk")
+        for size in ((604, 536), (571, 536), (408, 452)):
+            self.panel.setGeometry(0, 0, *size)
+            for name, f in dict(here=late, away=replace(late, live="covered"), gone=replace(late, stand=standing.WHY["window"])).items():
+                with self.subTest(name, size=size):
+                    self.feed(self.panel, f)
+                    self.assertEqual((name != "here", False), (self.panel.go.isEnabled(), self.panel.second.isVisible()))
+                    self.assertEqual(("马上放手", True), (self.panel.extra.text(), inside(self.panel, self.panel.extra)))
+                    self.assertEqual([], clipped(self.panel))
+                    self.panel.extra.clicked.emit()
+        self.assertEqual([("stop_all", True)] * 9, self.did())
+
+    def test_the_strip_can_still_go_back_to_the_game(self):
+        """小条里只有一个大按钮，是停止；回游戏的在上面留一行小的，不然瞄着的时候他只能去点游戏画面，点一下就投出去一张卡。"""
+        self.panel.setGeometry(0, 0, 290, 130)
+        for f in (running(where="desk"), replace(hunting(phase="act"), where="desk")):
+            self.feed(self.panel, f)
+            spot = self.panel.mini_go.geometry().center()
+            self.assertFalse(self.panel.mini_back.isVisible())
+            self.feed(self.panel, replace(f, live="covered"))
+            self.assertEqual(("stop_all", True), (self.panel.mini_go.press.do, self.panel.mini_go.geometry().contains(spot)))
+            self.assertTrue(inside(self.panel, self.panel.mini_go) and inside(self.panel, self.panel.mini_back))
+            self.assertEqual([], clipped(self.panel))
+            self.panel.mini_back.clicked.emit()
+            self.feed(self.panel, replace(f, phase="pause", keys_up=True, stand=standing.WHY["window"]))
+            self.assertEqual(("stop_all", True), (self.panel.mini_go.press.do, self.panel.mini_go.geometry().contains(spot)), "最小化切出来的也一样")
+            self.assertTrue(inside(self.panel, self.panel.mini_go) and inside(self.panel, self.panel.mini_back))
+            self.assertEqual([], clipped(self.panel))
+            self.panel.mini_back.clicked.emit()
+        self.assertEqual([("go_game", None)] * 4, self.did())
+        late = replace(hunting(phase="clean", closing=True), where="desk")
+        self.feed(self.panel, late)
+        self.assertEqual((False, True), (self.panel.mini_go.isEnabled(), inside(self.panel, self.panel.mini_more)), "小条里放不下「马上放手」，放大了有")
+        self.assertEqual([], clipped(self.panel))
+        self.feed(self.panel, replace(late, live="covered"))
+        self.assertEqual(("go_game", False), (self.panel.mini_go.press.do, self.panel.mini_back.isVisible()), "收尾的时候大按钮本来就是它")
+        self.assertTrue(inside(self.panel, self.panel.mini_go))
+        self.assertEqual([], clipped(self.panel))
 
     def test_shrunk_to_a_strip(self):
         """拿出去缩到最小，只留说什么、跑到哪、大按钮。"""
@@ -903,6 +964,21 @@ class Guard(Home):
 
     def test_home(self):
         self.check(lambda: self.start.go, {}, self.RUN)
+
+    def test_stop_counts_at_the_very_moment_the_other_button_appears(self):
+        """跑着跑着旁边多出「切到游戏」：停止一直是停止，正好这时候点的也算。反过来不算：「切到游戏」没了，那个位置变成了停止。"""
+        away = self.RUN | dict(where="desk", live="covered")
+        self.now(**self.RUN | dict(where="desk"))
+        self.clock[0] += 5
+        self.now(**away)
+        self.assertEqual("切到游戏", self.start.second.text())
+        self.start.go.clicked.emit()
+        self.stop.assert_called_once()
+        self.stop.reset_mock()
+        self.clock[0] += 5
+        self.now(**self.RUN | dict(where="desk"))
+        self.start.go.clicked.emit()
+        self.stop.assert_not_called()
 
     def test_status_strip(self):
         """「去处理」变成「停止」，在同一个位置。"""

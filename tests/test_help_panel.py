@@ -412,18 +412,22 @@ class TroubleTests(HelpPanels):
 
 class MoreTests(HelpPanels):
     def test_one_row_each(self):
-        """八个功能：会不会动鼠标键盘都挂着牌子，按钮只说去哪一页。在进阶里的，简易里写明点了会换。"""
+        """九个功能：会不会动鼠标键盘都挂着牌子，按钮只说去哪一页。在进阶里的，简易里写明点了会换。"""
         from src.ui.texts import t
         body = self.show("more")
         self.assertNotIn(t("more.adv"), " ".join(texts_in(body)), "已经在进阶里了")
         self.window._kibo_mode.choose("simple")
         self.beat()
         self.assertEqual(4, sum(t("more.adv") in one for one in texts_in(body)))
-        self.assertEqual([1, 3, 2, 2], [texts_in(body).count(t(f"label.{one}")) for one in ("send", "move", "tap", "look")])
+        self.assertEqual([1, 3, 2, 3], [texts_in(body).count(t(f"label.{one}")) for one in ("send", "move", "tap", "look")])
         for id, door in body.doors.items():
             door.clicked.emit()
             self.assertEqual(("open_page", id), (self.shell.do.call_args.args[0].do, self.shell.do.call_args.args[0].arg))
             self.assertIn(t(f"more.{id}"), door.accessibleName())
+        self.assertEqual("daily", next(iter(body.doors)), "每天都用得着的排头一个")
+        said = body.notes["daily"].text()
+        for words in ("跑图", "捡宝箱", "捡蛋", "还在试"):
+            self.assertIn(words, said)
 
 
 class KeysTests(HelpPanels):

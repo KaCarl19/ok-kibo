@@ -27,6 +27,7 @@ from src.kibo.spot_approach import press_seconds
 from src.kibo.battle.arms import Arms
 from src.kibo.battle.roster import OwnedCharacter
 from src.tasks import hunt_hands
+from src.tasks.KiboRouteTask import KiboRouteTask
 from src.tasks.hunt_hands import HuntPort, Land, Order
 from tests.test_battle_play import DEAD, WAYS, Desk, Eyes, foe
 from tests.test_hunt_plan import GroundTests
@@ -2287,6 +2288,218 @@ class TroubleTests(Bench):
                     self.go(lambda: loop.phase == "fight")
                     self.assertLess(max(far) - far[0], .5 if arrow else 5.)
 
+    def test_learns_which_way_it_faces_from_where_it_walked(self):
+        """20261225_155555 第 18 场：水边箭头一直认不出，落地又过了八秒、没有记着的方向，就背着它们一直走，十三米走到四十七米。走出去几米就该知道朝哪边，转回来。
+        记着的方向是锁定转镜头以前的（20261225_080421 第 4 场），也一样改过来；定位一闪一闪的（20261225_192844 第 1 场）也认得出。"""
+        for aim, blinks in ((None, False), (130., False), (-100., False), (None, True)):
+            for start in (200., 120., 300.):
+                with self.subTest(aim=aim, blinks=blinks, start=start):
+                    (self.folder / "state.json").unlink(missing_ok=True)
+                    port, loop = self.begin(World(n=1))
+                    world, spot, far, real = self.world, self.world.plan.spots[0], [], self.world.state
+                    world.SEE_M = world.LOCK_M = 8.
+                    self.assertTrue(port._go(place=spot.where, spot="xysg:0").ok)
+                    world.yaw, world.arrow, port.off_at = start, lambda: None, -math.inf
+                    port.aim, port.aim_at = None if aim is None else start + aim, world.t
+                    port.state = lambda: NS(**{**vars(real()), "located": not blinks or world.t % 1. < .6})
+                    port._take_up()
+                    end, gap = world.t + 25., lambda: min(dist(at, world.at) for at in spot.stands)
+                    while gap() > world.SEE_M and world.t < end:
+                        port.fight.scout(.1)
+                        far.append(gap())
+                    self.assertLess(gap(), world.SEE_M + .1, "一直没走到")
+                    self.assertLess(max(far) - far[0], 8.)
+                    port._put_down()
+
+    def test_walked_ground_against_the_arrow_and_the_memory(self):
+        """走出去的方向什么时候算数：不知道朝哪边的，走出两米半就算；和记着的差六十度以上、又是放开走的才改；箭头认得出的，差到一百三十五度以上（人不会倒着滑）才当它认反了。看到了、正追着的不归这条管。"""
+        port, loop = self.begin(World(n=1))
+        world, since, walked, home = self.world, [-math.inf], [0.], self.world.at
+        world.mounted, heading = False, [None]
+        port.state = lambda: NS(**{**vars(world.state()), "heading": heading[0]})
+        port.fight = NS(heads=NS(pan=30., led_at=-math.inf), strode=lambda: walked[0], straight=lambda: since[0])
+
+        def walk(way, seconds=1.5, pace=4.):
+            """朝 way 走这么久，每 0.1 秒问一回。返回最后一回照什么转镜头。"""
+            port.trail, world.at = (), home
+            for _ in range(round(seconds / .1)):
+                world.t += .1
+                world.at = tuple(a + pace * .1 * f(math.radians(way)) for a, f in zip(world.at, (math.sin, math.cos)))
+                port._ahead(spot, sure=True)
+            return port._facing(port.state(), sure=True)
+        spot, near = world.plan.spots[0].where, lambda want, got: self.assertLess(abs(angle_diff(want, got)), 12., got)
+        port.aim, port.aim_at = None, -math.inf
+        self.assertIsNone(walk(80., .5), "才走了两米")
+        near(80., walk(80.))
+        near(50., port.aim)                                         # 记下来的是没转过时候的方向
+        for off, pace, want in ((40., 4., 0.), (90., 4., 90.), (90., 1.8, 0.), (180., 4., 180.)):          # 记着朝 0 度；走得慢的是贴着石头滑
+            port.aim, port.aim_at = -30., world.t
+            near(want, walk(off, 2., pace))
+        heading[0], walked[0] = 0., 2.
+        for off, want in ((90., 0.), (125., 0.), (170., 170.)):
+            near(want, walk(off))
+        self.assertEqual(0., port._facing(port.state()), "正追着的，箭头说哪边就哪边")
+        heading[0], walked[0] = None, 0.
+        for stop in ("转镜头", "站着"):
+            port.aim_at = -math.inf
+            since[0] = world.t + 1.5 if stop == "转镜头" else None
+            self.assertIsNone(walk(80.), stop)
+        since[0], port.aim_at, port.fight.heads.led_at = -math.inf, -math.inf, world.t + 1.5
+        self.assertIsNone(walk(80.), "锁定带着镜头转")
+
+    def strolls(self, away, start, seconds, arrow=lambda world: None, slip=lambda t: (0., 0.), aim=None):
+        """站在离站位 away 米远的地方，镜头朝站位右边 start 度，往站位走这么久。arrow：小地图箭头指哪边；slip：定位偏出去几米。返回 (走到了没有, 最远多走开几米, 每回转了几度)。"""
+        (self.folder / "state.json").unlink(missing_ok=True)
+        port, loop = self.begin(World(n=1))
+        world, spot, far, turns, real = self.world, self.world.plan.spots[0], [], [], self.world.state
+        world.SEE_M = world.LOCK_M = 8.
+        self.assertTrue(port._go(place=spot.where, spot="xysg:0").ok)
+        x, z = spot.stands[0][:2]
+        world.at, world.yaw, port.off_at, began = (x, z - away), start, -math.inf, math.inf
+        world.arrow = lambda: arrow(world)
+        port.aim, port.stood = aim, None
+
+        def state():
+            fix, (east, north) = real(), slip(world.t - began)
+            at = world.data.pixel(world.at[0] + east, world.at[1] + north)
+            return NS(**{**vars(fix), "x": at[0], "y": at[1]})
+        port.state = state
+        port._take_up()
+        port.aim_at, began = world.t if aim is not None else -math.inf, world.t
+        turn, gap = port.fight._turn, lambda: min(dist(at, world.at) for at in spot.stands)
+        port.fight._turn = lambda degrees: (turns.append(round(degrees)), turn(degrees))[1]
+        while gap() > world.SEE_M and world.t < began + seconds:
+            port.fight.scout(.1)
+            far.append(gap())
+        port._put_down()
+        return gap() <= world.SEE_M + .1, max(far) - far[0], turns
+
+    def test_one_jump_in_where_it_is_does_not_turn_it_round(self):
+        """记着的方向是对的，走着走着定位跳出去六米、半秒后又跳回来：那不是走过去的，不能照它改方向、掉头。"""
+        for slip in ((0., -6.), (6., 0.), (-6., 0.)):
+            for since, lasts in ((1., .6), (1.3, .3), (1.3, .6), (1.6, .6), (2., .6), (2., 1.2), (3., .6)):
+                with self.subTest(slip=slip, since=since, lasts=lasts):
+                    there, off, turns = self.strolls(24., 0., 9., slip=lambda t: slip if since <= t < since + lasts else (0., 0.), aim=0.)
+                    self.assertTrue(there)
+                    self.assertFalse([turn for turn in turns if abs(turn) > 45], turns)
+
+    def test_an_arrow_the_walked_ground_has_disproved(self):
+        """小地图箭头认反了，还一连好几眼都是反的（20261225_194221 第 5 场连着四眼 230.5 度）：走过的路推翻了它，掉头以后不能又信回去，来回转。"""
+        for what in ("一直反着", "反着四秒", "停在一个数上两秒"):
+            for start in (180., 150., -120.):
+                with self.subTest(what, start=start):
+                    began = []
+
+                    def arrow(world):
+                        began[:] = began or [world.t, (world.face + 180.) % 360]
+                        if what == "停在一个数上两秒":
+                            return began[1] if world.t - began[0] < 2. else world.face
+                        return (world.face + 180. * (what == "一直反着" or world.t - began[0] < 4.)) % 360
+                    there, off, turns = self.strolls(24., start, 14., arrow=arrow)
+                    self.assertTrue(there, turns)
+                    self.assertLess(off, 14.)
+                    self.assertLessEqual(len([turn for turn in turns if abs(turn) > 45]), 3, turns)
+
+    def test_an_arrow_is_believed_again_once_it_agrees(self):
+        """推翻过的箭头，换了个数、又和走过的路对得上了，就照旧信它；手上记着的方向旧了，也不再拿它挡着箭头。"""
+        port, loop = self.begin(World(n=1))
+        world, heading, heads = self.world, [180.], NS(pan=0., led_at=-math.inf)
+        world.mounted, spot = False, world.plan.spots[0].where
+        port.state = lambda: NS(**{**vars(world.state()), "heading": heading[0]})
+        port.fight = NS(heads=heads, strode=lambda: 2., straight=lambda: -math.inf)
+
+        def disproved():
+            port.trail, port.aim, port.aim_at, heading[0], heads.led_at = (), None, -math.inf, 180., -math.inf
+            for _ in range(15):
+                world.t += .1
+                world.at = world.at[0], world.at[1] + .4
+                port._ahead(spot, sure=True)
+            port.trail = ()
+            self.assertAlmostEqual(0., port._facing(port.state(), sure=True), delta=1.)
+        for then, pan, want in ((183., 0., 0.), (100., 0., 0.), (20., 0., 20.), (180., 140., 140.)):         # 最后一样：掉头以后碰巧差不多了，可箭头根本没动过
+            disproved()
+            heading[0], heads.pan = then, pan
+            with self.subTest(then=then):
+                self.assertAlmostEqual(want, port._facing(port.state(), sure=True), delta=1.)
+            heads.pan = 0.
+        disproved()
+        self.assertEqual(180., port._facing(port.state()), "正追着的，箭头说哪边就哪边")
+        self.assertAlmostEqual(0., port.aim, delta=1., msg="可不拿它盖掉走出来的方向")
+        heads.led_at = world.t + .1
+        world.t += .2
+        self.assertEqual(180., port._facing(port.state(), sure=True), "锁定带着镜头转过，记着的旧了")
+
+    def test_does_not_step_aside_into_water_when_the_arrow_is_blank(self):
+        """水边箭头空着，落地早过了八秒，可朝哪边刚照走过的路记下来了：往旁边挪以前，照它查那边是不是水。真不知道朝哪边的，还是说不准。"""
+        port, loop = self.begin(World(n=1))
+        world, spot = self.world, self.world.plan.spots[0]
+        self.assertTrue(port._go(place=spot.where, spot="xysg:0").ok)
+        world.arrow = lambda: None
+        port._take_up()
+        port.off_at, x = -math.inf, port._here()[0]
+        with patch.object(hunt_plan, "_walkable", lambda data, a, b, shut: b[0] > x - 1.):       # 西边是水
+            port.aim, port.aim_at = 0. - port.fight.heads.pan, world.t
+            self.assertEqual((False, True), (port._clear(-90., 3.), port._clear(90., 3.)))
+            port.aim, port.aim_at = None, -math.inf
+            self.assertIsNone(port._clear(-90., 3.))
+            port.trail = tuple((world.t - 1.5 + k / 10, (world.at[0], world.at[1] + k * .4), 0.) for k in range(10))
+            port.fight.heads.led_at = world.t - .2
+            self.assertIsNone(port._clear(-90., 3.), "走完那一段，锁定又带着镜头转过了")
+            port.fight.heads.led_at, port.trail = -math.inf, ()
+            port.lied, port.aim, port.aim_at = 180., 0. - port.fight.heads.pan, world.t         # 箭头刚被推翻过：不照它查
+            world.arrow = lambda: 180.
+            self.assertEqual((False, True), (port._clear(-90., 3.), port._clear(90., 3.)))
+        port._put_down()
+
+    def replayed(self, rows, trail=True):
+        """把真记录里一场的走路、转镜头、位置喂给端口，每一眼问一回往哪转。返回 [(第几秒, 离最近的刷新点几米, 照它转的话往右几度, 朝哪边)]，认不出位置的不在里面。记着的方向（aim）照记录里那时候的，除非照走过的路改过。"""
+        port, loop = self.begin(World(n=1))
+        now, fix, heads = [0.], NS(located=False, mounted=False, region="xysg", heading=None, x=0., y=0.), NS(pan=0., led_at=-math.inf)
+        way, walk, stop, bent, was, out = 0, 0., -math.inf, -math.inf, None, []            # 正往哪走：1 前，0 站着，-1 别处
+        port.clock, port.state = lambda: now[0], lambda: fix
+        port.fight = NS(heads=heads, strode=lambda: now[0] - walk if way > 0 else 0.,
+                        straight=lambda: bent if way > 0 or now[0] - stop <= play.STROLL else None)
+        port.off_at, noted = -math.inf, (None, -math.inf)           # noted：当时手上记着的方向、什么时候记的
+        with patch.object(HuntPort, "_trod", HuntPort._trod if trail else lambda port: None):
+            for t, what, *row in rows:
+                now[0], stop, bent = t, t if way > 0 else stop, t if way < 0 else bent
+                if what == "go":
+                    walk, way = t if t - stop > .2 else walk, row[0]        # 走满两秒会松一下再按，不算停
+                elif what == "turn":
+                    bent, walk = (t, t + .5) if abs(row[0]) >= 45. else (bent, t)
+                elif what == "led":
+                    heads.led_at = t
+                else:
+                    fix.located = bool(row)
+                    if row:
+                        x, z, fix.heading, aim, heads.pan, spots = row
+                        noted = noted if aim == was else (aim, t)
+                        port.aim, port.aim_at, was = *noted, aim
+                        (fix.x, fix.y), (gap, there) = port.data.pixel(x, z), min(spots)
+                        port._tread(port._here())
+                        look = port._facing(fix, sure=True)
+                        noted = (port.aim, t) if port.aim_at == t and fix.heading is None else noted
+                        out.append((t, gap, None if look is None else angle_diff(there, look), look))
+        return out
+
+    def test_the_six_fights_that_walked_off_the_wrong_way(self):
+        """真记录里走反的六场（tests/stray_walks.jsonl，半秒一眼）：箭头空着、记着的又过了时，以前一直说不知道朝哪边。现在各在第几秒知道该掉头，那时候离最近的刷新点几米。
+        20261225_194221 第 7、8 场箭头一直都在，也走远过十几米：一眼都不许变。"""
+        fights = {(row["run"][-6:], row["fight"]): row["rows"] for row in map(json.loads, (Path(__file__).parent / "stray_walks.jsonl").read_text(encoding="utf-8").splitlines())}
+        for fight, at, gap in ((("155555", 18), 1.8, 12.), (("155555", 1), 21., 23.), (("155555", 20), 10., 9.5), (("080421", 4), 18.4, 27.), (("192844", 1), 17.9, 26.5), (("194221", 2), 40.5, 14.)):
+            rows = fights.pop(fight)
+            old, new = self.replayed(rows, trail=False), self.replayed(rows)
+            first = next((was, now) for was, now in zip(old, new) if was != now)
+            with self.subTest(fight):
+                self.assertIsNone(first[0][2])
+                self.assertGreater(abs(first[1][2]), 80.)
+                self.assertLess(first[1][0], at)
+                self.assertLess(first[1][1], gap)
+        self.assertEqual({("194221", 7), ("194221", 8)}, set(fights))
+        for fight, rows in fights.items():
+            with self.subTest(fight):
+                self.assertEqual(self.replayed(rows, trail=False), self.replayed(rows))
+
     def test_a_white_spot_before_the_first_lock_is_nobody(self):
         """12-23 19:13 那趟第 2 处：刚落地，画面左边有一点白的闪了一秒，当成锁着谁：转不了身，镜头朝哪边也不算数了，背着它们走了一秒多才转 178 度。"""
         for every in (1, 3):                # 一直亮着；一闪一闪
@@ -2513,6 +2726,64 @@ class TierTests(Bench):
             self.assertEqual((True, 2), (got.ok, got.value))
         self.assertEqual((2, "world", True), (game.tier, game.place, task._child_readonly))
         self.assertTrue([row for row in self.rows() if row.get("event") == "tier"], "每按一下成没成，都写进记录")
+
+    def test_says_it_is_on_the_level_while_it_is(self):
+        """看、调世界等级十几秒，首页要写清在做这个，不能说「这一步做得有点久」。做成、没做成、切走、停止，都要收回来；本来在等别的，接着等那一样。"""
+        port, loop = self.begin(World(n=1))
+        waits = lambda: getattr(vars(self.task).get("_standing"), "key", "")
+        for end in (tier.Done(True, 2), tier.Done(False, None, "", "没成"), Halted("你按了暂停"), work.Away(work.AWAY), LaunchPaused("跑图已停止")):
+            for before in ("", "lost", "busy"):
+                def drive(hands, job, end=end):
+                    self.assertEqual("tier", waits())
+                    if isinstance(end, Exception):
+                        raise end
+                    return end
+                KiboRouteTask._stand(self.task, before)
+                with self.subTest(end=repr(end), before=before), patch.object(hunt_hands.work, "drive", drive):
+                    with self.assertRaises(type(end)) if isinstance(end, Exception) else nullcontext():
+                        got = port._set_tier(tier=2)
+                        self.assertEqual(end.ok, got.ok)
+                    self.assertEqual("" if before == "busy" else before, waits(), "上一步太久是看门狗说的，这一步做完不能又挂回去")
+        KiboRouteTask._stand(self.task)
+
+    def test_the_map_it_was_just_standing_on(self):
+        """20261225_194221 收尾：刚关掉大地图就再开一次，小地图还没认出人在哪，新芽山谷的图名又被首领的头像压着，换等级两回都等满 8 秒不敢动。两分钟内在这张图上认出过的，就算站在这张图上。
+        早就没认出过了、后来在别的图上认出过、用户自己动过手、图名写得出是别的图的，都不动。"""
+        from tests.test_tier import Game
+        for case, changed in (("刚认出过", True), ("过了两分钟", False), ("后来在别的图上", False), ("他动过手", False), ("他切走又回来", False), ("写着别的图", False), ("等一会儿就认出来", True)):
+            with self.subTest(case):
+                (self.folder / "state.json").unlink(missing_ok=True)
+                port, loop = self.begin(World(n=1))
+                game, here = Game(5, region="弗利斯城邦" if case == "写着别的图" else "怯影之翼"), NS(located=True, region="xysg", x=0., y=0., heading=None, mounted=False)
+
+                def spot(x, y, what="", game=game):
+                    game.act(tier.Tap(x, y, what))
+
+                def glance(game=game):
+                    port.hands.frame = None
+                    seen, port.hands.frame = game.look()
+                    return seen
+                port.hands = NS(look=glance, now=lambda game=game: game.at, sleep=lambda seconds, game=game: setattr(game, "at", game.at + seconds), frame=None,
+                                key=lambda name, hold=.05, game=game: game.act(tier.Press(name, hold)), spot=spot, release=lambda: None)
+                port.clock, port.state = lambda game=game: game.at, lambda here=here: here
+                port._at()
+                if case == "后来在别的图上":
+                    here.region = "fls"
+                    port._at()
+                here.located = False
+                if case == "过了两分钟":
+                    game.at += 121.
+                elif case == "他动过手":
+                    port.afresh()
+                elif case == "他切走又回来":
+                    self.task._require_front = lambda: None
+                    port._front_again()
+                elif case == "等一会儿就认出来":
+                    port.last_on, began = ("", -math.inf), game.at
+                    port.state = lambda here=here, game=game: NS(**{**vars(here), "located": game.at >= began + 2.})
+                with patch.object(hunt_hands.work, "drive", DRIVE):
+                    got = port._run("set_tier", tier=2)
+                self.assertEqual((changed, 2 if changed else 5), (got.ok, game.tier), got.note)
 
 
 class DriverTests(Bench):

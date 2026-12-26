@@ -38,6 +38,7 @@ LOCAL_UI = {
     "tests/test_map_tab_ui.py": {"tab.qr_button.click", "tab.web_button.click",
                                  "copy.click", "dialog.ok_button.click"},
     "tests/test_ui_mascot.py": {"button.click"},
+    "tests/test_ui_lag.py": {"window.move"},                   # Qt 窗口挪地方
 }
 
 

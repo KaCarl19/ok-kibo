@@ -154,7 +154,7 @@ class RouteTests(AutoPanels):
         env.pump()
         self.assertEqual(FULL, self.config(SOURCE)[0], "没有可跑的就先不换，不然点开始只会报错")
         self.assertTrue(body.route[MINE].isChecked())
-        self.assertIn("这里没有能选的。去大地图点「画路线」，画好点「飞这条」。", texts_in(body))
+        self.assertIn("这里没有能选的。去「地图」点「画路线」，画好点「飞这条」。", texts_in(body))
         body.go_draw.clicked.emit()
         self.assertEqual([("see_page", "map")], [(call.args[0].do, call.args[0].arg) for call in self.shell.do.call_args_list])
 
@@ -617,6 +617,7 @@ class HabitTests(AutoPanels):
     def test_checking_the_game_settings(self):
         """默认开着，写清楚会看多久、不会替人改；关掉也写清会怎样。"""
         from src.kibo import game_settings
+        self.enterContext(patch("src.kibo.tested.DESK", True))       # 自己的桌面上也看的时候，两种桌面一样；下面再试关着的
         body = self.show("habits")
         self.assertEqual(game_settings.SWITCH, self.a.CHECK)
         self.assertTrue(body.check.isChecked())
@@ -633,7 +634,7 @@ class HabitTests(AutoPanels):
         self.beat()
         self.assertIn("用自己的桌面跑，它还不替你看，要自己对一遍；打奇波时照游戏默认的按键按。在后台跑的才看。", texts_in(body))
         self.assertFalse(body.check.isEnabled(), "这会儿勾不勾都一样，不能让人以为它会看")
-        shut.stop()                                                  # 平常是打开的，两种桌面一样
+        shut.stop()
         self.beat()
         self.assertIn("每次打开游戏看一遍，不到一分钟。对不上的告诉你在哪改，软件自己不改。", texts_in(body))
         self.assertTrue(body.check.isEnabled())

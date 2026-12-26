@@ -40,6 +40,7 @@ class NoticeTests(unittest.TestCase):
         use = stack.enter_context
         for key in ("shared", "__init__", "_save"):
             use(patch.object(KiboMarks, key, side_effect=AssertionError("禁止使用默认存档")))
+        use(patch.object(service, "is_sure", service.is_confirmed))        # 看几眼才写长期记录，在 test_record_integrity.SecondLookTests 里管
         self.t = 100.
         self.queue = []
         store = object.__new__(KiboMarks)

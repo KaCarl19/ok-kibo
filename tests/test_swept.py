@@ -528,6 +528,20 @@ class LiveTests(unittest.TestCase):
         swept.set_live(None)
         self.assertIsNone(swept.live())
 
+    def test_yours_steps_aside_for_a_run(self):
+        """手动的账只在没有别的账时登记，也只撤自己的；它在记，不算正在跑图。"""
+        mine, run = Tracker("20261222_103841-hand", hand=True), Tracker("20261222_103841")
+        self.assertTrue(swept.claim(mine))
+        self.assertIs(mine, swept.live())
+        self.assertIsNone(swept.flying())
+        swept.set_live(run)
+        self.assertIs(run, swept.flying())
+        self.assertFalse(swept.claim(mine))
+        swept.release(mine)
+        self.assertIs(run, swept.live())
+        swept.release(run)
+        self.assertIsNone(swept.live())
+
     def test_other_threads_see_it(self):
         tracker, seen = Tracker("20261222_103841"), []
         worker = threading.Thread(target=swept.set_live, args=(tracker,))

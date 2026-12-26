@@ -35,6 +35,8 @@ class Boundary(TestCase):
         clock = SimpleNamespace(time=self.clock, perf_counter=self.mono, monotonic=self.mono)
         for module in (map_service, records, special_kibo):
             self.enterContext(patch.object(module, "time", clock))
+        # 这里管的是写没写进去、写到哪天，不管看了几眼：几眼才写在 test_record_integrity.SecondLookTests
+        self.enterContext(patch.object(map_service, "is_sure", map_service.is_confirmed))
         self.marks = KiboMarks(self.root / "marks.json", clock=self.clock)
         self.service = map_service.MapService(marks=self.marks, clock=self.clock)
         self.book = records.RecordBook(self.root / "book.jsonl")

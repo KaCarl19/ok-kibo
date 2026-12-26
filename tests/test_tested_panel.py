@@ -88,10 +88,10 @@ class WhoTests(home.Board):
         from src.kibo import tested
         from src.ui.panels.p_tested import blind
         on, off = {CHECK: True}.get, {CHECK: False}.get
-        for want, args in ((False, ("", True, on)), (False, ("zh-CN", True, on)), (True, ("ja", True, on)), (True, ("zh-TW", True, on)), (False, ("", False, on)), (True, ("ja", False, on)), (True, ("", True, off))):
+        for want, args in ((False, ("", True, on)), (False, ("zh-CN", True, on)), (True, ("ja", True, on)), (True, ("zh-TW", True, on)), (True, ("", False, on)), (True, ("ja", False, on)), (True, ("", True, off))):
             self.assertEqual(want, blind(*args), args)
-        with patch.object(tested, "DESK", False):
-            self.assertTrue(blind("", False, on))
+        with patch.object(tested, "DESK", True):
+            self.assertFalse(blind("", False, on), "自己的桌面上也会去看了的，不用他对")
 
     def test_a_finished_map_proves_it_until_the_mount_fails(self):
         from src.ui.panels.p_tested import proved

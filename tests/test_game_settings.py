@@ -854,8 +854,7 @@ class BeforeRunTests(unittest.TestCase):
         return task
 
     def test_on_his_own_desktop_it_can_be_shut_again(self):
-        self.assertTrue(tested.DESK, "2026-12-25 实机过了")
-        self.enterContext(patch.object(tested, "DESK", False))
+        self.assertFalse(tested.DESK, "2026-12-26 玩家说翻完键盘走不动，没查清以前关着")
         task = self.own()
         self.assertTrue(task._own_settings((gs.RUN,)))
         self.assertEqual([], self.did)

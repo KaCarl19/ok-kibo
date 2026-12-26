@@ -556,7 +556,7 @@ class ClosedTests(unittest.TestCase):
     """从上面下不去的、不该去的，出发前就挑出来，说得出为什么。"""
 
     def why(self, base=60., over=(), zones=(), bosses=()):
-        ground = NS(surface=lambda x, y: base, overhead=lambda x, y: list(over))
+        ground = NS(surface=lambda x, y: base, overhead=lambda x, y: list(over), scale=SCALE)
         return egg_pick.closed(ground, NEST, zones, bosses)
 
     def test_open_nests_are_fine(self):
@@ -570,6 +570,18 @@ class ClosedTests(unittest.TestCase):
         self.assertIn("地形", self.why(base=None))
         self.assertIn("首领", self.why(bosses=[((1100., 1000.), 234.)]))
         self.assertIn("禁飞", self.why(zones=[NS(contains=lambda xy: xy == (1000., 1000.))]))
+
+    def test_a_way_in_from_the_side_beats_the_lid_but_not_the_boss(self):
+        """从旁边进得去的，盖着、在地底下都不拦；首领领地、禁飞区照旧不去。"""
+        from src.kibo.side_way import Side
+        with patch.object(NEST, "side", Side(90., 20., 0., 0., 0., 2.), create=True):
+            self.assertEqual(["", ""], [self.why(over=[(106., 112.)]), self.why(base=140.)])
+            self.assertIn("首领", self.why(bosses=[((1100., 1000.), 234.)]))
+            self.assertIn("禁飞", self.why(zones=[NS(contains=lambda xy: True)]))
+            out = 1000. + 20. / SCALE                       # 巢在外面，飞进去的那条线碰着了也不去
+            self.assertIn("首领", self.why(bosses=[((out + 100., 1000.), 101.)]))
+            self.assertEqual("", self.why(bosses=[((out + 100., 1000.), 99.)]))
+            self.assertIn("禁飞", self.why(zones=[NS(contains=lambda xy: 1030. < xy[0] < 1050.)]))
 
 
 if __name__ == "__main__":

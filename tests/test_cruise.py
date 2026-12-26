@@ -460,7 +460,7 @@ class RecordTests(unittest.TestCase):
         """真的开跑：飞着的每一拍都会问；上一趟记过的，这一趟重新记。"""
         from tests import test_run_summary as full
         mark = dict(id="甲", x=0., y=0., last=0., snap=dict(id=5, x=0., y=0.))
-        rates = SimpleNamespace(sure=True, model="吊挂")
+        rates = SimpleNamespace(sure=True, model="吊挂", level=None, seen=0, starts=0)
         box, got = full.SummaryTests(), []
 
         def rig(task):

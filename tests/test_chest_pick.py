@@ -3,7 +3,7 @@ import math
 import unittest
 from types import SimpleNamespace
 
-from src.kibo import chest_pick, no_go
+from src.kibo import chest_pick, egg_pick, no_go, side_way
 from tests.test_exact_ground import SIDE, make, px
 
 SCALE = SIDE / 8192
@@ -63,6 +63,15 @@ class BesideTests(unittest.TestCase):
         found = self.beside(make(height=lambda x, z: 100. if x < 1 else 60.))
         self.assertTrue(found)
         self.assertTrue(all(east < 1 for east, _, _ in found), found)
+
+    def test_a_rock_a_metre_away_is_not_under_the_feet(self):
+        """平常连周围一格的石头也算到脚下；四边都这样、一处都没有的，才只看脚下那一格。本来就有落脚点的一处不多。"""
+        rocks = [(x, z, x + 1, z + 1, 99, 102) for x, z in ((1, 1), (-2, 1), (1, -2), (-2, -2))]
+        ground = make(items=rocks)
+        self.assertTrue(self.beside(ground))
+        self.assertEqual([], [*chest_pick._beside(ground, spot(), (), (), (), False)])
+        some = make(items=rocks[:1])
+        self.assertEqual(chest_pick._beside(some, spot(), (), (), (), False), chest_pick.beside(some, spot(), (), ()))
 
     def test_not_in_water(self):
         found = self.beside(make(height=lambda x, z: 90. if x > 1 else 100., water=100.), spot(0, 0, 100.))
@@ -153,6 +162,14 @@ class ClosedTests(unittest.TestCase):
         self.assertEqual("", chest_pick.closed(make(), spot(), (), ()))
         self.assertEqual("在首领的领地里", chest_pick.closed(make(), spot(), (), [boss(0, 0, 60)]))
         self.assertEqual("旁边没有落脚的地方", chest_pick.closed(make(height=PEAK), spot(.5, .5), (), ()))
+
+    def test_with_a_way_in_from_the_side_only_bosses_and_zones_count(self):
+        one = spot(height=50.)                          # 比地面低五十米：在地底下
+        self.assertEqual(egg_pick.CAVED, chest_pick.closed(make(), one, (), ()))
+        one.side = side_way.Side(90., 20., 0., 0., 0., 2.)
+        self.assertEqual("", chest_pick.closed(make(), one, (), ()))
+        self.assertIn("首领", chest_pick.closed(make(), one, (), [boss(0, 0, 60)]))
+        self.assertIn("首领", chest_pick.closed(make(), one, (), [boss(70, 0, 55)]), "箱子在圈外，起点在圈里")
 
     def test_one_that_must_be_looked_at_first_stays_closed(self):
         self.assertEqual("像是裹在石头里，要先看过画面", chest_pick.closed(make(), spot(closed=chest_pick.WRAPPED), (), ()))

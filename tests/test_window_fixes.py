@@ -1,12 +1,13 @@
 """主窗口几处小修正的离屏回归：停止键、顶栏、左栏顺序、测试开关。"""
 import os
 import threading
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from PySide6.QtCore import QTimer, Signal
+from PySide6.QtCore import QEvent, QTimer, Signal
 from PySide6.QtWidgets import QApplication, QFrame, QPushButton, QWidget
 
 
@@ -261,6 +262,134 @@ class SweepTests(unittest.TestCase):
             self.assertEqual((), collect.call_args.args)
             sweep()
             self.assertEqual((1,), collect.call_args.args)
+
+
+class LagTests(unittest.TestCase):
+    """界面停住要留下是谁占着；后台忙的时候界面轮得到。"""
+
+    def setUp(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        self.app = QApplication.instance() or QApplication([])
+        self.window = QWidget()
+        self.window.exit_event = threading.Event()
+        self.addCleanup(self.window.deleteLater)
+        self.addCleanup(self.window.exit_event.set)
+        self.task = SimpleNamespace(enabled=False)
+        self.window.executor = SimpleNamespace(onetime_tasks=[self.task], device_manager=SimpleNamespace(capture_method=None))
+
+    def pump(self, seconds):
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            self.app.processEvents()
+            time.sleep(.01)
+
+    def test_a_frozen_window_leaves_one_line_and_a_much_longer_freeze_another(self):
+        from src.ui import window_fixes
+        self.window._kibo_shell = SimpleNamespace(bench=SimpleNamespace(current="home"))
+        busy = threading.Event()
+        self.addCleanup(busy.set)
+
+        def grinding():
+            while not busy.is_set():
+                time.sleep(.001)
+
+        def freeze_here():
+            self.window._kibo_shell.bench.current = "hunt"
+            time.sleep(.7)
+        threading.Thread(target=grinding, name="后台那条", daemon=True).start()
+        with self.assertLogs("ok", "INFO") as logs:
+            window_fixes.note_stalls(self.window)
+            self.pump(.3)
+            freeze_here()
+            self.pump(.4)
+            freeze_here()                                   # 一分钟里差不多长的只记一条
+            self.pump(.4)
+            time.sleep(2.)                                  # 长出一倍的还要记，不能让前面的小顿挡掉
+            self.pump(.4)
+        line, longer = [text for text in logs.output if "界面停了" in text]
+        self.assertRegex(longer, r"界面停了 [12]\.\d 秒，在 hunt：")
+        self.assertRegex(line, r"界面停了 0\.[6-9] 秒，在 home → hunt：界面 test_window_fixes\.py:\d+ freeze_here < ")
+        self.assertRegex(line, r"后台那条 test_window_fixes\.py:\d+ grinding")
+        self.assertNotRegex(line, r"[\\/]|kibo-ui-stalls")          # 不留目录，里面有用户名
+
+    def test_opening_the_software_is_not_a_stall(self):
+        from src.ui import window_fixes
+        with patch.object(window_fixes, "SETTLE_MS", 150), patch.object(window_fixes, "note_stalls") as watch, \
+                patch.object(window_fixes, "fair_turns"), patch.object(window_fixes, "sweep_here"), self.assertLogs("ok", "ERROR"):
+            window_fixes.install(self.window)               # 别的几样在这个空窗口上装不上，不碍事
+            watch.assert_not_called()
+            self.pump(.4)
+        watch.assert_called_once_with(self.window)
+
+    def test_an_idle_pool_is_not_at_work(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from tempfile import TemporaryFile
+        from src.ui import window_fixes
+        with ThreadPoolExecutor(1, thread_name_prefix="闲着的") as pool, TemporaryFile() as file:
+            pool.submit(int).result()
+            time.sleep(.05)
+            window_fixes.faulthandler.dump_traceback(file, all_threads=True)
+            file.seek(0)
+            text = file.read().decode("ascii", "replace")
+            self.assertRegex(text, r"thread\.py\", line \d+ in _worker")
+            self.assertNotIn("闲着的", window_fixes.stacks(text))
+
+    def test_only_names_survive(self):
+        from src.ui import window_fixes
+        here = threading.main_thread().ident
+        text = (f"Thread 0x{here + 1:08x} (most recent call first):\n"
+                '  File "C:\\home\\\\u4e3b\\u4eba\\a b\\x.py", line 5 in run\n  File "<frozen runpy>", line ??? in <lambda>\n\n'
+                f"Thread 0x{here + 2:08x} (most recent call first):\n  File \"C:\\Python\\threading.py\", line 355 in wait\n\n"
+                f"Thread 0x{here + 3:08x} (most recent call first):\n  File \"C:\\Users\\someone...\", line 1 in f\n\n"
+                "Current thread 0x00000001 (most recent call first):\n  File \"C:\\me.py\", line 1 in watch\n\n"
+                f"Thread 0x{here:08x} (most recent call first):\n  File \"D:/k/a.py\", line 1 in one\n  File \"D:/k/a.py\", line 2 in two\n"
+                '  File "D:/k/a.py", line 3 in three\n  File "D:/k/a.py", line 4 in four\n')
+        self.assertEqual("界面 a.py:1 one < a.py:2 two < a.py:3 three；? x.py:5 run < <frozen runpy>:??? <lambda>；? ?:1 f", window_fixes.stacks(text))
+
+    def test_sleep_is_not_a_stall_and_the_watcher_leaves_with_the_window(self):
+        from src.ui import window_fixes
+        window = QWidget()
+        with self.assertNoLogs("ok", "INFO"), patch.object(window_fixes, "HUNG_S", .2):      # 头一眼就晚过了头，当电脑睡过一觉
+            window_fixes.note_stalls(window)
+            thread, = [one for one in threading.enumerate() if one.name == "kibo-ui-stalls" and one.is_alive()][-1:]
+            self.pump(.2)
+            time.sleep(.6)
+            self.pump(.2)
+        window.deleteLater()
+        self.app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        thread.join(2)
+        self.assertFalse(thread.is_alive())
+
+    def test_the_fine_clock_is_asked_for_and_given_back_in_pairs(self):
+        import sys
+        from src.ui import window_fixes
+        self.addCleanup(sys.setswitchinterval, sys.getswitchinterval())
+        clock = SimpleNamespace(timeBeginPeriod=Mock(return_value=0), timeEndPeriod=Mock(return_value=0), SetProcessInformation=Mock(return_value=0))
+        way = SimpleNamespace(_size=(0, 0), get_name=lambda: "BitBlt_True")
+        self.window.executor.device_manager.capture_method = way
+        with patch.object(window_fixes, "_fine_clock", False), patch.object(window_fixes.ctypes, "WinDLL", return_value=clock), self.assertLogs("ok", "INFO") as logs:
+            window_fixes.fair_turns(self.window)
+            self.assertAlmostEqual(.001, sys.getswitchinterval(), 4)
+            _me, what, said, size = clock.SetProcessInformation.call_args.args
+            self.assertEqual((4, [1, 4, 0], 12), (what, list(said), size))       # 窗口被挡住也别不理要过的时钟
+            look = self.window._kibo_turns.timeout.emit
+            look()
+            clock.timeBeginPeriod.assert_not_called()
+            self.task.enabled = True
+            look()
+            self.assertEqual([], [text for text in logs.output if "开跑" in text])       # 还没截到画面，等一等再写
+            way._size = 1920, 1080
+            look()
+            look()
+            clock.timeBeginPeriod.assert_called_once_with(1)
+            window_fixes.fair_turns(self.window)                # 换语言重建了窗口，不能再要一次
+            self.window._kibo_turns.timeout.emit()
+            clock.timeBeginPeriod.assert_called_once()
+            self.task.enabled = False
+            self.window._kibo_turns.timeout.emit()
+            look()
+            clock.timeEndPeriod.assert_called_once_with(1)
+        self.assertRegex(logs.output[0], r"开跑：\d+ 个逻辑核心，内存 \d+ GB，画面 1920×1080，截图方法 BitBlt_True")
 
 
 if __name__ == "__main__":

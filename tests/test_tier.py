@@ -18,7 +18,7 @@ from src.kibo.channel import navigate as n
 from src.kibo.channel import scenes as s
 from src.kibo.channel import tier as t
 from src.kibo.channel.pages import Word, recognise
-from tests.test_pages import FIGHT, ON_MAP, RANGE, look, real, world
+from tests.test_pages import FIGHT, ON_MAP, PANEL, RANGE, look, real, world
 
 SAMPLES = Path(__file__).resolve().parents[1] / "user_data" / "scene_samples"
 PLACES = {-2: 200, -1: 520, 1: 1400, 2: 1720}               # 真图上四个小球的横坐标（1920 宽）
@@ -385,6 +385,42 @@ class ReadTests(unittest.TestCase):
         self.assertFalse(other.run(read(standing=True)).ok, "写得出是别的图的，照写着的算")
         for text, name in (("新芽山", "新芽山谷"), ("利斯城", "弗利斯城邦"), ("新芽", ""), ("怯影之翼", "")):
             self.assertEqual(name, t.region_in(text))
+        for standing in (True, False):
+            rows = []
+            Game().run(read(standing=standing, log=rows.append))
+            self.assertEqual({standing}, {row["standing"] for row in rows}, "定位当时说了没有，写进记录")
+
+    def test_the_panel_of_a_waypoint_popping_up_on_its_own_map(self):
+        """20261225_194221 收尾：点小球的时候冒出了传送点那一栏，整件停下，回到大世界从头再来。自己开的大地图上，按 Esc 收起来接着做，那一栏上的按钮一个都不点。"""
+        def popping(game, when, stuck=False):
+            act, left = game.act, [when]
+
+            def pop(move):
+                what = getattr(move, "what", None) or move.key
+                if game.place == POPUP:
+                    game.sent.append(("popup", what))
+                    self.assertEqual("esc", what)
+                    return None if stuck else game.go("map")
+                if what == left[0]:
+                    left[0] = None
+                    game.sent.append((game.place, what))
+                    return game.go(POPUP)
+                return act(move)
+            game.act = pop
+            return game
+        POPUP = look(*PANEL)
+        for job, when, tier in ((read(), "第 3 档", 5), (switch(3), "等级按钮", 3), (switch(4), "启用该难度", 4), (switch(4), "esc", 4)):
+            game = popping(Game(), when)
+            done = game.run(job)
+            with self.subTest(when):
+                self.assertEqual((True, "", "world", tier), (done.ok, done.message, game.place, game.tier))
+                self.assertEqual(1, sum(row[0] == "popup" for row in game.sent))
+                self.assertLess(game.at, 45.)
+        game = popping(Game(), "等级按钮", stuck=True)
+        done = game.run(switch(3))
+        self.assertEqual((False, 3, 5), (done.ok, sum(row[0] == "popup" for row in game.sent), game.tier), "收不起来也有个头")
+        game = Game(place=POPUP)                                # 一开始就停在那里的，不是自己开的地图：不动
+        self.assertEqual((False, []), (game.run(switch(3)).ok, game.sent))
 
     def test_an_account_without_the_button(self):
         """玩家（1.1.2）：「卡在看等级」。大地图左上角没有等级按钮的，以前停在大地图上不关，群落循环当成走错了画面，关掉、清零、从头再读。
@@ -611,6 +647,15 @@ class SwitchTests(unittest.TestCase):
             with self.subTest(numb):
                 self.assertEqual((True, "world", 4), (done.ok, game.place, game.tier))
                 self.assertLess(game.at - game.changed, most)
+
+    def test_waits_until_escape_is_heard(self):
+        """12-24、25 的记录：换成以后 4.0 到 4.3 秒按的 Esc，16 回里 13 回没反应，各白等四五秒；4.4 秒以后按的 16 回全都关掉了。"""
+        for step in (.3, .5, .6):
+            game = Game(numb=4.4)
+            with self.subTest(step):
+                self.assertTrue(game.run(switch(4), step=step).ok)
+                self.assertEqual(1, game.keys.count("esc"))
+                self.assertLess(game.at - game.changed, 8.)
 
     def test_locked(self):
         for target in (6, 7):

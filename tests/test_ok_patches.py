@@ -7,6 +7,41 @@ from unittest.mock import Mock, patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
+class HelperQuestionTests(unittest.TestCase):
+    """后台桌面的助手没应声的时候，窗口不许跟着不动（2026-12-26 实机：一卡 1 到 4 秒）。"""
+
+    def test_the_window_thread_never_waits(self):
+        from threading import Event, Thread
+        import time
+        from ok.device.capture_methods.child_session import ChildSessionWindow
+        from src.ui import ok_patches
+        answer, asked = Event(), []
+
+        def call(cmd):
+            asked.append(cmd)
+            answer.wait(5)
+            return {"exists": True, "width": 1920}
+        with patch.object(ChildSessionWindow, "info", ChildSessionWindow.info):
+            ok_patches.window_never_waits_for_the_helper()
+            ok_patches.window_never_waits_for_the_helper()
+            window = ChildSessionWindow(SimpleNamespace(call=call), Event())
+            window._info_time = -99.
+            began = time.monotonic()
+            for _ in range(20):
+                self.assertFalse(window.exists, "还没问到，先当没有")
+            self.assertLess(time.monotonic() - began, .5)
+            self.assertEqual(1, len(asked), "问着的时候不再叫人去问")
+            answer.set()
+            until = time.monotonic() + 5
+            while not window.exists and time.monotonic() < until:
+                time.sleep(.01)
+            self.assertEqual((True, 1920), (window.exists, window.width))
+            got = []
+            worker = Thread(target=lambda: got.append(window.info(refresh=True)))
+            worker.start(), worker.join(5)
+            self.assertEqual((1, 2), (len(got), len(asked)), "别的线程照旧现问")
+
+
 class NumberBoxPatchTest(unittest.TestCase):
     def tearDown(self):
         from PySide6.QtCore import QCoreApplication, QEvent

@@ -1,6 +1,8 @@
 """内部提示翻成人话：只改显示，认不出的原样保留。停下来的原因归到 23 种「要你帮忙」里。"""
 import ast
+import os
 from pathlib import Path
+import re
 import unittest
 
 from src.kibo.plain_words import CASES, HELP, PC, RULES, classify, pc_kind, plain
@@ -44,7 +46,7 @@ MORE = {
     "任务线程没有响应。跑图已经 200 秒没有任何进展，已自动松开按键并停止。": "stuck",
     "持续前进但未确认位移，已停止继续输入。松键未确认（OSError），请检查游戏。": "keys",
     "未确认骑乘轮盘，请检查界面和分辨率": "mount", "未确认地图标题，停止传送": "portal", "传送重试失败，没有目标区域定位：超时": "portal",
-    "内置大地图定位没能自动开启，请打开「大地图」页后再开始自动规划": "lost", "请先取得路线所在区域的定位": "lost",
+    "内置大地图定位没能自动开启，请打开「地图」页后再开始自动规划": "lost", "请先取得路线所在区域的定位": "lost",
     "Windows 未接收鼠标输入，请检查游戏和助手的权限": "pc", "其他任务正在准备游戏或授权失效": "busy",
 
     # 开跑前核对出来的（game_settings.tell）。里面写着哪一页、哪个键，不能被别的几种抢走
@@ -192,6 +194,42 @@ class ClassifyTest(unittest.TestCase):
         said -= {"点击", "就绪", "等待", "未知"}
         self.assertGreater(len(said), 25)
         self.assertEqual(set(), {text for text in said if classify(text) == "other"} - unknown)
+
+
+class PageNameTests(unittest.TestCase):
+    """叫他去「哪一页」，左栏里就得有叫这个名字的。规矩在 docs/spec/ui-layout.md「页叫什么」。"""
+    SAID_IN = "src/kibo/run_summary.py", "src/kibo/goto.py", "src/kibo/channel/tools.py"
+
+    def said(self):
+        from src.ui.texts import TEXTS
+        yield from TEXTS.items()
+        for path in self.SAID_IN:
+            for node in ast.walk(ast.parse((LAUNCHER.parents[2] / path).read_text(encoding="utf-8"))):
+                if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                    yield f"{path}:{node.lineno}", node.value
+
+    def test_every_page_it_names_is_really_there(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from src.ui.panels import named, registry
+        off = "find", "egg", "route", "gather"                 # 登记着，可是拿掉了的那四页，见 registry._ROWS
+        pages = {named(page.name) for key, page in registry.PAGES.items() if key not in off} | {"开始旅程"}          # 最后这个是游戏自己的一页
+        seen = set()
+        for where, text in self.said():
+            for name in re.findall("「([^」{]+)」(?:[这那]一)?页", text):
+                seen.add(name)
+                with self.subTest(where=where, name=name):
+                    self.assertIn(name, pages)
+        self.assertIn("地图", seen)
+
+    def test_one_name_for_our_map_and_one_for_the_games(self):
+        """我们的那一页左栏里写「地图」；游戏里按 M 打开的那张叫「游戏里的大地图」。混着叫，他会去错的那一张上找。"""
+        from src.ui.texts import TEXTS
+        for where, text in self.said():
+            with self.subTest(where):
+                self.assertNotIn("「大地图」", text)
+                self.assertNotIn("「关于」", text, "新界面没有这一页，在「设置」里的「更新和关于」")
+                if where in TEXTS and where != "map.credit":    # 点位资料的署名，照原来的写
+                    self.assertEqual(text.count("大地图"), text.count("游戏里的大地图"), text)
 
 
 if __name__ == "__main__":

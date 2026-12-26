@@ -304,12 +304,12 @@ class TipTests(Guided):
 
 class LeadTests(Guided):
     def test_every_place_it_leads_to(self):
-        """「带我去」八个去处都到得了；在进阶里的，先换成进阶。什么都不开始。"""
+        """「带我去」九个去处都到得了；在进阶里的，先换成进阶。什么都不开始。"""
         from src.ui import actions
         from src.ui.panels import p_help
         self.beat()
         with patch.object(actions, "press", side_effect=actions.press) as press, patch.object(actions, "start_run") as start, patch.object(actions, "stop_all") as stop:
-            for id, page in dict(watch="home", goto="map", egg="map", hunt="hunt", box="box", ai="ai", stats="stats").items() | {("raise", "raise")}:
+            for id, page in dict(daily="daily", tools="tools", watch="home", goto="map", hunt="hunt", box="box", ai="ai", stats="stats").items() | {("raise", "raise")}:
                 with self.subTest(id):
                     self.window._kibo_mode.choose("simple")
                     self.shell.go("help")
@@ -320,7 +320,19 @@ class LeadTests(Guided):
             start.assert_not_called()
             stop.assert_not_called()
             self.assertFalse([call for call in press.call_args_list if call.args[0].do.startswith(("start", "stop", "resume"))])
-        self.assertEqual({one for one, *_ in p_help.MORE}, {"watch", "goto", "egg", "raise", "hunt", "box", "ai", "stats"})
+        self.assertEqual({one for one, *_ in p_help.MORE}, {"daily", "tools", "watch", "goto", "raise", "hunt", "box", "ai", "stats"})
+
+    def test_every_page_on_the_left_is_explained_somewhere(self):
+        """每天刷新、小工具做好了好几版，「还能做什么」里没有，点「这页怎么用」也没有。左栏里再多一页，这两处至少写一处。"""
+        from src.ui import newbie
+        from src.ui.panels import p_help
+        from src.ui.panels.shell_guide import PAGES
+        self.window._kibo_mode.choose("advanced")
+        self.beat()
+        told = {PAGES.get(one, one) for one, *_ in p_help.MORE} | set(newbie.TIPS)
+        there = self.shell._visible_pages()
+        self.assertLessEqual({"daily", "tools", "hunt"}, there)
+        self.assertEqual(set(), there - told - {"home", "child", "help", "setting"}, "首页、帮助、设置、后台桌面自己写着怎么用")
 
     def test_every_trouble_button_goes_somewhere(self):
         from src.ui.panels import p_help

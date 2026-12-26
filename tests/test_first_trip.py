@@ -198,7 +198,7 @@ class WaitTests(Film):
         self.assertEqual("run", self.next(log=AWAY, front=False).id, "看一眼就回来的不吵")
         got = self.next(3)
         self.assertEqual(("away", "pause", "text"), (got.id, got.dot, got.tone))
-        self.assertEqual(("切到游戏", "go_game", "stop_all"), (got.main.text, got.main.do, got.second.do))
+        self.assertEqual(("stop_all", "切到游戏", "go_game"), (got.main.do, got.second.text, got.second.do))
         self.assertEqual(self.facts.pct, got.pct)
         self.assertNotIn("help", kinds(got))
         self.assertEqual("run", self.next(front=True).id, "切回去以后任务不写日志，还是那一句：看窗口在不在最前面")

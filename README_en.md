@@ -106,7 +106,7 @@ The game runs on a second, hidden desktop, so your mouse and keyboard stay free.
 
 <picture><img src="https://kacarl19.github.io/ok-kibo/media/tag-risk-en.svg" height="38" alt="Uses mouse and keyboard, ban risk"></picture>
 
-In the background, it opens the official launcher and enters the open world in about 3 minutes. At a login, an update, a shop or an unknown dialog, it stops and asks you. It does not click through them. The clip starts with 2 seconds of interface demo and is then sped up.
+In the background, it opens the official launcher and enters the open world in about 3 minutes. It starts the game in full screen and puts your own setting back when the game closes; once in the world it closes the official launcher, unless something is downloading. At a login, an update, a shop or an unknown dialog, it stops and asks you. It does not click through them. The clip starts with 2 seconds of interface demo and is then sped up.
 
 <br clear="all">
 
@@ -179,7 +179,7 @@ On the Japanese and Traditional Chinese servers, please use the map only for now
 4. Leave the mouse and keyboard alone while it runs. To stop, click 停止 (Stop) or press <kbd>F9</kbd>.
 5. Look at 发现 (Found) afterwards. You catch the rare Kibo yourself.
 
-The first run covers only 新芽山谷. The author's own runs took about half an hour.
+The first run covers only 新芽山谷. The author's own runs took a little over 20 minutes.
 
 </details>
 
@@ -306,12 +306,12 @@ Then get on the butterfly mount. If you do not have it, see [Choosing a mount](#
 
 **3. Read the risk notice and tick the box yourself.** The app does not tick it for you. Then click 开始跑图 (Start).
 
-The first run covers only 新芽山谷. The app first estimates 45 minutes; the author's own runs took about half an hour. You can change the map on the home page later.
+The first run covers only 新芽山谷. The app first estimates 25 minutes; the author's own runs took a little over 20. You can change the map on the home page later.
 
 **What happens after you click Start** (on your own desktop):
 
 1. It counts down 5 seconds. Take your hands off the mouse and keyboard.
-2. The game comes to the front. It covers the ok-kibo window. That is normal. On the first run after opening the game, the app first looks through the game's settings pages. This takes under a minute, and it changes nothing.
+2. The game comes to the front. It covers the ok-kibo window. That is normal. On your own desktop the app does not look at the game's settings, so check them yourself before you start.
 3. The flight begins. The first time, it stops in the air and turns around for about ten seconds to measure the camera. It is not stuck.
 4. To stop, press <kbd>F9</kbd>. It works in any window and can be changed in Settings.
 5. When it is done, press <kbd>Alt</kbd>+<kbd>Tab</kbd> to come back and see what it found.
@@ -375,7 +375,7 @@ Whether this works on Windows Home has not been tested.
 Press <kbd>Esc</kbd> in the game and click the gear at the top left. In the row of small icons at the very bottom, the leftmost is 控制 (Controls) and the rightmost is 其他 (Other). 图像 (Graphics) is in the same row.
 
 > [!IMPORTANT]
-> **If a required one is wrong, the app does not start the run, or never takes off.** Before the first run after each game start, the app looks through the settings and tells you what to change. It only looks. It never changes them for you.
+> **If a required one is wrong, the app does not start the run, or never takes off.** When running in the background, the app looks through the settings before the first run after each game start and tells you what to change. It never changes them. **On your own desktop it does not look; check them yourself.**
 
 **Required**
 
@@ -482,8 +482,8 @@ Everything below was tested on one PC only, the author's: mostly 1920×1080, bac
 - **Daily page:** 每天刷新 on the left. Things that renew at 4:00 every morning, on one page. Pick some and it does them in one go. If you stop halfway, it continues from there next time.
 - **Automatic run:** home page, or 自动跑图 in Advanced. Works. Both maps have been completed.
 - **Let the app plan a route** <kbd>Experimental</kbd>: 自动跑图 in Advanced, route set to 让软件规划. Choose the flight height and the longest time, and it plans a route by itself.
-- **Daily chests** <kbd>Trial</kbd>**:** 每天刷新 (Daily) on the left. The purple chests move every day; the app flies to each place, looks, and opens the chest if there is one. About 1 to 3 minutes per place. It works on both desktops; on your own since 1.2.2, not tried there yet. It skips places it cannot see clearly, and runs from mimics without fighting. If ordinary Kibo attack, it defeats them first. If you agreed to egg or chest collection in an older version, agree once more under 看说明 on this page. In one full round of both maps in the background it opened 26 chests in 56 places; most of the rest had no chest that day.
-- **Egg collection:** 去捡 (Collect) in the egg row under 每天刷新 (Daily) on the home page, or 去捡蛋 (Collect eggs) below the map. Works. Do a run first: the app notes which nests have eggs as it passes them. If ordinary Kibo attack, it defeats them first. If you agreed to egg or chest collection in an older version, agree once more under 看说明 on the 每天刷新 (Daily) page. On your own desktop it does this since 1.2.2; it has not come up yet. The Kibo guarding the fixed large nests are around level 82, and it does not fight them with a party far below that.
+- **Daily chests** <kbd>Trial</kbd>**:** 每天刷新 (Daily) on the left. The purple chests move every day; the app flies to each place, looks, and opens the chest if there is one. About 1 to 3 minutes per place. It works on both desktops; on your own since 1.2.2, not tried there yet. It skips places it cannot see clearly. Since 1.2.4 it flies in from the side when something covers a chest; in 12 such places it came back safely, but none of them had a chest that day. It runs from mimics without fighting. If ordinary Kibo attack, it defeats them first. If you agreed to egg or chest collection in an older version, agree once more under 看说明 on this page. In one full round of both maps in the background it opened 26 chests in 56 places; most of the rest had no chest that day.
+- **Egg collection:** 去捡 (Collect) in the egg row under 每天刷新 (Daily) on the home page, or 去捡蛋 (Collect eggs) below the map. Works. Do a run first: the app notes which nests have eggs as it passes them. Since 1.2.4 it flies in from the side when something covers a nest; that has worked once so far. If ordinary Kibo attack, it defeats them first. If you agreed to egg or chest collection in an older version, agree once more under 看说明 on the 每天刷新 (Daily) page. On your own desktop it does this since 1.2.2; it has not come up yet. The Kibo guarding the fixed large nests are around level 82, and it does not fight them with a party far below that.
 - **Repeated farming** <kbd>Experimental</kbd>: 反复打奇波 in Advanced. It works on both desktops; on your own since 1.2.2. The longest session so far was 33 minutes, in the background; on the author's own desktop, 11 minutes, a little over one round. If the app has looked through your characters in 配队养成, it picks the most upgraded one in the party; you can also choose. It only uses normal attacks, so strong normal attacks matter most.
 - **Go to a place** <kbd>Experimental</kbd>: click a spot on the map, then 去这里 (Go here). It stops outside boss areas.
 - **Draw a line and fly it** <kbd>Experimental</kbd>: 画路线 (Draw route) on the map, then 飞这条 (Fly this).
@@ -524,13 +524,15 @@ Everything below was tested on one PC only, the author's: mostly 1920×1080, bac
 
 ## Updating
 
-This page describes **1.2.3**. The interface is completely different from 1.0. If you are updating from 1.0, start with [what changes](#coming-from-10). If you still use 1.0.8, read the [1.0.8 guide](https://github.com/KaCarl19/ok-kibo/blob/v1.0.8/README.md) (Chinese).
+This page describes **1.2.4**. The interface is completely different from 1.0. If you are updating from 1.0, start with [what changes](#coming-from-10). If you still use 1.0.8, read the [1.0.8 guide](https://github.com/KaCarl19/ok-kibo/blob/v1.0.8/README.md) (Chinese).
 
 If a run is in progress, stop it first. How the update happens depends on how you open the app:
 
 - **Through the launcher, `ok-kibo 启动器`** (the small window with a 启动应用, Start app, button): it changes to the new version by itself, **without asking**, and only shows a short message. If your desktop icon opens the launcher first, this applies to you.
-- **Directly, through the `ok-kibo` icon:** a message at the bottom right says there is a new version. It changes only after you click 更新 (Update).
-- **Portable version:** also only after you click 更新 (Update). It downloads about 400 MB each time.
+- **Directly, through the `ok-kibo` icon:** it depends on the version you have now.
+  - 1.2.3 and earlier cannot find new versions. Exit the app, then open `ok-kibo 启动器` (the launcher) once from the Start menu; it installs the new version.
+  - From 1.2.4 on, the app tells you when there is a new version. If the message has a 去更新 (Update) button, click it: the app closes, and after about a minute you click 启动应用 (Start app) in the launcher. If there is no button, do what it says: exit the app first, then open the launcher.
+- **Portable version:** it changes only after you click 去更新 (Update), then reopens by itself. Usually it downloads only the part that changed. If you are several versions behind, or have changed files inside the folder, it downloads about 400 MB again.
 
 <details>
 <summary><strong>Stop the launcher from updating by itself</strong></summary>

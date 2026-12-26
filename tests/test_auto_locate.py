@@ -84,6 +84,49 @@ class EnsureLocatedTests(unittest.TestCase):
             self.assertIsNone(vars(task).get("_cross_target"))
             self.assertEqual(log[-1], "小地图认不出当前位置，改为打开地图直接传送到起点")
 
+    def timed(self, located=lambda now: False, status=lambda now: "定位中", shown=None, **more):
+        """时间照等的动作走。located、status：第几秒认不认得出、定位线程在做什么。返回 (认出来没有, 第几秒开的地图，没开是 None)。"""
+        task, _state, self.log, keys = self.make([False])
+        now, opened = [0.], []
+        task.sleep = lambda seconds: now.__setitem__(0, now[0] + seconds)
+        task.send_key = lambda key, **kw: opened.append(now[0]) if key == "m" else None
+        task._map_region = lambda: shown
+        task._route_locator = type("Locator", (), {"status": property(lambda one: status(now[0]))})()
+        self.task, self.now = task, now
+        found = task._ensure_located(lambda: types.SimpleNamespace(located=located(now[0])), required=False, **more)
+        return found, opened[0] if opened else None
+
+    def test_slow_but_there(self):
+        """12-23 起 48 次：认得出来的最久 13.2 秒，再等下去一次都没成过。"""
+        self.assertEqual((True, None), self.timed(lambda now: now >= 13))
+
+    def test_nothing_after_sixteen_seconds(self):
+        found, opened = self.timed()
+        self.assertFalse(found)
+        self.assertTrue(16 <= opened <= 18, opened)
+
+    def test_somewhere_else_goes_to_the_teleport_sooner(self):
+        found, opened = self.timed(going_to="fls", shown="xysg")
+        self.assertFalse(found)
+        self.assertTrue(10 <= opened <= 12, opened)
+        self.assertEqual("fls", self.task._cross_target)
+        self.assertLess(self.now[0], 15)
+
+    def test_the_map_is_still_loading(self):
+        """慢电脑头一次读地图要很久：从读好那一刻起重新数，不提前打断。"""
+        for more in ({}, dict(going_to="fls")):
+            with self.subTest(more):
+                self.assertEqual((True, None), self.timed(lambda now: now >= 26, lambda now: "正在加载地图" if now < 19 else "定位中", **more))
+
+    def test_the_locator_was_restarted_half_way(self):
+        """2026-12-25 000643：第 8 秒没有新画面，定位线程重开，又读一遍地图，第 12 秒认出来。"""
+        self.assertEqual((True, None), self.timed(lambda now: now >= 13, lambda now: "正在加载地图" if 9 <= now < 12 else "定位中", going_to="fls"))
+
+    def test_loading_that_never_ends(self):
+        found, opened = self.timed(status=lambda now: "正在加载地图", going_to="fls")
+        self.assertFalse(found)
+        self.assertLess(opened, 45)
+
     def test_last_known_region_from_recordings(self):
         import json, tempfile
         from pathlib import Path

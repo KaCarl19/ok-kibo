@@ -205,6 +205,7 @@ jobs:
         shell: pwsh
         env:
           CHANNEL: ${{ steps.channel.outputs.name }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $dist, $version = 'pyappify_dist', $env:APP_VERSION
           if ($env:CHANNEL -eq 'stable') {
@@ -214,6 +215,10 @@ jobs:
             $updates = foreach ($p in 'China', 'Global') { "$app-win32-$p-full-$env:GITHUB_REF_NAME.zip"; "$app-win32-$p-update.json" }
             python tools/flat_update_zip.py "$dist/$app-win32-China-update.json" "$dist/$app-win32-Global-update.json" # 不改这一下，老便携包升不了级
             if ($LASTEXITCODE -ne 0) { throw 'Update packages failed' }
+            # 便携版从前三个公开版本升上来，只下改过的部分。做不成的跳过，照旧下整包，不拦发布
+            python tools/delta_update_zip.py "$dist/$app-win32-China-update.json" "$dist/$app-win32-Global-update.json"
+            if ($LASTEXITCODE -ne 0) { Write-Host '::warning::no incremental packages this time' }
+            $updates = @($updates) + @(foreach ($p in 'China', 'Global') { (Get-Content -Raw -Encoding utf8 "$dist/$app-win32-$p-update.json" | ConvertFrom-Json).deltas.file | Where-Object { $_ } })
           } else {
             $app, $updates = 'ok-kibo-beta', @()
           }
@@ -287,7 +292,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         if: steps.channel.outputs.name == 'stable'
         with:
-          draft: true # 先是草稿，六个文件都传完、更新库也推好了，最后一步才公开
+          draft: true # 先是草稿，文件都传完、更新库也推好了，最后一步才公开
           fail_on_unmatched_files: true
           body: |
             ### 先看风险
@@ -301,7 +306,8 @@ jobs:
               * 从盘符开始，整条路径都不能有中文，放 D:\ok-kibo 这样的地方 / use a folder whose whole path is in English letters
               * 两个下载一个就行，不分国内国外。名字里带 full、update 的是软件自己更新用的，不用下载 / the other files are for the in-app updater
             ### 已经装着的怎么更新
-              * 从「ok-kibo 启动器」打开，会自己换成新版，不会先问你。从「ok-kibo」图标打开的、用便携版的，点「更新」才换
+              * 从「ok-kibo 启动器」打开，会自己换成新版，不会先问你。用便携版的，点「去更新」才换
+              * 从「ok-kibo」图标打开的，不会自己换，1.2.3 和更早的还一直查不到新版。先把软件关掉，再从「ok-kibo 启动器」打开一次就好，软件开着时换不了 / if you use the ok-kibo icon: close ok-kibo first, then open the ok-kibo Launcher once. It cannot update while ok-kibo is running
             ### 国内下载慢
               * [Mirror酱](https://mirrorchyan.com/zh/projects?rid=ok-kibo) 是付费的第三方下载，要自己买 CDK。不买照样能从本页下载
               * 只认本页和上面的 Mirror酱，别处来的安装包可能被改过

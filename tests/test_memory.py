@@ -197,6 +197,30 @@ print(json.dumps([used() - mark, seen.hexdigest()]))
 """
 
 
+# 真的识字引擎。画面是画出来的，有大有小，字行有长有短。打印两个模型各用几个线程，和每张图认出来的 [框, 字, 分数]。
+READ = """
+import json, logging, sys
+sys.modules.setdefault("openvino_telemetry", None)
+import cv2, numpy as np
+from onnxocr.onnx_paddleocr import ONNXPaddleOcr
+if sys.argv[1]:
+    from src.ui.ok_patches import ocr_on_few_threads
+    ocr_on_few_threads(); ocr_on_few_threads()
+quiet = logging.getLogger("quiet"); quiet.setLevel(logging.ERROR)
+engine = ONNXPaddleOcr(use_angle_cls=False, use_npu=False, use_openvino=True, logger=quiet)
+rng, seen = np.random.default_rng(3), []
+for n, (w, h) in enumerate(((1920, 1080), (1280, 720), (640, 360), (400, 120), (1600, 200), (1920, 1080))):
+    image = np.full((h, w, 3), (60, 50, 40), np.uint8)
+    for row in range(1, h // 60):
+        text = f"RIDE {12 + n * row} " + "ABCDEFG 0123456789 MAP "[:int(rng.integers(0, 23))]
+        cv2.putText(image, text, (20 + 7 * row, 60 * row), cv2.FONT_HERSHEY_SIMPLEX, .8 + row % 3 * .3, (250, 250, 250), 2, cv2.LINE_AA)
+    found = engine.ocr(image, cls=False)[0] or []
+    seen.append([[np.asarray(box).tolist(), text, float(score)] for box, (text, score) in found])
+threads = [int(part.session.get_property("INFERENCE_NUM_THREADS")) for part in (engine.text_detector, engine.text_recognizer)]
+print(json.dumps([threads, seen]))
+"""
+
+
 class Shaded(unittest.TestCase):
     """大地图上把图外描暗的那一份：一份 48 MB，只留正看着的那张图。"""
 
@@ -238,13 +262,34 @@ class Reading(unittest.TestCase):
 
     def test_old_code_does_not_pile_up(self):
         kept, same = self.grow()
-        less, answer = self.grow(ONEDNN_PRIMITIVE_CACHE_CAPACITY="512")
+        less, answer = self.grow(ONEDNN_PRIMITIVE_CACHE_CAPACITY="256")
         self.assertEqual(same, answer, "算出来的要逐位一样")
         self.assertGreater(kept, 1.5 * less, "不设的话会攒到 1024 份：换了版本、已经不攒了，这一条和 config.py 里那句都可以删")
 
+    def read(self, cache, few):
+        """真的识字引擎，读几张画出来的画面。返回 (用了几个线程, 每张图认出来的框、字、分数)。"""
+        with TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            env = {**os.environ, "ONEDNN_PRIMITIVE_CACHE_CAPACITY": cache, "PYTHONPATH": str(ROOT)}
+            done = subprocess.run([sys.executable, "-X", "utf8", "-c", READ, few], capture_output=True, text=True, encoding="utf-8", cwd=folder,
+                                  env=env, creationflags=0x08000000 | subprocess.IDLE_PRIORITY_CLASS, timeout=300)
+        self.assertEqual(0, done.returncode, done.stderr[-2000:])
+        return json.loads(done.stdout.splitlines()[-1])
+
+    def test_words_boxes_and_scores_are_the_same(self):
+        (_, was), (threads, now) = self.read("512", ""), self.read("256", "few")
+        self.assertEqual([4, 4] if (os.cpu_count() or 8) >= 8 else [max(1, (os.cpu_count() or 8) // 2)] * 2, threads, "两个模型都要收着")
+        self.assertGreater(sum(map(len, was)), 40, "要真的认出字来才算比过")
+        self.assertIn("RIDE 12", json.dumps(was))
+        for n, (a, b) in enumerate(zip(was, now, strict=True)):
+            self.assertEqual(a, b, f"第 {n} 张")
+
+    def test_how_many_threads(self):
+        from src.ui.ok_patches import ocr_threads
+        self.assertEqual([1, 1, 2, 3, 4, 4, 4], [ocr_threads(n) for n in (1, 2, 4, 6, 8, 16, 32)])
+
     def test_set_before_anything_is_loaded(self):
         lines = [line for line in (ROOT / "src/config.py").read_text("utf-8").splitlines() if line and not line.startswith("#")]
-        self.assertEqual(["import os", 'os.environ.setdefault("ONEDNN_PRIMITIVE_CACHE_CAPACITY", "512")'], lines[:2])
+        self.assertEqual(["import os", 'os.environ.setdefault("ONEDNN_PRIMITIVE_CACHE_CAPACITY", "256")'], lines[:2])
 
 
 if __name__ == "__main__":

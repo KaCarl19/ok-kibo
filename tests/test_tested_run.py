@@ -12,9 +12,9 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 
-from src.kibo import catch_skips, chest_book, flight_motion, game_settings as gs, mounts, pc_look, run_index, tested as td
+from src.kibo import catch_skips, chest_book, flight_motion, flight_rates, game_settings as gs, mounts, pc_look, run_index, tested as td
 from src.kibo.channel import work
-from src.kibo.game_launcher import LaunchPaused, SignedOut
+from src.kibo.game_launcher import ENTER, LaunchPaused, SignedOut
 from src.kibo.route import MOUNT_DENIED, Route, Waypoint
 from src.kibo.run_index import Run
 from src.tasks import KiboRouteTask as module
@@ -33,7 +33,8 @@ class Started(Exception):
 
 class Task(KiboRouteTask):
     """真的跑图任务，只是没有框架。"""
-    hwnd, executor = NS(is_foreground=lambda: True), NS(_last_frame=None, _last_frame_time=0.)
+    hwnd = NS(is_foreground=lambda: True)
+    executor = None
 
     def __init__(self, **config):
         self.config, self.default_config = {**DEFAULT, RISK: True, **config}, DEFAULT
@@ -44,6 +45,7 @@ class Task(KiboRouteTask):
             setattr(self, name, lambda *args, _name=name, **more: self.pressed.append((_name, *args)))
         self._start_child, self._stop_child, self._force_release, self._migrate_defaults = lambda: setattr(self, "_child", Mock()), Mock(), Mock(), Mock()
         self.sleep = lambda seconds: None
+        self.executor = NS(_last_frame=None, _last_frame_time=0., next_frame=lambda time_out=6: self.next_frame())
 
     enabled = True
 
@@ -218,10 +220,10 @@ class WorldTests(Start):
 
     def test_one_bad_glance_is_not_enough_to_stop(self):
         """背景一亮、特效一盖，技能栏就会认漏一眼。"""
-        # 开跑前先看一眼停没停在标题页，也用掉一眼
+        # 开跑前等标题页的那几眼不在这里看（test_own_title），关掉
         for seen in ((True,), (False, True), (False, False, True)):
-            with self.glance(seen[0], *seen):
-                on, task = self.go()
+            with self.glance(*seen):
+                on, task = self.go(**{ENTER: False})
             self.assertTrue(on, (seen, task.said))
             self.assertEqual([("click", .5, .5)], task.pressed, "认准了才点一下画面正中，把输入接过来")
 
@@ -257,7 +259,7 @@ class SlotTests(Start):
         """「自动」是 1.1.1 以前的默认：以前因此跳过「在不在能走动的画面」那一眼，直接就去起飞。"""
         self.back, self.world = False, False
         for slot in (mounts.AUTOMATIC, "上", mounts.NONE):
-            on, task = self.go(**{SLOT: slot})
+            on, task = self.go(**{SLOT: slot, ENTER: False})         # 开着的，看着像还在加载，会先等（test_own_title）
             self.assertFalse(on, slot)
             self.assertEqual([], task.pressed)
             self.assertTrue(self.why(task))
@@ -312,6 +314,81 @@ class SlotTests(Start):
         vars(task).update(_recorder=Mock(), _sight_next=0., _mount_told=False, _likely_told=set(), _flight_rates=NS(sure=True, kind=flight_motion.FIXED, model=flight_motion.FIXED))
         task._note_sights(NS(located=False), Mock())
         self.assertEqual(flight_motion.FIXED, self.notes.kind(WHO))
+
+    def ride(self, task, level, seconds, flying=True):
+        rates = vars(task).setdefault("_flight_rates", NS(sure=True, model=flight_motion.HANG, level=None, seen=0, starts=0))
+        rates.level = level
+        for _ in range(seconds):
+            rates.seen += flying
+            task._sight_next = 0.
+            task._note_sights(NS(located=False), Mock())
+
+    def test_the_speed_it_settles_at_is_remembered(self):
+        """一档一档加速的那一段不算，停着不动的也不算。"""
+        task = Task()
+        vars(task).update(_recorder=Mock(), _mount_told=False, _likely_told=set(), _pace=flight_rates.Pace())
+        for level in (8.91, 9.35, 9.8):
+            self.ride(task, level, 10)
+        self.assertEqual(0., self.notes.speed(WHO))
+        self.ride(task, 9.8, 60, flying=False)
+        self.assertEqual(0., self.notes.speed(WHO))
+        self.ride(task, 10.24, 20)
+        self.assertEqual(10.24, self.notes.speed(WHO))
+        self.ride(task, 9.35, 40)
+        self.assertEqual(10.24, self.notes.speed(WHO), "这一趟里只记最快的那一档")
+
+    def test_short_flights_do_not_add_up(self):
+        """每次重新骑上都从最低一档起步：几段各飞 8 秒的不能加在一起，当成它只飞得了那么快。"""
+        task, rates = Task(), flight_rates.FlightRates()
+        rates.kind, rates.sure = flight_motion.HANG, True
+        vars(task).update(_recorder=Mock(), _mount_told=False, _likely_told=set(), _pace=flight_rates.Pace(), _flight_rates=rates)
+        for _ in range(5):
+            rates.fresh_start()
+            self.ride(task, 8.91, 8)
+        self.assertEqual(0., self.notes.speed(WHO))
+        self.ride(task, 8.91, 8)
+        self.assertEqual(8.91, self.notes.speed(WHO), "一段里连着飞这么久，就是它的速度")
+
+    def test_only_a_whole_map_tells_how_fast_it_is(self):
+        """捡蛋、捡宝箱、打奇波飞得短，常常没到头就落地了。"""
+        task = Task(**{SOURCE: EGGS})
+        vars(task).update(_recorder=Mock(), _mount_told=False, _likely_told=set(), _pace=flight_rates.Pace())
+        self.ride(task, 8.91, 40)
+        self.assertEqual(0., self.notes.speed(WHO))
+
+    def test_picking_up_after_the_map_does_not_tell_either(self):
+        """整图飞完接着捡宝箱、捡蛋：路线来源还写着整图，飞的可都是短的。"""
+        for flown, want in ((False, 8.91), (True, 0.)):
+            with self.subTest(flown=flown), patch.object(self.notes, "rode") as rode:
+                task = Task()
+                vars(task).update(_recorder=Mock(), _mount_told=True, _likely_told=set(), _pace=flight_rates.Pace(), _run_summary=NS(flown=flown))
+                self.ride(task, 8.91, 40)
+                self.assertEqual([want] if want else [], [call.args[2] for call in rode.call_args_list])
+
+    def test_what_is_left_of_a_map_has_no_minutes(self):
+        """从中间某一段接着跑的，那张图多几分钟说不准，只说慢多少；后面那张从头跑的照说。"""
+        self.notes.rode(WHO, flight_motion.HANG, 7.57)
+        for region, says in (("弗利斯城邦", ()), (module.BOTH_MAPS, ("弗利斯城邦大约多 5 分钟",))):
+            task = Task(**{"整图地图": region, "从第几段开始": 10})
+            task._map_order = ("xysg", "fls")
+            with patch.object(KiboRouteTask, "_will_fly_exact", return_value=True):
+                task._say_mount()
+            with self.subTest(region):
+                self.assertIn("慢两成多", task.everything)
+                self.assertEqual(len(says), task.everything.count("分钟"), task.everything)
+                for one in says:
+                    self.assertIn(one, task.everything)
+
+    def test_a_slow_one_is_said_before_the_first_flight(self):
+        for speed, loud in ((8.04, 1), (10.24, 0)):
+            self.notes.rode(WHO, flight_motion.HANG, speed)
+            for again in range(2):
+                task = Task(**{"整图地图": "弗利斯城邦"})
+                with patch.object(KiboRouteTask, "_will_fly_exact", return_value=True):
+                    task._say_mount()
+                with self.subTest(speed=speed, again=again):
+                    self.assertEqual(bool(loud), "弗利斯城邦大约多 4 分钟" in task.everything)
+                    self.assertEqual(loud and not again, len(task.loud), "弹一次就够，以后只写进日志")
 
 
 class RideTests(Start):

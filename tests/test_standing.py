@@ -442,6 +442,17 @@ class Desk(DeskBench):
         self.task._from_outside()
         self.assertEqual("", self.service.flight_status)
 
+    def test_reading_the_level_of_the_world_is_not_a_long_step(self):
+        """12-24 起这句「做得有点久」说过 28 次，14 次其实正在看、调世界等级，平常就要十几秒。说清楚在做什么；做完了收回来。真没动静了，看门狗照旧停，时限不动。"""
+        self.watch()
+        self.task._stand("tier")
+        for _ in range(8):
+            self.clock.sleep(5)
+        self.assertEqual({standing.WHY["tier"]}, {standing.told(said) for said in self.service.said if said})
+        self.assertIn("世界等级", standing.WHY["tier"])
+        self.task._stand()
+        self.assertEqual("", self.service.flight_status)
+
     def test_before_it_took_over_a_long_step_is_not_told(self):
         """还在开游戏、等他登录的，那边自己有话。"""
         for more in (dict(_took_over=False), dict(asks="请在游戏里登录")):

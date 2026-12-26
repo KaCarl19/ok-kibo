@@ -137,6 +137,77 @@ class RecordIntegrityTests(TestCase):
         self.assertFalse(self.path.exists())
 
 
+class SecondLookTests(TestCase):
+    """长期记录擦不掉：近处看准过两眼才写。提醒、地图上的星照旧看到一眼就有。"""
+    SEEN = ("xysg", 1024., 1024., False, .96, "小地图图标推算", 8., None)
+
+    def setUp(self):
+        from src.kibo.kibo_marks import KiboMarks
+        from src.kibo.map_service import MapService
+        self.now = 1800000000.
+        self.store = KiboMarks(Path(self.enterContext(TemporaryDirectory())) / "marks.json", lambda: self.now)
+        self.service, self.told = MapService(self.store, clock=lambda: self.now), []
+        self.service.listeners.append(lambda event, payload: self.told.append(event) or True)
+
+    def look(self, alerted=False):
+        self.now += .25
+        self.service._kibo_batch(self.service.generation, self.now - 1800000000, (), (self.SEEN,), alerted)
+
+    def test_told_at_once_but_written_down_on_the_second_look(self):
+        self.look(alerted=True)
+        self.assertEqual(1, len(self.store.marks()))
+        self.assertIn("special_kibo", self.told)
+        self.assertNotIn("special_kibo_record", self.told)
+        self.look()
+        self.look()
+        self.assertEqual(1, self.told.count("special_kibo_record"))
+
+    def test_on_a_spawn_point_one_look_is_enough(self):
+        """正好对上刷新点的，不是那种晃到一眼的假的。不写的话，过了凌晨 4 点这一只就没了，统计还当成扫过没出。"""
+        self.store.snapper = lambda region, spots: {"id": 7}
+        self.look()
+        self.assertIn("special_kibo_record", self.told)
+
+    def test_the_words_do_not_promise_a_star_that_is_not_there(self):
+        """第一眼先算到了旁边那颗星头上：图上没有多一颗，不能说已经标上了。"""
+        from apmap.bsm.render import METERS_PER_PIXEL
+        self.store.snapper = lambda region, spots: {"id": 7} if spots[0][0] < 1030 else {"why": "太远"}
+        for _ in range(2):
+            self.look()
+        self.now += 60
+        self.SEEN = ("xysg", 1024. + 45 / METERS_PER_PIXEL["xysg"], 1024., *self.SEEN[3:])
+        said = []
+        for _ in range(2):
+            self.look()
+            said.append((len(self.store.marks()), self.service.mark_notice("xysg")))
+        self.assertEqual([1, 2], [count for count, _ in said])
+        self.assertIn("旁边标过一只", said[0][1])
+        self.assertNotIn("已经标在地图上", said[0][1])
+        self.assertNotIn("旁边", said[1][1], "这时候图上多出来一颗，是它自己了")
+
+    def test_one_he_brought_back_himself_needs_no_second_look(self):
+        self.look()
+        mark, = self.store.data["marks"]
+        mark["restored"], mark["precise_hits"] = True, 0
+        self.look()
+        self.assertIn("special_kibo_record", self.told)
+
+    def test_seen_before_the_account_was_known(self):
+        """还没认准是哪个游戏号时看到的，认准了补记：只看准过一眼的只留标记，不写长期记录。"""
+        for looks, written in ((1, 0), (2, 1)):
+            self.store.hold()
+            for _ in range(looks):
+                self.look()
+            self.assertEqual(written, len(self.store.release()))
+            self.store.delete(self.store.marks()[0]["id"])
+            self.store.data["deleted"].clear()
+
+    def test_in_a_place_with_walls_the_metres_count(self):
+        """空气墙里飞不近，靠画面上的米数，也要两眼。"""
+        from src.kibo.kibo_marks import is_sure
+        self.assertEqual([False, True], [is_sure({"precise_hits": 0, "measured": n}) for n in (1, 2)])
+
+
 class PointRecordTests(TestCase):
     """长期记录对到刷新点：坐标照旧，多记一项 snap；旧记录可以补上，一个字段也不丢。"""
     T = 1800000000

@@ -417,6 +417,7 @@ class SweptAndMarkTests(unittest.TestCase):
     def test_layer_is_on_by_default_and_the_switch_hides_it(self):
         tab = self.tab
         self.assertTrue(tab.swept_switch.isChecked() and tab.swept_bar.isVisible())
+        self.assertIn("帮我盯着", tab.swept_switch.toolTip())         # 自己玩时看过的也涂，要说
         self.assertIn("今天还没跑过", tab.swept_bar.sum.text())
         tab.canvas.center, tab.canvas.zoom = self.px(self.data, 0, 0), .08
         self.fly()

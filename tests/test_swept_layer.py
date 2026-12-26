@@ -167,6 +167,26 @@ class DataTests(LayerCase):
         self.assertEqual(SURE, int(self.layer.book.seen[0]))
         self.assertGreater(archive.stat().st_size, 200)
 
+    def test_new_ground_arrives_while_the_map_is_open(self):
+        """登记点中途换了一套：地图上那份丢掉，照新的重读，不能一直报错、一直停在旧的上。"""
+        self.write(RUN, ticks(self.data, [(0, 0)] * 6))
+        self.ready()
+        self.assertEqual(6, len(self.layer.book.spots.ids))
+        cells = swept.cells_for("xysg")
+        spots = Spots.build(cells, [(f"新{i}", "某只", *px(self.data, east, 0)) for i, east in enumerate((0, 150, -170))])
+        for live in (False, True):
+            with self.subTest(live=live), patch.object(swept, "spots_for", lambda region: spots):
+                if live:
+                    self.fly([(150, 0)] * 6)
+                    self.layer.refresh()
+                else:
+                    self.layer.wake()
+                self.until(lambda: self.layer.book is not None and self.layer.book.spots is spots)
+                self.layer.timer.stop()
+                self.layer.refresh()
+                self.assertEqual([SURE, SURE if live else MISSED, MISSED], self.layer.book.seen.tolist())
+                self.assertFalse(self.blank(self.shot()))
+
     def test_failure_is_said_and_tried_again_next_time(self):
         with patch.object(swept, "open_day", side_effect=OSError("读不了")) as read, self.assertLogs(self.ui.logger, "ERROR"):
             self.layer.wake()

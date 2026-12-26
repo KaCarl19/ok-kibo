@@ -414,6 +414,148 @@ class PointTests(unittest.TestCase):
         self.assertNotIn("id", mark["snap"])
 
 
+class GlimpseTests(unittest.TestCase):
+    """只看准过一眼、离哪个刷新点都太远，旁边又有一颗对得上的：是那一只，不另画一颗星。拿不准的都照旧算两只。"""
+    T = 1800000000
+    look = PointTests.look
+
+    def setUp(self):
+        from tests.test_snap import spawn
+        self.now, self.key = self.T, 0
+        self.store = PointTests.store(self, spawn(7, 0), spawn(8, 100), spawn(9, 104))
+
+    def see(self, *easts, after=1.):
+        """一拍里看准了这几处。"""
+        self.key += 1
+        return [self.look(self.store, east, after=after if i == 0 else 0, frame_key=self.key) for i, east in enumerate(easts)]
+
+    def stars(self):
+        return {mark["id"] for mark in self.store.marks()}
+
+    def test_one_glimpse_beside_a_star_is_that_star(self):
+        star = self.see(0)[0]["id"]
+        self.see(0)
+        stray, = self.see(45, after=60)
+        self.assertEqual({star}, self.stars())
+        self.assertEqual(star, next(m for m in self.store.data["marks"] if m["id"] == stray["id"])["same_as"], "留在文件里，只是不显示")
+        self.assertEqual([], self.store.likely())
+        again = KiboMarks(self.path, lambda: self.now, self.store.snapper)
+        self.assertEqual({star}, {mark["id"] for mark in again.marks()})
+
+    def test_the_star_seen_later_takes_the_glimpse_too(self):
+        self.see(45)
+        self.assertEqual(1, len(self.stars()), "旁边没有别的星，照旧标出来")
+        star, = self.see(0, after=60)
+        self.assertEqual({star["id"]}, self.stars())
+
+    def test_a_second_look_makes_it_its_own_star(self):
+        star, = self.see(0)
+        self.see(45, after=60)
+        stray, = self.see(45)
+        self.assertEqual({star["id"], stray["id"]}, self.stars())
+
+    def test_seen_together_with_the_star_it_is_another_one(self):
+        """同一拍里两个图标都亮过几回：真有两只。第二只只看准过一眼，其余都只看得出方向，也一样。"""
+        star, stray = self.see(0, 45)
+        for _ in range(3):
+            self.see(0)
+            self.look(self.store, 45, after=0, edge=True, frame_key=self.key, source="画面测距＋小地图", radius=12)
+        self.assertEqual({star["id"], stray["id"]}, self.stars())
+
+    def test_after_the_star_was_caught_it_is_another_one(self):
+        for how in ("说的", "抓的"):
+            with self.subTest(how):
+                self.setUp()
+                star, = self.see(0)
+                if how == "说的":
+                    self.store.say(star["id"], "caught")
+                else:
+                    self.store.note_catch(star["id"], "gone", "跑了")
+                stray, = self.see(45, after=60)
+                self.assertEqual({star["id"], stray["id"]}, self.stars())
+
+    def test_caught_after_the_glimpse_changes_nothing(self):
+        star, = self.see(0)
+        self.see(45, after=60)
+        self.now += 5
+        self.store.say(star["id"], "caught")
+        self.see(0, after=2)
+        self.assertEqual({star["id"]}, self.stars())
+
+    def test_near_a_spawn_point_or_too_far_from_the_star_it_stays(self):
+        self.see(0)
+        for east, why in ((-70, "离星太远"), (102, "在两个刷新点中间，只是分不清是哪个")):
+            self.see(east, after=60)
+        self.assertEqual(3, len(self.stars()))
+
+    def test_between_two_spawn_points_beside_a_star(self):
+        self.see(100)
+        self.setUp()
+        from tests.test_snap import spawn
+        self.store = PointTests.store(self, spawn(7, 0), spawn(8, 48), spawn(9, 52))
+        self.see(0)
+        stray, = self.see(50, after=60)
+        self.assertNotIn("id", stray["snap"])
+        self.assertEqual(2, len(self.stars()), "旁边就有刷新点，多半真有一只")
+
+    def test_deleting_the_star_leaves_the_glimpse_beside_it(self):
+        """说那颗星看错了，只说的是它。旁边那一眼还在，再看准照样记，不能到凌晨 4 点都不收。"""
+        star, = self.see(0)
+        stray, = self.see(55, after=60)
+        self.assertEqual({star["id"]}, self.stars())
+        self.store.delete(star["id"])
+        self.assertEqual([star["id"]], [mark["id"] for mark in self.store.data["deleted"]])
+        self.assertEqual({stray["id"]}, self.stars())
+        self.assertEqual(stray["id"], self.see(75)[0]["id"])
+        self.store.restore(star["id"])
+        self.assertEqual({star["id"], stray["id"]}, self.stars(), "看准过两眼了，找回来也各是各的")
+
+    def test_measured_twice_it_is_already_sure(self):
+        """空气墙里量到过两眼米数的，已经是一颗星。再近处看准一眼，不能反而不见了。"""
+        star, = self.see(0)
+        other = dict(star, id="量过的", x=star["x"] + 45 / METERS_PER_PIXEL["xysg"], precise_hits=0, hits=2, measured=2, edge=True,
+                     best_radius=12, radius=12, source="画面测距＋小地图", snap={"why": "太远"})
+        del other["arrivals"], other["near_at"]
+        self.store.data["marks"].append(other)
+        self.assertEqual(2, len(self.stars()))
+        self.assertEqual("量过的", self.see(45, after=60)[0]["id"])
+        self.assertEqual({star["id"], "量过的"}, self.stars())
+
+    def test_a_question_mark_seen_up_close_once_becomes_a_star(self):
+        """地图上画着问号的，飞过去看准了一眼：是它自己，不能连问号一起没了。"""
+        star, = self.see(0)
+        scale = METERS_PER_PIXEL["xysg"]
+        for more in (dict(hits=14, rays=[[0, k, 0.] for k in range(14)], source="小地图多方位交会", radius=9), dict(hits=2, onscreen=2)):
+            with self.subTest(more=more):
+                self.store.data["marks"] = [mark for mark in self.store.data["marks"] if mark["id"] == star["id"]]
+                self.store.data["marks"].append({**dict(star, id="问号", x=star["x"] + 45 / scale, precise_hits=0, edge=True, best_radius=30, radius=30, source="小地图边缘方向"), **more})
+                self.store.data["marks"][-1].pop("snap"), self.store.data["marks"][-1].pop("arrivals")
+                self.assertEqual(["问号"], [mark["id"] for mark in self.store.likely()])
+                self.assertEqual("问号", self.see(45, after=60)[0]["id"])
+                self.assertEqual({star["id"], "问号"}, self.stars())
+
+    def test_directions_that_leak_to_it_afterwards_prove_nothing(self):
+        """那一眼要是错的，旁边那颗星的方向线会漏一些到它头上。漏得再多，也不能把它又变成一颗星。"""
+        star, = self.see(0)
+        stray, = self.see(45, after=60)
+        mark = next(one for one in self.store.data["marks"] if one["id"] == stray["id"])
+        mark.update(hits=20, rays=[[0, k, 0.] for k in range(9)])
+        self.see(0)
+        self.assertEqual({star["id"]}, self.stars())
+
+    def test_what_is_written_down_for_good(self):
+        """看准一眼就对上了刷新点的、他说抓到了的，也算数：长期记录要有。只晃到一眼、哪个刷新点都不挨着的不算。"""
+        from src.kibo.kibo_marks import is_sure
+        on_point, = self.see(0)
+        off_point, = self.see(-70, after=60)
+        self.assertEqual([True, False], [is_sure(on_point), is_sure(off_point)])
+        self.store.say(off_point["id"], "away")
+        self.assertFalse(is_sure(self.store.marks()[1]), "去了没有，说不定就是看错的")
+        self.store.say(off_point["id"], "caught")
+        self.assertTrue(is_sure(self.store.marks()[1]))
+        self.assertFalse(is_sure({"precise_hits": 0, "hits": 3, "mine": {"how": "caught"}}), "只看到过方向的，不知道在哪")
+
+
 class LikelyTests(unittest.TestCase):
     """没看清、但像真的：地图上才写「可能还有」，跑图最后才专程飞过去看一眼。"""
     T = 1800000000

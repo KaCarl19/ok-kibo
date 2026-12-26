@@ -8,7 +8,8 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 
-from src.kibo import egg_pick, egg_sightings
+from apmap.bsm.render import METERS_PER_PIXEL
+from src.kibo import egg_pick, egg_sightings, side_way
 from src.kibo.egg_sightings import HAS, Nest
 from src.kibo.run_summary import RunSummary
 from src.kibo.route import Route, Waypoint
@@ -107,6 +108,21 @@ class HandsTests(unittest.TestCase):
         self.hands.look_down()
         self.assertGreaterEqual(self.task._pitch.call_args.args[0], 1200)
         self.assertFalse(self.task._look_px or self.task._camera_leveled)
+
+    def test_the_camera_is_levelled_and_its_tilt_is_known(self):
+        self.task._level_camera, self.task._look_px = Mock(), 125
+        self.hands.level()
+        self.task._level_camera.assert_called_once_with()
+        self.assertAlmostEqual(10.8, self.hands.pitch(), places=3)
+
+    def test_changing_hands_goes_round_the_team(self):
+        """换到场上这个人的号没有用，不会扫：一下一下轮着按。"""
+        self.task._tap = Mock()
+        for keys in ("1, 2,3", None):
+            self.task.config["切人键"], self.hands.swaps = keys, 0
+            for _ in range(3):
+                self.hands.scan()
+        self.assertEqual([*"231231"], [call.args[0] for call in self.task._tap.call_args_list])
 
     def test_reads_what_can_be_taken_from_top_to_bottom(self):
         self.read(("灌木", 90), ("神秘的蛋？？", 40))
@@ -550,6 +566,23 @@ class RoundTests(unittest.TestCase):
     def test_nests_that_are_covered_are_left_out_with_a_reason(self):
         self.closed.side_effect = lambda ground, nest, *a: "在山洞里" if nest.id == 2 else ""
         self.assertEqual({(1, "蛋·风", ""), (3, "蛋·水", ""), (2, "", "在山洞里")}, set(self.go("蛋·风", "蛋·水")))
+
+    def test_one_with_a_lid_is_flown_to_from_outside_and_left_by_teleport(self):
+        """从旁边进的先飞到那一面外头，不飞到它头上；捡没捡到都不在盖子底下召坐骑，下一程先传送走。"""
+        side = side_way.Side(90., 20., 0., 0., 0., 2.)
+        for got in ("蛋·风", egg_pick.Miss("旁边有东西挡着，进不去")):
+            self.nests, self.flown, self.task._run_summary.eggs = [Nest(1, "随机蛋巢", 1000., 1000., 100., HAS, side=side)], [], []
+            self.task._backfill_relocate = False
+            self.go(*[got] * 3)
+            self.assertAlmostEqual(1000. + 20. / METERS_PER_PIXEL["xysg"], self.flown[0][0], places=3)
+            self.assertTrue(self.task._backfill_relocate)
+
+    def test_shut_from_the_side_is_not_gone_back_to(self):
+        """从旁边进不去的，里头已经退出来再试过一回：一圈捡完不再去，也不算没有蛋。认不出自己在哪的，传送走就好了，照旧再去。"""
+        for miss, times in ((side_way.Shut(side_way.UNSEEN), 1), (egg_pick.Miss("认不出自己在哪"), 3)):
+            self.nests, self.flown, self.task._run_summary.eggs = [Nest(1, "随机蛋巢", 1000., 1000., 100., HAS, side=side_way.Side(90., 20., 0., 0., 0., 2.))], [], []
+            self.assertEqual([(1, "", str(miss))], self.go(*[miss] * 3))
+            self.assertEqual((times, {}), (len(self.flown), self.marks))
 
     def test_says_what_to_do_when_nothing_is_known(self):
         self.nests = []

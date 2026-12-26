@@ -1,6 +1,7 @@
 """设置页的六块：写的都是原来的设置项，不起作用时说为什么；同意过的事收回马上停；更新沿用框架的更新卡；最窄时也放得下。"""
 from datetime import datetime, timedelta, timezone
 import json
+import os
 from pathlib import Path
 import unittest
 from unittest.mock import MagicMock, patch
@@ -597,11 +598,11 @@ class AboutTests(Panels):
         self.card = Fake()
         self.window.about_tab.update_card = self.card
 
-    def answer(self, ok=True, *ways):
+    def answer(self, ok=True, *ways, why="timeout"):
         self.card._busy = False
         self.card.check_progress.hide()
         self.card.versions = [{"version": f"v2.{i}", "kind": "tag", "way": way} for i, way in enumerate(ways)]
-        self.card._versions_loaded.emit((ok, None if ok else "timeout"))
+        self.card._versions_loaded.emit((ok, None if ok else why))
         env.pump()
 
     def test_uses_the_frameworks_update_card(self):
@@ -624,6 +625,26 @@ class AboutTests(Panels):
         self.assertIn("没查成。看看能不能上网，过一会儿再试。", texts_in(body))
         self.assertTrue(body.check.isEnabled())
 
+    def test_opened_without_the_launcher_is_not_the_networks_fault(self):
+        """从图标打开的，查新版的那一半不知道启动器是几版，当场就说不行，根本没去上网。叫他看网络，他修多久都修不好。原话照 pyappify 抄，它改了要先在这里知道。"""
+        import pyappify
+        from pyappify import updates
+        for version in (None, "1.1.0"):
+            with patch.object(pyappify, "pyappify_version", version), patch.object(pyappify, "pyappify_executable", "ok-kibo.exe"), patch.dict(os.environ):
+                os.environ.pop("PYAPPIFY_PYTHON_TEST", None)
+                with self.assertRaises(RuntimeError) as said:
+                    updates.get_version_list()
+            with self.subTest(version):
+                body = self.show("about")
+                self.answer(False, why=str(said.exception))
+                words = " ".join(texts_in(body))
+                self.assertIn("「ok-kibo 启动器」", words)
+                self.assertIn("先退出软件", words)
+                self.assertNotIn("上网", words)
+                self.assertTrue(body.check.isEnabled())
+                self.answer(False)
+                self.assertIn("没查成。看看能不能上网，过一会儿再试。", texts_in(body))
+
     def test_new_version_goes_through_the_shell(self):
         body = self.show("about")
         self.answer(True, 1, 0)
@@ -631,6 +652,37 @@ class AboutTests(Panels):
         body.update_go.clicked.emit()
         press, = self.shell.do.call_args.args                      # 外壳接的是 pressed
         self.assertEqual(("update", "v2.0"), (press.do, press.arg), "正在跑时外壳会拦住")
+
+    def test_opened_from_the_icon_it_says_what_will_happen_first(self):
+        """从图标打开的，换的时候软件自己先没了，停在启动器上：点了第一下只说清楚，不能写「自己重开」。"""
+        from src.kibo import launcher_version
+        body = self.show("about")
+        self.answer(True, 1)
+        pressed = lambda: [(call.args[0].do, call.args[0].arg) for call in self.shell.do.call_args_list]
+        with patch.object(launcher_version, "by_icon", True), patch.object(launcher_version, "_launcher_open", return_value=False) as busy:
+            body.update_go.clicked.emit()
+            self.assertEqual([("ask_update", "v2.0")], pressed())
+            self.assertTrue([one for one in texts_in(body) if "软件会先关掉" in one and "启动应用" in one], "提醒条上可能正摆着别的，这里也要写")
+            body.update_go.clicked.emit()
+            self.assertEqual(("update", "v2.0"), pressed()[-1])
+            self.card.work()
+            self.beat()
+            said = " ".join(texts_in(body))
+            self.assertIn("正在换新版", said)
+            self.assertIn("启动应用", said)
+            self.assertNotIn("自己重开", said)
+            self.card._busy = False
+            self.card._update_finished.emit((True, {}))
+            env.pump()
+            self.assertNotIn("自己重开", " ".join(texts_in(body)))
+            self.answer(True, 1)
+            busy.return_value = True                               # 启动器开着的换不了，只说怎么换，说几遍都一样
+            body._told = ""
+            for _ in range(2):
+                self.shell.do.reset_mock()
+                body.update_go.clicked.emit()
+                self.assertEqual([("ask_update", "v2.0")], pressed())
+                self.assertTrue([one for one in texts_in(body) if "先退出软件" in one])
 
     def test_says_what_the_update_is_doing(self):
         """框架只在它自己那张卡上写进度，新外壳里看不到那张卡。从提醒条上点的更新也要在这里说。"""

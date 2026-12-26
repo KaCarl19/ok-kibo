@@ -687,6 +687,27 @@ class MapTests(unittest.TestCase):
         self.assertEqual(len(logs.output), 1)
         self.assertIn("3000 毫秒", logs.output[0])
 
+    def test_no_picture_is_not_called_a_late_one(self):
+        """游戏最小化时等几秒才报「抓屏失败」，这拍也旧了：照实说没画面，别赖电脑慢，也别还挂着「已定位」。"""
+        service = self._slow_pc()
+        service.status, service.fix = "已定位", object()
+        service.worker.drain = lambda: iter([("frame", (service.generation, None, "抓屏失败", 4000., .2, None, service.clock() - 4, True))])
+        with self.assertNoLogs("src.kibo.map_service", "WARNING"):
+            service.poll()
+        self.assertEqual((service.status, service.fix), ("抓屏失败", None))
+        self.assertNotIn("来得太晚", service.locator_facts())
+
+    def test_any_beat_from_this_locator_counts(self):
+        """界面停久了，收的头一批里可能只有路过的点，画面还排在后面。"""
+        service = self._slow_pc()
+        service._framed, service.frame_at = True, time.time() - 11
+        service._beat_at = time.time() - 9.9
+        point = ("sweep_fix", (service.generation, None, None, time.perf_counter()))
+        service.worker.drain = lambda: iter([point])
+        with patch.object(service, "_notify"):
+            service.poll()
+        self.assertGreater(service._beat_at, time.time() - 1)
+
     def test_a_frozen_window_does_not_blame_the_locator(self):
         """界面自己停了十几秒，队里排着的画面还没来得及收，不能当成定位线程卡住。"""
         service = self._slow_pc()

@@ -636,6 +636,20 @@ class LauncherTests(unittest.TestCase):
                     sleep=lambda s: clock.__setitem__(0, clock[0] + s))
         self.assertAlmostEqual(600, clock[0], delta=20)
 
+    def test_gives_up_on_an_unclear_title_page_after_twenty_seconds(self):
+        from src.kibo import game_launcher
+        from src.kibo.game_launcher import LaunchPaused
+        clock = [0.]
+        manager, agent, click = Mock(), Mock(), Mock()
+        agent.call.side_effect = lambda cmd, **_: dict(exists=True, session=29, foreground=True, hwnd=5)
+        agent.frame.return_value = SimpleNamespace(shape=(1080, 1920, 3))
+        with patch.object(game_launcher.time, "monotonic", lambda: clock[0]), patch.object(game_launcher, "save_shot"), \
+                self.assertRaisesRegex(LaunchPaused, "需要人工确认标题画面"):
+            prepare(manager, 29, Mock(), lambda frame: ("需要人工确认标题画面", None), click, bound_agent=agent,
+                    sleep=lambda s: clock.__setitem__(0, clock[0] + s))
+        self.assertAlmostEqual(20, clock[0], delta=3)
+        click.assert_not_called()
+
     def test_title_still_fading_in_is_retried_instead_of_stopping(self):
         # 2026-12-21 实测：标题页淡入时文字一帧一个样。第一帧认出「开始旅程」，复核帧没认全，
         # 原来直接停在「标题入口未确认」。复核不一致只是这一轮不点，下一轮重新来。
@@ -657,10 +671,12 @@ class LauncherTests(unittest.TestCase):
         with self.assertRaisesRegex(LaunchPaused, "氪金"):
             self.run_title([paid, paid, paid, title, title, world])
         self.run_title([paid, paid, title, title, world]).assert_called_once()
-        # 首帧一时没认全也先等两轮；连续三轮都这样才停下。
-        self.run_title([unclear, unclear, title, title, world]).assert_called_once()
-        with self.assertRaisesRegex(LaunchPaused, "需要人工确认标题画面"):
-            self.run_title([unclear, unclear, unclear, title, title, world])
+        # 标题页上有字说不准：背景在动，过一会儿多半就好（2026-12-26 连着三眼没认准就停了）。连着二十秒都这样才停下。
+        self.run_title([unclear] * 6 + [title, title, world]).assert_called_once()
+        popup = ("需要人工确认弹窗", None)                                     # 中间有一眼认成弹窗的，不算；连着三眼都是才停
+        self.run_title([unclear, unclear, popup, unclear, popup, popup, title, title, world]).assert_called_once()
+        with self.assertRaisesRegex(LaunchPaused, "弹窗"):
+            self.run_title([unclear, unclear, popup, popup, popup, title, title, world])
         # 复核帧出现登录、弹窗、付费的都不点，回去连着看三眼都是才停（登录是等）；只有那一眼的，当是画面切换。
         for review in (("需要手动登录", None), ("需要人工确认弹窗", None)):
             self.run_title([title, review, title, title, world]).assert_called_once()

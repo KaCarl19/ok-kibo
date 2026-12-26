@@ -1,4 +1,6 @@
 """用自己的桌面、开跑时停在标题页：替他点一次「开始旅程」。认不准的、要他自己处理的，一下都不点。"""
+import math
+import time
 import types
 import unittest
 from unittest import mock
@@ -9,6 +11,7 @@ from src.kibo import kicked
 from src.kibo.game_launcher import ENTER
 from src.tasks import KiboRouteTask as module
 from src.tasks.KiboRouteTask import Covered, KiboRouteTask
+from tests.test_ui_state import Film
 
 
 def words(*rows):
@@ -27,6 +30,10 @@ BAG = words(("背包", .05, .04))
 UNREAD = words(*FOOT)                       # 是标题页，按钮上发光的字没读到
 CARD = words(("请手动登录", .5, .5), ("密码", .5, .6))
 LOADING, WORLD = words(("正在加载", .5, .9)), "大世界"
+BLACK, GONE = [], "窗口没了"
+CHECK = words(*FOOT, ("正在检查更新...", .5, .82))        # 进标题页以前自己会走完的检查，页脚已经在了
+UPDATE = words(("发现新版本", .5, .4), ("立即更新", .5, .6))
+ASKED = words(("提示", .5, .3), ("网络异常，是否重试", .5, .5), ("确认", .6, .7), ("取消", .4, .7))
 
 
 class TitleTests(unittest.TestCase):
@@ -54,16 +61,16 @@ class TitleTests(unittest.TestCase):
         def covering(window, x, y):
             self.asked += 1
             if self.asked <= over:
-                here[0] = False
+                here[0] = here[0] and self.asked < 2            # 第二眼起，他正点着那个小窗
                 return "QQ.exe"
             return ""
         shown, here, self.asked, self.looks = [], [front], 0, looks
         window = types.SimpleNamespace(is_foreground=lambda: here[0], bring_to_front=lambda: here.__setitem__(0, front))
-        task._executor = types.SimpleNamespace(device_manager=types.SimpleNamespace(hwnd_window=window))
+        task._executor = types.SimpleNamespace(device_manager=types.SimpleNamespace(hwnd_window=window), next_frame=lambda time_out=6: next_frame())
         vars(task).update(config=config or {}, _game_lang=None, next_frame=next_frame, click=click, sleep=lambda seconds: None, log_info=mock.Mock(), info_set=mock.Mock(),
                           ocr=lambda frame: [] if shown[-1] == WORLD else shown[-1], _world_hud=lambda frame: shown[-1] == WORLD)
         with mock.patch.object(module.account, "entered") as self.met, mock.patch.object(kicked, "entered") as self.entered, \
-                mock.patch("src.kibo.pc_look.covering", covering):
+                mock.patch("src.kibo.pc_look.covering", covering), mock.patch("src.kibo.pc_look.in_front", return_value="QQ.exe"):
             return task._leave_title(), self.clicks, task
 
     def test_clicks_once_and_waits_for_the_world(self):
@@ -124,6 +131,319 @@ class TitleTests(unittest.TestCase):
         import inspect
         source = inspect.getsource(KiboRouteTask._run_route)
         self.assertLess(source.index("_leave_title("), source.index("_meet_account("))
+
+
+class LoadingTests(unittest.TestCase):
+    """刚点完启动器的「启动游戏」就点了开始：等到标题页再替他进去。时间是假的，照画面和等的动作往前走。"""
+
+    def run_it(self, *before, after=(WORLD,), away=(), still=(), last=None, config=None, cover=()):
+        """before：[(到第几秒为止, 看到什么)]，最后一样一直在。away：[(从第几秒, 到第几秒)] 他在别的窗口里。
+        cover：[(从第几秒, 到第几秒, 哪个程序)] 盖着「开始旅程」。他切走的时候，最前面的是浏览器。
+        still：[(从第几秒, 到第几秒)] 画面一动不动，没有新的一张。last：上一回开着游戏时，框架手里留下的最后一张是什么。"""
+        self.now, self.clicks, self.raised, self.asked, self.beats = 0., [], [], 0, [0.]
+        blank = np.zeros((1080, 1920, 3), np.uint8)
+        pictures, old = {}, blank[:]
+        pictures[id(old)] = old, last
+        task, raised = KiboRouteTask.__new__(KiboRouteTask), []
+
+        def seen():
+            rows = [(math.inf, one) for one in after] if self.clicks else before
+            return next((what for until, what in rows if self.now < until), rows[-1][1])
+
+        def front():
+            return bool(seen() != GONE and (raised or not any(a <= self.now < b for a, b in away)))
+
+        def grab(time_out=6):
+            """照框架的样子：没有新画面，截图自己等上四秒；见游戏不在最前面就一直睡，说好的几秒不算数。"""
+            self.assertTrue(front(), "他在别的窗口里，框架要不到画面")
+            self.asked += 1
+            until = self.now + time_out
+            while True:
+                if not any(a <= self.now < b for a, b in still):
+                    self.now += .3
+                    frame = blank[:]
+                    pictures[id(frame)] = frame, seen()
+                    executor._last_frame, executor._last_frame_time = frame, time.time()
+                    return frame
+                self.now += 4
+                if self.now >= until:
+                    return None
+                while not front():
+                    sleep(.1)
+
+        def shown(frame):
+            return pictures[id(frame)][1]
+
+        def hud(frame):
+            self.now += .1
+            return shown(frame) == WORLD
+
+        def ocr(frame):
+            self.assertTrue(front(), "窗口最小化了，软件停着，一认字就睡在里面")
+            self.now += .4
+            return [] if shown(frame) in (WORLD, GONE) else shown(frame)
+
+        def next_frame():                            # 点过以后：不在最前面的，先等他回来
+            while task._took_over and not front():
+                sleep(.1)
+            return grab()
+
+        def sleep(seconds):
+            self.now += seconds
+            if self.now > 900:
+                raise AssertionError("一直等下去了")
+            if self.now > 1:                     # 只有刚点开始那一下叫过的才算
+                raised.clear()
+
+        def bring():
+            self.raised.append(self.now)
+            raised.append(1)
+
+        class Window:
+            exists = property(lambda _: seen() != GONE)
+            is_foreground = staticmethod(front)
+            bring_to_front = staticmethod(bring)
+        executor = task._executor = types.SimpleNamespace(device_manager=types.SimpleNamespace(hwnd_window=Window()), next_frame=grab,
+                                                          _last_frame=None if last is None else old, _last_frame_time=time.time() - 600)
+        vars(task).update(config=config or {}, _game_lang=None, next_frame=next_frame, sleep=sleep, log_info=mock.Mock(), info_set=mock.Mock(), _child=None,
+                          click=lambda x, y, **_: self.clicks.append(round(self.now)), ocr=ocr, _world_hud=hud,
+                          _stall=mock.Mock(beat=mock.Mock(side_effect=lambda: self.beats.append(self.now))))
+        self.task = task
+        with mock.patch.object(module.account, "entered"), mock.patch.object(kicked, "entered"), mock.patch("src.kibo.pc_look.in_front", lambda: "chrome.exe"), \
+                mock.patch("src.kibo.pc_look.covering", lambda *_: next((name for a, b, name in cover if a <= self.now < b), "")), \
+                mock.patch.object(module.time, "monotonic", lambda: self.now), mock.patch.object(module.time, "sleep", sleep), \
+                mock.patch("src.kibo.map_service._seen", (None, 0., 0.)):
+            return task._leave_title()
+
+    def told(self):
+        """弹出来的那几句。"""
+        return [call.args[0] for call in self.task.log_info.call_args_list if call.kwargs.get("notify")]
+
+    def left(self):
+        """他切走时写进日志的那几句，首页照它认。"""
+        return [call.args[0] for call in self.task.log_info.call_args_list if call.args[0].startswith("游戏不在前台：")]
+
+    def test_waits_for_the_title_and_goes_in(self):
+        self.assertTrue(self.run_it((10, BLACK), (50, LOADING), (58, CHECK), (999, TITLE)))
+        self.assertEqual(1, len(self.clicks))
+        self.assertLess(self.clicks[0], 63)
+        self.assertGreater(self.task._stall.beat.call_count, 20)          # 看门狗三分钟没听到动静就停
+
+    def test_already_in_the_world_says_nothing_about_loading(self):
+        """技能栏头两眼没认出来，照整屏认是大世界。"""
+        import tests.test_pages as pages
+        walk = words(*((one[0], one[1], one[2]) for one in pages.WALK))
+        with mock.patch("bsm.calibrate.detect_minimap", return_value=object()):
+            self.assertTrue(self.run_it((999, walk)))
+        self.assertEqual([], self.told())
+        self.assertLess(self.now, 4)
+
+    def test_he_went_in_by_himself(self):
+        self.assertTrue(self.run_it((60, LOADING), (999, WORLD)))
+        self.assertEqual([], self.clicks)
+        self.assertLess(self.now, 70)
+
+    def test_never_pulls_the_window_back_while_it_waits(self):
+        """加载的时候他切去做别的：不拽，不要画面，说一声；他回来了接着进。"""
+        self.assertTrue(self.run_it((40, LOADING), (999, TITLE), away=((20, 90),)))
+        self.assertEqual([], self.raised)
+        self.assertEqual(1, len(self.clicks))
+        self.assertGreater(self.clicks[0], 90)
+        self.assertEqual((1, []), (len(self.left()), [one for one in self.told() if "切" in one]), "首页会换成「切到游戏」，满一分钟再弹，不另外弹")
+
+    def test_he_leaves_while_the_picture_stands_still(self):
+        """黑屏、读条卡住，几秒没有新画面，就在取这一张的时候他切走了：一样当场说一声、继续报平安，不能睡在框架里。"""
+        self.assertTrue(self.run_it((100, BLACK), (999, TITLE), still=((8, 95),), away=((12, 260),)))
+        self.assertEqual(([], 1), (self.raised, len(self.clicks)))
+        self.assertGreater(self.clicks[0], 260)
+        self.assertEqual(1, len(self.left()))
+        self.assertLess(max(b - a for a, b in zip(self.beats, self.beats[1:])), 15)          # 看门狗三分钟没听到动静就停
+
+    def test_the_game_dies_while_the_picture_stands_still(self):
+        self.assertFalse(self.run_it((20, LOADING), (999, GONE), still=((17, 999),)))
+        self.assertLess(self.now, 60)
+        self.assertIn("没有找到游戏窗口", self.task.info_set.call_args.args[1])
+
+    def test_he_may_leave_at_any_moment(self):
+        """拿到画面以后、认字以前切走、最小化的，也不能去认字。"""
+        for n in range(8, 16):
+            with self.subTest(n):
+                self.assertTrue(self.run_it((40, LOADING), (999, TITLE), away=((20 + n / 10, 50),)))
+                self.assertEqual(([], 1), (self.raised, len(self.clicks)))
+
+    def test_only_the_first_moment_may_raise_it(self):
+        self.assertTrue(self.run_it((40, LOADING), (999, TITLE), away=((0, 5), (20, 30))))
+        self.assertEqual([0.], self.raised)
+
+    def test_the_take_over_does_not_pull_it_back_either(self):
+        self.run_it((40, LOADING), (999, TITLE))
+        task, waited = self.task, []
+        task._executor.device_manager.hwnd_window = types.SimpleNamespace(is_foreground=lambda: bool(waited), bring_to_front=lambda: self.fail("把窗口拽回来了"))
+        vars(task).update(_wheel_requested=lambda: False, _wait_front=lambda: waited.append(task._took_over), _run_summary=None, next_frame=lambda: None,
+                          _route_screen_warning=lambda frame: None, _world_hud=lambda frame: True)
+        with mock.patch.object(KiboRouteTask, "_wait_front", lambda self: waited.append(self._took_over)), mock.patch.object(kicked, "entered"), \
+                mock.patch.object(module, "_check_route_active"), mock.patch.object(KiboRouteTask, "_tested_screen"):
+            task._take_over()
+        self.assertEqual([True], waited)
+
+    def test_a_browser_he_switched_to_is_not_in_the_way(self):
+        """认准的那一下里他切到了浏览器，浏览器又正好盖着按钮：是他走开了，不是窗口挡路。不催他挪开，等他回来。"""
+        for n in range(24, 31):
+            away = 41 + n / 10, 100
+            with self.subTest(away):
+                self.assertTrue(self.run_it((40, LOADING), (999, TITLE), away=(away,), cover=((*away, "chrome.exe"),)))
+                self.assertEqual(([], []), (self.raised, [one for one in self.told() if "盖住" in one]))
+                self.assertGreaterEqual(self.clicks[0], 100 if self.left() else 41)
+
+    def test_he_leaves_while_a_small_window_is_in_the_way(self):
+        """小窗盖着按钮，正等它让开，他切去了别的程序：小窗没了也不把游戏拽到他正用的窗口上面。"""
+        self.assertTrue(self.run_it((40, LOADING), (999, TITLE), away=((46, 100),), cover=((40, 50, "QQ.exe"),)))
+        self.assertEqual([], self.raised)
+        self.assertGreater(self.clicks[0], 100)
+
+    def test_what_is_his_to_do_is_handed_back(self):
+        """登录、更新、弹窗、付费：连着三眼才算，一下都不点，不等满五分钟。"""
+        for name, what in dict(登录=CARD, 更新=UPDATE, 弹窗=ASKED, 付费=PAID, 日服=JAPAN, 被顶下线=KICKED, 重新连接=AGAIN).items():
+            with self.subTest(name):
+                self.assertTrue(self.run_it((20, LOADING), (999, what)))
+                self.assertEqual([], self.clicks)
+                self.assertTrue(22 < self.now < 32, self.now)
+
+    def test_one_odd_look_is_not_enough(self):
+        self.assertTrue(self.run_it((20, LOADING), (22, ASKED), (40, LOADING), (999, TITLE)))
+        self.assertEqual(1, len(self.clicks))
+
+    def test_five_minutes_is_the_end(self):
+        self.assertFalse(self.run_it((999, LOADING)))
+        self.assertEqual([], self.clicks)
+        self.assertTrue(295 < self.now < 310, self.now)
+        self.assertIn("加载画面", self.task.info_set.call_args.args[1])
+
+    def test_he_never_came_back(self):
+        self.assertFalse(self.run_it((999, LOADING), away=((20, 999),)))
+        self.assertIn("你切到别的窗口去了", self.task.info_set.call_args.args[1])
+
+    def test_the_game_was_closed(self):
+        self.assertFalse(self.run_it((20, LOADING), (999, GONE)))
+        self.assertLess(self.now, 60)
+        self.assertIn("没有找到游戏窗口", self.task.info_set.call_args.args[1])
+
+    def test_the_window_may_be_made_anew(self):
+        """加载时游戏自己换一次窗口，不是关掉了。"""
+        self.assertTrue(self.run_it((10, BLACK), (15, GONE), (999, TITLE)))
+        self.assertEqual(1, len(self.clicks))
+
+    def test_a_picture_of_the_wrong_shape_does_not_wait(self):
+        """比例不对的，在大世界里也认不出来，看着像一直在加载。"""
+        with mock.patch.object(KiboRouteTask, "_tested_screen", lambda task, frame: KiboRouteTask._pause_here(task, "长宽比例不对")), \
+                mock.patch.object(module, "_check_route_active"):
+            self.assertFalse(self.run_it((999, BLACK)))
+        self.assertLess(self.now, 8)
+        self.assertEqual("长宽比例不对", self.task.info_set.call_args.args[1])
+
+    def test_a_picture_from_the_last_game_does_not_count(self):
+        """上一趟跑过图，游戏关了重开，软件没关：手里那张还是上次的大世界、标题页，新游戏正黑着屏，一张都还没给。"""
+        for name, last in dict(大世界=WORLD, 标题页=TITLE, 背包=BAG).items():
+            with self.subTest(name):
+                self.assertTrue(self.run_it((25, BLACK), (40, LOADING), (999, TITLE), still=((0, 24),), last=last))
+                self.assertEqual(1, len(self.clicks))
+                self.assertGreater(self.clicks[0], 40)
+
+    def test_two_looks_at_one_picture_are_one_look(self):
+        """标题页闪了一下又去加载，这期间没有新画面：同一张看两遍，位置当然没动，不能当成认准了。"""
+        self.assertTrue(self.run_it((1, TITLE), (40, LOADING), (999, TITLE), still=((1, 30),)))
+        self.assertEqual(1, len(self.clicks))
+        self.assertGreater(self.clicks[0], 40)
+
+    def test_never_a_single_picture(self):
+        """一直截不到画面的，不陪着等五分钟：往下走，由 _take_over 说。"""
+        self.assertTrue(self.run_it((999, BLACK), still=((0, 999),)))
+        self.assertEqual([], self.clicks)
+        self.assertTrue(28 < self.now < 60, self.now)
+
+    def test_not_a_single_click_when_he_said_no(self):
+        self.assertTrue(self.run_it((20, LOADING), (999, TITLE), config={ENTER: False}))
+        self.assertEqual(([], 0), (self.clicks, self.asked))
+
+    def test_a_page_in_the_game_does_not_wait(self):
+        self.assertTrue(self.run_it((999, BAG)))
+        self.assertLess(self.now, 8)
+
+
+class HomePageTests(Film):
+    """等加载的时候他切走了，首页写什么。话用任务真写的那几句。"""
+
+    def setUp(self):
+        super().setUp()
+        self.loading = LoadingTests()
+        self.assertFalse(self.loading.run_it((999, LOADING), away=((20, 999),)))
+        self.gone, = self.loading.left()
+        self.sorry = self.loading.task.info_set.call_args.args[1]
+        self.wait()
+
+    def wait(self, **more):
+        self.start(back=False, here=None, region=None, **more)
+        self.next(15, log="游戏还在加载，软件等它到标题页，再替你点「开始旅程」。请让游戏留在最前面")
+
+    def gives_up(self):
+        return self.finish(prepare=self.sorry, log=f"游戏准备暂停：{self.sorry}")
+
+    def finish(self, **more):
+        self.next(.5, enabled=False, running=False, paused=False, whose="", **more)
+        return self.next(.5)
+
+    def test_he_can_go_back_from_there(self):
+        self.assertEqual("boot", self.view.id)
+        self.next(1, log=self.gone, front=False)
+        got = self.next(4)
+        self.assertEqual(("away", "stop_all", "go_game"), (got.id, got.main.do, got.second.do))
+        self.assertIn("最多等 5 分钟", got.line)
+        self.assertNotIn("3 分钟", f"{got.line}{got.small}{got.notify}")
+        self.tracker.turned = False
+        got = self.next(60)
+        self.assertTrue(self.tracker.turned, "满一分钟弹一次")
+        self.assertIn("5 分钟", got.notify)
+        self.assertNotIn("再过 2 分钟", got.notify)
+        self.assertEqual("boot", self.next(1, log="切回来了，接着等游戏加载", front=True).id)
+
+    def test_he_never_came_back(self):
+        """满 5 分钟停下的，是他没回来，不是被别的窗口挡住了。过一会儿也不收：他人不在，回来才看得到。"""
+        self.next(1, log=self.gone, front=False)
+        self.next(270)
+        self.tracker.turned = False
+        got = self.gives_up()
+        self.assertEqual(("stopped", "left", "start_run", "go_game"), (got.id, self.facts.ending, got.main.do, got.second.do))
+        self.assertIn("5 分钟", got.title)
+        self.assertNotIn("3 分钟", got.title + got.line)
+        self.assertNotIn("挡", got.title + got.line)
+        self.assertTrue(self.tracker.turned and got.notify)
+        self.assertEqual("stopped", self.next(600).id)
+
+    def test_what_he_was_going_to_do_is_what_the_button_does(self):
+        for route, do in (("hunt", "hunt_again"), ("goto", "go_again"), ("eggs", "fetch_eggs")):
+            with self.subTest(route):
+                self.next(1, front=True)
+                self.tracker.dismiss()
+                self.next(stopped_at=self.raw.clock + .1)
+                self.finish()
+                self.wait(route=route, stopped_at=None)
+                self.next(1, log=self.gone, front=False)
+                self.assertEqual("away", self.next(5).id)
+                got = self.gives_up()
+                self.assertEqual(("stopped", do), (got.id, got.main.do))
+
+    def test_minimised_while_it_loads(self):
+        """最小化的也只等 5 分钟，不是 30 分钟。过十几秒日志换成「停在原地等」那一句，写的还是这个。"""
+        out = dict(paused=True, whose="frame", front=False)
+        for more in ({}, dict(log=self.gone), dict(log=module.standing.HEAD + module.standing.WHY["window"])):
+            got = self.next(8, **out, **more)
+            self.assertEqual(("pause", "stop_all", "go_game"), (got.id, got.main.do, got.second.do))
+            self.assertIn("5 分钟", got.small)
+            self.assertNotIn("30 分钟", got.small)
+        self.assertEqual("left", (self.gives_up(), self.facts.ending)[1])
+        self.setUp()
+        self.fly(1, 5)
+        self.assertIn("30 分钟", self.next(1, **out, log="视觉测高 20").small, "跑着的时候最小化，还是老样子")
 
 
 if __name__ == "__main__":

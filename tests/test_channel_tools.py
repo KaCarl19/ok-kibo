@@ -757,7 +757,7 @@ class LiveToolTests(Room):
             for name in ("get_state", "recent_events"):
                 got = self.ask(name, desk=desk)
                 self.assertEqual((False, "no_live"), (got.ok, got.status))
-                self.assertIn("大地图", got.text)
+                self.assertIn("「地图」页", got.text)
 
     def test_the_page_is_read_only_when_somebody_asks(self):
         """认一遍字要一秒左右：每秒自己看的那一眼不认，人在大世界、任务正用着画面的也不认。"""

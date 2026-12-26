@@ -13,7 +13,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import numpy as np
 from PySide6.QtWidgets import QApplication, QWidget
 
-from src.kibo import account
+from src.kibo import account, swept
 from src.kibo.kibo_marks import KiboMarks
 from src.kibo.records import RecordBook
 from src.kibo.sweep_store import SweepStore
@@ -160,6 +160,28 @@ class WatchTest(UiCase):
         self.assertFalse(self.eye.working())
         self.window.route.enabled = True
         self.assertTrue(self.eye.working())
+        self.window.route.enabled = False
+        self.addCleanup(swept.set_live, None)
+        for hand, working in ((True, False), (False, True)):  # 开着「帮我盯着」自己玩，也有一本账在记，那不是在跑图
+            swept.set_live(swept.Tracker("20261222_142800", hand=hand))
+            self.assertIs(working, self.eye.working())
+
+    def test_switching_while_it_watches_him_play(self):
+        """开着「帮我盯着」自己玩，中途退出去换了个号：照样认得出、换得过去，看过的地方各归各的。"""
+        self.watch()
+        self.settle(BIG)
+        turned, tracker = [], swept.Tracker("20261222_142800", hand=True)
+        self.book.join(lambda: turned.append("换"), lambda: turned.append(("存", self.book.now)))
+        self.addCleanup(swept.set_live, None)
+        swept.set_live(tracker)
+        old, keeper = self.book.now, self.eye.keeper
+        self.window.write(SMALL)
+        later = keeper.clock() + account.AWAY_S + 1             # 人不在大世界里，过了好一会儿
+        with mock.patch.object(keeper, "clock", lambda: later):
+            for _ in range(account.NEW + 2):
+                keeper.tick(False, self.eye.working())
+        self.assertEqual((True, self.book.id_of(SMALL)), (keeper.sure, self.book.now))
+        self.assertEqual([("存", old), "换"], turned)
 
     def test_an_errand_for_the_wrong_account_is_stopped(self):
         self.watch()

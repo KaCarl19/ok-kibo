@@ -138,8 +138,50 @@ class RealTitleScreenTests(unittest.TestCase):
                 state, target = launch.decision(title(TITLE_FRAME_B, (name, .96, .6, 30, 30, .9)), False)
                 self.assertEqual((state, getattr(target, "name", None)), ("点击", "开始旅程"))
 
+    # 2026-12-26 18:05（北京）标题页连着三眼没认准，停在「需要人工确认标题画面」；随后盯着同一页看了 39 眼，5 眼是这样。(字, 横, 竖, 宽, 高)
+    MISREAD = ((("中", .9596, .4431, 46, 39), ("3498.3601349835950337", .2260, .0815, 216, 14)),
+               (("国新出审〔2023〕1787号著作权登记号：2023SR0534580出版物号：ISBN978-7-498-12746-4", .5208, .9394, 784, 27),),
+               (("ResVer:2868078.36013498.36013498,36013498.35950337", .1547, .0806, 494, 20),),
+               (("中", .9604, .4431, 36, 31), ("G", .9604, .6620, 36, 36)))
+
+    def test_the_fixed_things_on_the_title_page_may_be_misread(self):
+        for scale in (1., 4 / 3, 2 / 3):
+            for rows in self.MISREAD:
+                size = tuple(round(n * scale) for n in TITLE_SIZE)
+                seen = [box(name, x, y, wide * scale, high * scale, .9, size) for name, x, y, wide, high, *_ in (*TITLE_FRAME_B, *rows)]
+                with self.subTest(scale=scale, rows=[row[0][:6] for row in rows]):
+                    state, target = launch.decision(seen, False, size=size[::-1])
+                    self.assertEqual((state, getattr(target, "name", None)), ("点击", "开始旅程"))
+
+    def test_the_entry_button_cut_in_two_is_still_the_entry_button(self):
+        rows = [row for row in TITLE_FRAME_B if row[0].strip("·") != "开始旅程"]
+        state, target = launch.decision(title(rows, ("开始", .4807, .8181, 70, 27, 1.)), False)
+        self.assertEqual((state, getattr(target, "name", None)), ("点击", "开始旅程"))
+
+    def test_the_same_words_elsewhere_still_stop(self):
+        """只有那几个固定的地方放过，画面中间冒出来的照旧不点。"""
+        for name, x, y, wide, high in (("中", .6, .55, 46, 39), ("3498.3601349835950337", .5, .5, 216, 14), ("开始", .5, .5, 70, 27),
+                                       ("新活动ISBN", .5, .5, 200, 30), ("中", .9596, .4431, 200, 90), ("新角色", .9596, .4431, 46, 39)):
+            with self.subTest(name=name, at=(x, y)):
+                state, target = launch.decision(title(TITLE_FRAME_B, (name, x, y, wide, high, .99)), False)
+                self.assertEqual((state, target), ("需要人工确认标题画面", None))
+
+    def test_a_panel_over_the_entry_button_is_never_clicked_through(self):
+        """弹框盖住了「开始旅程」，只剩版本号和版权行：不许照页脚猜的位置去点。"""
+        rows = [row for row in TITLE_FRAME_B if row[0].startswith(("AppVer", "游戏著作权人"))]
+        self.assertEqual(2, len(rows))
+        state, target = launch.decision(title(rows, ("选择服务器", .5, .5, 160, 40, .99)), False)
+        self.assertEqual((state, target), ("需要人工确认标题画面", None))
+        self.assertEqual("点击", launch.decision(title(rows), False)[0])                 # 没有弹框的，照旧点猜的位置
+
+    def test_dialog_words_by_the_icons_still_stop(self):
+        for name in ("确定", "登录", "购买", "更新", "×", "是", "OK", "关闭", "跳过"):
+            state, target = launch.decision(title(TITLE_FRAME_B, (name, .9596, .5, 40, 30, .99)), False)
+            self.assertNotEqual("点击", state, name)
+            self.assertIsNone(target)
+
     def test_too_many_fragments_stop(self):
-        extra = tuple((name, .96, .3 + i * .05, 30, 30, .9) for i, name in enumerate("甲乙丙丁戊己庚"))
+        extra = tuple((name, .6, .3 + i * .05, 30, 30, .9) for i, name in enumerate("甲乙丙丁戊己庚"))
         state, target = launch.decision(title(TITLE_FRAME_B, *extra), False)
         self.assertEqual((state, target), ("需要人工确认标题画面", None))
 

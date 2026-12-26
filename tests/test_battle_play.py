@@ -3742,6 +3742,24 @@ class UnprovokedTests(unittest.TestCase):
                 self.assertFalse(one.empty)
             self.assertLess(field.t, 14., wrong)
 
+    def test_finding_out_late_that_it_walked_away_is_not_being_stuck(self):
+        """走着走着才知道走反了：掉头，不是让石头卡住了（横着挪），也不是「到了」。一直不知道朝哪边、可越走越远的，也掉头。"""
+        for late in (2.6, 99.):
+            field, rows = self.anyone(((0, 26), "嘟噜"), yaw=170.), []
+            field.LOCK_M = field.TAG_M = 8.
+            true, known = self.post(field, (0., 24.)), {}
+
+            def goal():
+                if known.setdefault("walk", field.t if field.at != (0., 0.) else None) is None:
+                    del known["walk"]
+                return true()[0], true()[1] if "walk" in known and field.t - known["walk"] >= late else None
+            one, port = field.play(run=False, count=1, goals=(goal,), diary=SimpleNamespace(row=lambda **row: rows.append(row), picture=lambda *_: None, clip=lambda *_: None, folder=None, close=lambda: None))
+            self.upto(one, 12.)
+            with self.subTest(late=late):
+                self.assertEqual([], [row for row in rows if "stuck" in row])
+                self.assertFalse([row for row in rows if "arrived" in row and row["arrived"] > 5.])
+                self.assertGreater(field.at[1], 10.)
+
     def test_does_not_go_after_another_group(self):
         """16:35 那趟第 1 场，锁定跳到河边别的群那只身上，人一路追过去，离站位二十五米；打倒的那只还算进了这一群的只数。离站位超过十五米的，解开，不追；站位跟前的别种照打。
         已经在跟前的照打，记进总数，可不抵这一群的只数。"""

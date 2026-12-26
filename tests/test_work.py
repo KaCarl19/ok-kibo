@@ -178,6 +178,17 @@ class DriveTests(unittest.TestCase):
         for need in went[::2]:
             self.assertLessEqual({*s.WORLD, "battle", "boss_battle"}, set(need))       # 正在打的不用先跑开
 
+    def test_the_name_of_the_map_may_be_covered(self):
+        """图名被首领的头像压住的，问定位人在不在这张图上，和打群落一样。刚关掉大地图认不出，等一会儿；人在别的图上、定位没开着的，不当成是。"""
+        from src.kibo.map_service import MapService
+        nowhere, here, there = (SimpleNamespace(fix=fix, region=region) for fix, region in ((False, None), (True, "xysg"), (True, "fls")))
+        for seen, stands in (([here], True), ([nowhere, nowhere, here], True), ([there], False), ([nowhere] * 9, False), (None, False)):
+            for ask in (lambda: work.difficulty_set(FakeHands(), 4, "新芽山谷"), lambda: work.difficulty_read(FakeHands(), "xysg")):
+                service = seen and SimpleNamespace(state=Mock(side_effect=seen))
+                with patch.object(MapService, "running", return_value=service), patch.object(work, "go"), patch.object(work, "drive", return_value=tier.Done(False)) as drive:
+                    ask()
+                self.assertIs(stands, drive.call_args.args[1].standing, seen)
+
     def level(self, *chased, flees=()):
         """换一次等级。chased：每一回是不是因为战斗没换成；flees：每一次飞开成没成。返回 (回话, 试了几回)。"""
         tried, flees = [], list(flees)

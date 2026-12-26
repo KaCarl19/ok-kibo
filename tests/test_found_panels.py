@@ -172,6 +172,8 @@ class Disk(Plain):
                 for k in range(3):
                     (run / "frames" / f"{k}.jpg").write_bytes(b"x" * (1000 + i))
                 (run / "evidence.PNG").write_bytes(b"y" * 500)
+                (run / "probe_0001_burst").mkdir()
+                (run / "probe_0001_burst" / "0000.jpg").write_bytes(b"p" * 70)
         (root / "20261211_101010" / "keep.txt").write_text("", "utf-8")
         (root / "我的备份" / "frames").mkdir(parents=True)
         (root / "我的备份" / "frames" / "a.jpg").write_bytes(b"z")
@@ -190,7 +192,7 @@ class Disk(Plain):
         count, freed = prune(root)
         gone = was.keys() - pictures().keys()
         self.assertEqual({name for name, _size in before.old}, {name.partition("/")[0] for name in gone})
-        self.assertEqual((sum(size for _name, size in before.old), 8), (freed, count))
+        self.assertEqual((sum(size for _name, size in before.old), 10), (freed, count))
         self.assertTrue(all((root / f"202612{10 + i}_101010" / name).is_file() for i in range(9) for name in ("log.jsonl", "summary.md", "coverage.json")))
         after = disk_use(root)
         self.assertEqual((5, 1, ()), (after.runs, after.kept, after.old))
@@ -620,6 +622,15 @@ class Browsing(Page):
         self.shell.do(SimpleNamespace(do="caught_find", arg="没有这一只"))
         self.assertEqual(before, self.store.version)
 
+    def test_caught_is_written_even_if_it_was_only_glimpsed(self):
+        """只看准过一眼、长期记录里还没有的，他点了「抓到了」：它不会再被看到第二眼，这时候就补上，不然过了凌晨 4 点就没了。去了没有的不补。"""
+        from src.kibo.records import RecordBook
+        self.seen_today("k1", precise_hits=1)
+        self.seen_today("k2", x=6000., precise_hits=1)
+        self.shell.do(SimpleNamespace(do="away_find", arg="k2"))
+        self.shell.do(SimpleNamespace(do="caught_find", arg="k1"))
+        self.wait(lambda: [(one.mark_id, one.over) for one in RecordBook().all()] == [("k1", "caught")])
+
     def test_brought_back_is_kept_for_good(self):
         """软件认定看错、他说亲眼见过的：以前只在今天的标记里，长期记录从来没有。找回来就补上一条，过了凌晨 4 点还在。从哪里找回来的都一样。"""
         from src.kibo.records import RecordBook
@@ -908,6 +919,33 @@ class Cleaning(Page):
         self.assertIsNone(self.shell._clean_answer())
         self.finish_a_run()
         self.assertEqual(6, len(self.pictures()))
+
+    def ask_ages_ago(self, asked):
+        """没答就关了软件，再打开：那句话没了，只剩存下来的那一笔。"""
+        self.shell.notes.pop("clean", None)
+        self.shell.prefs.put(seen={**self.shell._seen(), "clean_ask": asked})
+        self.finish_a_run()
+
+    def test_unanswered_is_asked_again_later(self):
+        self.runs(7)
+        self.finish_a_run()
+        at, size = self.shell._seen()["clean_ask"]
+        self.assertEqual(2000, size, "当时要清的那两趟")
+        self.assertLess(abs(time.time() - at), 60)
+        gb, day = 1 << 30, 86400
+        for asked, again in (([at - 6 * day, size], False), ([at - 8 * day, size], True), ([at, size - gb], True), ([at, size - gb + 1], False),
+                             ([at + 30 * day, size], True), (True, True), ("?", True)):                # 电脑的钟往回拨过；1.2.2 以前只记着问过
+            with self.subTest(asked=asked):
+                self.ask_ages_ago(asked)
+                self.assertEqual(again, "clean" in self.shell.notes)
+        self.assertEqual(7, len(self.pictures()), "再问几次也绝不替他点头")
+
+    def test_no_means_never_again(self):
+        self.runs(7)
+        self.finish_a_run()
+        self.button("先留着").clicked.emit()
+        self.ask_ages_ago([0, 0])
+        self.assertNotIn("clean", self.shell.notes)
 
     def test_by_hand(self):
         from src.ui import actions

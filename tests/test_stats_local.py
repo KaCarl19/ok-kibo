@@ -70,7 +70,7 @@ class ReadTests(unittest.TestCase):
         """记录里标成看错了的不算出过。那天只有这一只、又没跑图的，整天都不进来。"""
         rows = [record(1), replace(record(2, mark="B"), wrong=True), replace(record(1, day="2026-12-20", region="fls"), wrong=True)]
         with patch.object(swept, "open_day", return_value=book(p1=SURE)):
-            got = stats.history(rows, runs="没有这个文件夹")
+            got = stats.history(rows, "没有这个文件夹", "没有这个文件夹")
         self.assertEqual([("2026-12-22", "xysg", [1])], [(d.day, d.region, list(d.found)) for d in got])
 
     def test_history_can_be_stopped_between_days(self):
@@ -82,7 +82,7 @@ class ReadTests(unittest.TestCase):
             if len(asked) == 3:
                 raise InterruptedError
         with patch.object(swept, "open_day", return_value=book(p1=SURE)) as opened, self.assertRaises(InterruptedError):
-            stats.history([record(1, day=f"2026-12-{n}") for n in range(10, 20)], runs="没有这个文件夹", rest=rest)
+            stats.history([record(1, day=f"2026-12-{n}") for n in range(10, 20)], "没有这个文件夹", "没有这个文件夹", rest=rest)
         self.assertEqual(2, opened.call_count)
 
     def test_history_is_every_day_with_runs(self):
@@ -93,10 +93,25 @@ class ReadTests(unittest.TestCase):
                 (Path(folder) / name / "log.jsonl").write_text(log, encoding="utf-8")
             seen = {("2026-12-21", "xysg"): book(p1=SURE), ("2026-12-22", "fls"): book(p1=MISSED)}
             with patch.object(swept, "open_day", side_effect=lambda day, region, *_: seen.get((day, region), book())) as opened:
-                got = stats.history([record(2, day="2026-12-20"), record(1, region="fls")], runs=folder)
+                got = stats.history([record(2, day="2026-12-20"), record(1, region="fls")], "没有这个文件夹", folder)
         # 12-20 那天没有跑图记录，可是看到过一只；12-22 弗利斯没扫到，也看到过一只
         self.assertEqual([("2026-12-20", "xysg"), ("2026-12-21", "xysg"), ("2026-12-22", "fls")], [(d.day, d.region) for d in got])
         self.assertNotIn("2026-12-23", {call.args[0] for call in opened.call_args_list})      # 空记录的那天不去建存档
+
+    def test_days_seen_by_hand_count_whether_or_not_something_was_there(self):
+        """十天都是开着「帮我盯着」自己玩，看过同一处，只有 15 号出过一只。只数 15 号的话，机会就成了次次都有。"""
+        with TemporaryDirectory() as folder:
+            for name in (*(f"2026-12-{n}-xysg.npz" for n in range(10, 20)), "2026-12-12-xll.npz", "别的.npz", "2026-12-13-xysg.npz.tmp"):
+                (Path(folder) / name).touch()
+            with patch.object(swept, "open_day", return_value=book(p1=MAYBE)):
+                days = stats.history([record(1, day="2026-12-15")], folder, "没有这个文件夹")
+                some = stats.history([], folder, "没有这个文件夹", since="2026-12-18")
+        self.assertEqual([(f"2026-12-{n}", "xysg") for n in range(10, 20)], [(d.day, d.region) for d in days])
+        self.assertEqual(2, len(some))
+        with patch.object(snap, "table_for", return_value=table(*ROWS)):
+            got = stats.tally(days)["xysg"]
+            self.assertEqual([1] * 10, [row[5] for row in stats.observations(days)])
+        self.assertEqual((10, 1, 0), (got.looks, got.found, got.extra))
 
 
 class TallyTests(unittest.TestCase):

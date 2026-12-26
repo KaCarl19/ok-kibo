@@ -158,6 +158,86 @@ class BothAreKept(unittest.TestCase):
                 self.assertLess(max(map(flight.off, two)), 10.)
 
 
+class OldDirections(unittest.TestCase):
+    """12-25 弗利斯真的记下来的 27 条方向线：都指着两颗老早看准了的星，以前全算到了旁边猜出来的假标记上，多出一颗星、一个问号。编号是假的。"""
+    STARS = {"甲": (3392.92, 5959.07), "乙": (5752.84, 2088.32)}
+    TO_A = [(3632, 6116, -1.0821), (3650, 6116, -1.1177), (3660, 6118, -1.1177), (3670, 6120, -1.1388), (3680, 6122, -1.1388), (3694, 6128, -1.1388),
+            (3702, 6132, -1.1533), (3556, 6216, -.6201), (3560, 6238, -.5857), (3560, 6246, -.5857), (3562, 6268, -.5429), (3562, 6276, -.5296),
+            (3610, 6168, -.8629), (3616, 6186, -.8408), (3620, 6202, -.7964), (3622, 6210, -.7852), (3618, 6148, -.9413), (3620, 6156, -.9193),
+            (3624, 6168, -.8972), (3628, 6176, -.8849), (3630, 6184, -.8629)]
+    TO_B = [(5732, 1758, -3.1063), (5746, 1736, -3.0771), (5732, 1742, -3.1063), (5746, 1728, -3.0771), (5750, 1722, -3.0628), (5756, 1718, -3.0628)]
+
+    def store(self, *extra):
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.now, path = 1800000000., Path(folder.name) / "marks.json"
+        seen = dict(region=REGION, first=self.now - 900, last=self.now - 600, near_at=self.now - 600, hits=9, best_radius=8, radius=8)
+        marks = [dict(seen, id=name, x=x, y=y, edge=False, precise_hits=9, verified_frames=True, source="小地图图标推算", snap={"id": name})
+                 for name, (x, y) in self.STARS.items()]
+        path.write_text(json.dumps(dict(day=KiboMarks._day(self.now), marks=marks + [dict(seen, **one) for one in extra], deleted=[])), encoding="utf-8")
+        return KiboMarks(path, lambda: self.now, lambda region, spots: {"why": "离最近的刷新点还有 30 米，太远"})
+
+    def other(self, east, north=0.):
+        """甲东边这么多米，记过一只没看清的。"""
+        x, y = self.STARS["甲"]
+        return dict(id="另一只", x=x + east / S, y=y - north / S, edge=True, precise_hits=0, source="小地图边缘方向")
+
+    def feed(self, store, rays, frame=None):
+        """照真的换算：没有米数的，猜它在 71 米远。返回各算到了谁头上。"""
+        got = []
+        for x, y, angle in rays:
+            self.now += 1
+            away = (RIM_M + 100) / 2 / S
+            got.append(store.observe(REGION, x + math.sin(angle) * away, y - math.cos(angle) * away, True, self.now, source="小地图边缘方向",
+                                     radius=36, ray=(x, y, angle), frame_key=frame or self.now)["id"])
+        return got
+
+    def test_they_all_go_to_the_star_they_point_at(self):
+        store = self.store(dict(id="一眼", x=3479.61, y=6048.05, edge=False, precise_hits=1, verified_frames=True, source="小地图图标推算"),
+                           dict(id="猜的", x=5731.16, y=1895.87, edge=True, precise_hits=0, source="小地图边缘方向"))
+        self.assertEqual(["甲"] * 21, self.feed(store, self.TO_A))
+        self.assertEqual(["乙"] * 6, self.feed(store, self.TO_B))
+        self.assertEqual({"甲", "乙"}, {mark["id"] for mark in store.marks()})
+        self.assertEqual([], store.likely())
+        self.assertEqual(4, len(store.data["marks"]))
+
+    def test_the_star_already_seen_this_beat_does_not_take_it(self):
+        """同一拍里那颗星已经认出来了，另一个方向就是别的一只。"""
+        store, ray = self.store(), self.TO_A[0]
+        first, second = self.feed(store, [ray, ray], frame=7)
+        self.assertEqual("甲", first)
+        self.assertNotIn(second, self.STARS)
+
+    def test_a_star_out_of_sight_does_not_take_it(self):
+        """一百米开外的图标不画：指着一百三十米外那颗星的方向线，是中间记过的另一只的。"""
+        x, y = self.STARS["甲"]
+        self.assertEqual(["另一只"], self.feed(self.store(self.other(60)), [(x + 130 / S, y, -math.pi / 2)]))
+
+    def test_a_star_that_is_gone_does_not_take_it(self):
+        """那颗星抓走了，图标不会是它的。"""
+        x, y = self.STARS["甲"]
+        store = self.store(self.other(30))
+        store.say("甲", "caught")
+        self.assertEqual(["另一只"], self.feed(store, [(x + 100 / S, y, -math.pi / 2)]))
+
+    def test_the_metres_on_the_screen_say_it_is_nearer(self):
+        """量到了米数，差着四十米以上：是星前面记过的另一只。"""
+        x, y = self.STARS["甲"]
+        store = self.store(self.other(45))
+        self.now += 1
+        got = store.observe(REGION, x + 45 / S, y, True, self.now, source="画面测距＋小地图", radius=12, ray=(x + 95 / S, y, -math.pi / 2), frame_key=1)
+        self.assertEqual("另一只", got["id"])
+
+    def test_of_two_directions_the_better_one_goes_to_the_star(self):
+        """一拍两个方向，都从星旁边过：准的那个是星，另一个是另一只，哪个先来都一样。另一只记过，离它的方向线更近，也不能先认，不然把星占了。"""
+        x, y = self.STARS["甲"]
+        good, other = (x + 90 / S, y, -math.pi / 2 + .02), (x + 90 / S, y, -math.pi / 2 + .15)
+        for pair in ((good, other), (other, good)):
+            store = self.store(self.other(20, 10.5))
+            guess = [(REGION, *(one[:2]), True, .9, "小地图边缘方向", 36, one) for one in pair]
+            self.assertEqual(pair.index(good), store.next_edge(guess, 1))
+
+
 class OneBeat(unittest.TestCase):
     """从一张小地图到存档，走真的线程、真的认图标。"""
 

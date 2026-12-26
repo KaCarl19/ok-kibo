@@ -55,6 +55,25 @@ def pc(**look):
     return {row.id: row for row in td.compare(td.pc({"child": False, **look}), RUN)}
 
 
+class PaceTests(unittest.TestCase):
+    """骑得慢的，开跑前说大约多几分钟。数取自真跑完的几趟：弗利斯骑蝴蝶 29.0、26.3 分钟，新芽 20.8、19.6 分钟。"""
+
+    def test_like_the_real_runs(self):
+        for name, speed, region, took, usual in (("蝙蝠", 8.04, "fls", 32.8, 27.65), ("鹰", 7.57, "fls", 31.4, 27.65), ("龙", 9.33, "xysg", 21.3, 20.2)):
+            with self.subTest(name):
+                self.assertLess(abs(usual + td.later(speed, region) - took), 1.5)
+
+    def test_what_it_says(self):
+        for speed in (10.24, 9.35, 9.33, 0.):          # 蝴蝶；打奇波时飞得短，常停在 9.35；龙慢不到一成；没飞过
+            self.assertEqual("", td.slower(speed, ("xysg", "fls")), speed)
+        bat, hawk = td.slower(8.04, ("fls",)), td.slower(7.57, ("xysg", "fls"))
+        self.assertIn("慢两成多", bat)
+        self.assertIn("弗利斯城邦大约多 4 分钟", bat)
+        self.assertNotIn("新芽山谷", bat)
+        self.assertIn("新芽山谷大约多 3 分钟、弗利斯城邦大约多 5 分钟", hawk)
+        self.assertIn("慢一成多", td.slower(8.9, ("fls",)))
+
+
 class ListTests(unittest.TestCase):
     """清单本身。"""
 
@@ -148,8 +167,10 @@ class SoftTests(unittest.TestCase):
     def test_which_kind_of_mount(self):
         self.assertNotIn("s.kind", soft())
         self.assertEqual({}, rows(kind="吊挂"))
-        riding = rows(kind="固定")["s.kind"]
+        self.assertEqual({}, rows(kind="固定"), "12-25 骑龙、骑鹰各跑完过一整张图")
+        riding = rows((td.HUNT,), kind="固定")["s.kind"]
         self.assertEqual((td.WARN, {}), (riding.act, riding.put))
+        self.assertNotIn("没飞完过", riding.say)
         for flat in ({FOLLOW: False}, {LIFT: False}):
             worse = rows(kind="固定", **flat)["s.kind"]
             self.assertEqual((td.ASK, {FOLLOW: True, LIFT: True, LOW: 15.}), (worse.act, worse.put), "换成测过的，高度才对得上")
@@ -547,6 +568,16 @@ class NotesTests(unittest.TestCase):
         self.notes.rode("aaaa1111", "固定")
         again = td.Notes(self.path)
         self.assertEqual(("固定", ""), (again.kind("aaaa1111"), again.kind("bbbb2222")))
+
+    def test_how_fast_it_flew(self):
+        self.assertEqual(0., self.notes.speed("aaaa1111"))
+        self.notes.rode("aaaa1111", "吊挂", 8.04)
+        again = td.Notes(self.path)
+        self.assertEqual(("吊挂", 8.04, 0.), (again.kind("aaaa1111"), again.speed("aaaa1111"), again.speed("bbbb2222")))
+        again.rode("aaaa1111", "吊挂")
+        self.assertEqual(8.04, again.speed("aaaa1111"), "刚认出还是那一类，速度还没稳住：先留着上次的")
+        again.rode("aaaa1111", "固定")
+        self.assertEqual(0., td.Notes(self.path).speed("aaaa1111"), "换了一类，上次的速度不是它的")
 
     def test_look_again_next_time(self):
         self.assertFalse(self.notes.again)

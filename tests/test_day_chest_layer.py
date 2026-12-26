@@ -5,7 +5,7 @@ from pathlib import Path
 import unittest
 from unittest.mock import Mock, patch
 
-from src.kibo import chest_book
+from src.kibo import chest_book, side_way
 from src.kibo.chest_book import FAILED, MAYBE, MIMIC, MIMIC_ONLY, NONE, OPENED, SEEN, UNSURE
 from src.kibo.records import BEIJING
 from src.ui.texts import t
@@ -133,7 +133,12 @@ class SayTests(DayCase):
             self.assertEqual(spot.id, self.days.picked)
 
     def test_why_it_will_not_go(self):
-        """随包文件里写的每一种缘故都换成了人看得懂的话。选「不管它」时，每天固定是宝箱怪的也说；没路跑的照去。"""
+        """随包文件里写的每一种缘故都换成了人看得懂的话。选「不管它」时，每天固定是宝箱怪的也说；没路跑的照去。
+        从旁边进得去的那些，没有那张表（删了、换了一版地形）就又都去不了，一样要说得出。"""
+        self.enterContext(patch.object(side_way, "sides", return_value={}))
+        chest_book._shipped.cache_clear()
+        self.days._key = None
+        self.addCleanup(chest_book._shipped.cache_clear)
         spots = [spot for region in ("xysg", "fls") for spot in chest_book.spots(region)]
         self.assertEqual({spot.closed for spot in spots} - {""}, set(self.day.WHYS))
         for reason, key in self.day.WHYS.items():

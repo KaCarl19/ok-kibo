@@ -7,6 +7,7 @@ from unittest.mock import Mock, patch
 
 import test_manual_region as sim
 from src.kibo.kibo_marks import KiboMarks
+from src.kibo import map_service
 from src.kibo.map_service import MapService, load_apmap
 from src.ui.MapTab import MapTab
 
@@ -15,6 +16,8 @@ class AlertRecoveryTests(unittest.TestCase):
     def setUp(self):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
+        # 这里管的是写没写进去、写到哪天，不管看了几眼：几眼才写在 test_record_integrity.SecondLookTests
+        self.enterContext(patch.object(map_service, "is_sure", map_service.is_confirmed))
         self.path = Path(tmp.name) / "test.json"
         self.store = KiboMarks(self.path)
         self.svc = MapService(self.store)
@@ -259,7 +262,7 @@ class AlertRecoveryTests(unittest.TestCase):
         self.assertFalse(self.svc._record_errors)
 
     def test_record_errors_distinguish_cause_identity_and_success(self):
-        a, b = dict(region="xysg", id="a"), dict(region="xysg", id="b")
+        a, b = (dict(region="xysg", id=name, precise_hits=2) for name in "ab")
         def listener(event, mark):
             return self.book.add()
         self.svc.listeners = [listener]

@@ -110,8 +110,8 @@ class TypicalTests(Folder):
 
     def test_never_flown_uses_the_bundled_guess(self):
         index = RunIndex(self.root)
-        self.assertEqual([(24, False), (31, False), (55, False)], [index.typical(maps) for maps in (("xysg",), ("fls",), ("xysg", "fls"))])
-        self.assertEqual([(45, False), (53, False)], [index.typical(maps, fill=20) for maps in (("xysg",), ("fls",))])
+        self.assertEqual([(20, False), (30, False), (50, False)], [index.typical(maps) for maps in (("xysg",), ("fls",), ("xysg", "fls"))])
+        self.assertEqual([(25, False), (35, False), (55, False)], [index.typical(maps, fill=20) for maps in (("xysg",), ("fls",), ("xysg", "fls"))])
         self.assertEqual((None, False), index.typical(("xll",)))
         self.assertEqual((None, False), index.typical(()))
 
@@ -125,14 +125,14 @@ class TypicalTests(Folder):
         self.assertEqual((27, True), self.index(27, None, None, None, None).typical(("xysg",)))
 
     def test_each_map_has_its_own(self):
-        self.assertEqual((31, False), self.index(27).typical(("fls",)))
-        self.assertEqual((27 + 31, False), self.index(27).typical(("xysg", "fls")))           # 有一张是先估的，整句就是先估的
+        self.assertEqual((30, False), self.index(27).typical(("fls",)))
+        self.assertEqual((27 + 30, False), self.index(27).typical(("xysg", "fls")))           # 有一张是先估的，整句就是先估的
 
     def test_filling_the_gaps_is_counted_once_at_the_end(self):
         index = self.index(30, 32, 28, tail=14)
         self.assertEqual((30 + 14, True), index.typical(("xysg",), fill=20))
         self.assertEqual((30 + 5, True), index.typical(("xysg",), fill=5))                     # 最长只给 5 分钟
-        self.assertEqual((24, False), index.typical(("xysg",)))                                # 换了飞法，以前那几趟不算数
+        self.assertEqual((20, False), index.typical(("xysg",)))                                # 换了飞法，以前那几趟不算数
 
     def test_filling_the_gaps_goes_by_the_last_three_too(self):
         index = RunIndex(self.root)
@@ -159,7 +159,7 @@ class LeftTests(Folder):
         self.assertEqual((35, True), self.index.left("xysg", .25, 40 / 3))       # 正好四分之一：(30 + 40) / 2
 
     def test_second_map_is_added(self):
-        self.assertEqual((20 + 31, False), self.index.left("xysg", .5, 20, later=("fls",)))
+        self.assertEqual((20 + 30, False), self.index.left("xysg", .5, 20, later=("fls",)))
 
     def test_filling_the_gaps_comes_after_the_last_map(self):
         """2026-12-22 四趟真实的跑图，飞完以后又补了 11 到 20 分钟。不加上它，后半程一直说快好了。"""
@@ -402,6 +402,25 @@ class FillTests(Folder):
         again = RunIndex(self.root)
         self.assertEqual(index.recent(9), again.recent(9))
         self.assertEqual(0, self.fill(again))
+
+    def test_minutes_left_out_are_put_back(self):
+        """以前飞齐了、却没记下用了多久的那几趟，从日志补。补不出来的、记着的、从半路开始的都不动，别的栏目一样不改。"""
+        index = RunIndex(self.root)
+        gap = run("20261220_010101", start="2026-12-20 01:01:01", minutes={}, tail=0., found=7, who="me")
+        index.append(gap, run("20261221_020202", start="2026-12-21 02:02:02", minutes={}), run("20261221_030303", start="2026-12-21 03:03:03", first=3, minutes={}),
+                     run("20261222_040404", start="2026-12-22 04:04:04"))
+        with patch.object(run_index, "read_run", wraps=read_run) as read:
+            self.assertEqual(1, self.fill(index))
+        self.assertEqual({"20261220_010101", "20261221_020202"}, {c.args[0].name for c in read.call_args_list})
+        self.assertEqual(replace(gap, minutes={"xysg": 35.0}), next(one for one in RunIndex(self.root)._newest if one.id == gap.id))
+        self.assertEqual(0, self.fill(index))
+
+    def test_only_the_last_few_are_put_back(self):
+        index = RunIndex(self.root)
+        index.append(*(run(f"202612{day:02d}_050505", start=f"2026-12-{day:02d} 05:05:05", minutes={}) for day in range(1, 29)))
+        with patch.object(run_index, "read_run", return_value=None) as read:
+            self.fill(index)
+        self.assertEqual([f"202612{day:02d}_050505" for day in range(28, 28 - run_index.PUT_BACK, -1)], [c.args[0].name for c in read.call_args_list])
 
     def test_ran_before_is_known_at_once(self):
         """老用户第一次打开新界面，旧趟还在后台补，不能先当他是第一次用。"""

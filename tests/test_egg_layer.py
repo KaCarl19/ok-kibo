@@ -23,7 +23,7 @@ class EggLayerTests(unittest.TestCase):
         self.folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(patch.object(eggs, "FILE", self.folder / "eggs.json"))
         self.here = [eggs.Nest(1, "随机蛋巢", 100., 40., 0., eggs.HAS), eggs.Nest(2, "固定蛋点", 500., 40., 0., eggs.HAS)]
-        self.todo = self.enterContext(patch.object(eggs, "todo", side_effect=lambda region: self.here if region == "xysg" else []))
+        self.todo = self.enterContext(patch.object(eggs, "there", side_effect=lambda region, when=None: self.here if region == "xysg" else []))
         icon = QPixmap(32, 32)
         icon.fill("#ff0000")
         self.canvas = SimpleNamespace(region="xysg", zoom=1., update=lambda: None, width=lambda: 200, height=lambda: 80, _icon=lambda path: icon,
@@ -199,6 +199,23 @@ class EggLayerTests(unittest.TestCase):
                 self.assertEqual(([], []), (asked, started))
                 self.assertIn("游戏资料正在准备", told[0][0])
         self.assertEqual((0, 0), (self.todo.call_count, self.data.call_count))
+
+    def test_eggs_out_of_reach_stay_on_the_map_but_are_not_fetched(self):
+        """软件去不了的照样画（淡一点），他可以自己去；「去捡蛋」不数它，只剩它们的不开始。"""
+        self.here[0] = eggs.Nest(1, "随机蛋巢", 100., 40., 0., eggs.HAS, None, "在禁飞区里")
+        image = QImage(200, 80, QImage.Format_RGB32)
+        image.fill("#000000")
+        with QPainter(image) as painter:
+            self.layer.paint(painter)
+        self.assertTrue(60 < image.pixelColor(100, 40).red() < 200)
+        asked, _, started = self.go(agreed=False)
+        self.assertEqual(["新芽山谷"], started)
+        self.assertIn("1 处", asked[0])
+        self.here[1] = eggs.Nest(2, "固定蛋点", 500., 40., 0., eggs.HAS, None, "在首领的领地里")
+        eggs.FILE.write_text("{}", encoding="utf-8")
+        _, told, started = self.go(agreed=True)
+        self.assertEqual([], started)
+        self.assertIn("要自己去捡", told[0][0])
 
     def test_from_the_home_page_it_fetches_both_maps(self):
         with patch.object(egg_layer.egg_sightings, "todo", lambda region, when=None: self.here[:1] if region == "fls" else self.here):

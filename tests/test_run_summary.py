@@ -167,6 +167,7 @@ class SummaryTests(unittest.TestCase):
         s.backfill(0, {"fls": b}, nav, Waypoint, ("fls", 0, 0), None, looks=[Look("fls", 9, 9, "甲"), Look("fls", 7, 7, "乙"), Look("xysg", 1, 1, "丙")])
         self.assertEqual([(9, "没看清的特殊奇波"), (7, "没看清的特殊奇波")], calls)
         now, marks = time.time() + 1, Mock()
+        marks.same.return_value = {}
         marks.likely.side_effect = lambda region: [dict(id="甲", last=now), dict(id="乙", last=now), dict(id="旧", last=now - 3600)]
         s.count_unsure(marks)                                               # 飞到跟前看过的、这一趟没看到过的不算
         self.assertEqual((1, ["fls"]), (s.unsure, [call.args[0] for call in marks.likely.call_args_list]), "没跑的那张图不算")
@@ -176,6 +177,23 @@ class SummaryTests(unittest.TestCase):
         quiet.maps["fls"].targets.update(b.targets)
         quiet.backfill(0, {"fls": b}, Mock(side_effect=AssertionError("没有要看的就不飞")), Waypoint, ("fls", 0, 0), None)
         self.assertEqual("已关闭补飞", quiet.outcome)
+
+    def test_one_that_turned_out_to_be_the_same_is_counted_once(self):
+        """路上先晃到一眼，记了一只；后来才看准真的那只，那一眼算到它头上。总结里的只数要和地图上的星对得上。"""
+        from tempfile import TemporaryDirectory
+        from src.kibo.kibo_marks import KiboMarks
+        mark = lambda id, x, **more: dict(id=id, region="fls", x=x, y=50., edge=False, first=time.time(), last=time.time(), hits=3, precise_hits=3, **more)
+        with TemporaryDirectory() as folder:
+            store = KiboMarks(Path(folder) / "marks.json")
+            store.data["marks"] = [mark("晃到的", 90., same_as="真的"), mark("真的", 50.), mark("别的", 900.)]
+            for before in (("晃到的", "别的"), ("晃到的", "真的", "别的")):
+                s = RunSummary()
+                s.maps["fls"].segments["第 1 段"] = "到段尾"
+                s.maps["fls"].sightings.update({id: (90., 50., "精确命中") for id in before})
+                s.count_unsure(store)
+                self.assertEqual({"真的", "别的"}, set(s.maps["fls"].sightings))
+                self.assertIn("发现特殊奇波 2 只", s.headline({}))
+                self.assertEqual("真的" in before and 90. or 50., s.maps["fls"].sightings["真的"][0], "写真的那只在哪")
 
     def test_one_noticed_on_the_last_flight_is_looked_at_too(self):
         """2026-12-23 实飞：最后一程补漏时小地图边上又冒出一只，那时已经看完一轮，就没人去了。看过的位置会挪，照编号认；挨着的另一只照样去。"""
@@ -614,7 +632,7 @@ class SummaryTests(unittest.TestCase):
             mock("src.kibo.route.Route.load", side_effect=lambda p: Route("合成", p.name, list(points), **kind))
             mock("src.tasks.KiboRouteTask._probe_avoid_spots", return_value=())
             mock("src.tasks.KiboRouteTask.live")
-            mock("src.tasks.KiboRouteTask.tested.notes", return_value=NS(has=lambda which, row: True, kind=lambda who: "", checked=lambda who: True, rode=lambda who, kind: None))      # 「让软件规划」问过了；不碰这台电脑上记的
+            mock("src.tasks.KiboRouteTask.tested.notes", return_value=NS(has=lambda which, row: True, kind=lambda who: "", checked=lambda who: True, rode=lambda who, kind, speed=None: None, speed=lambda who: 0.))      # 「让软件规划」问过了；不碰这台电脑上记的
             try:
                 KiboRouteTask.run(task)
             except ValueError as error:
@@ -1101,7 +1119,7 @@ class HeadlineTest(unittest.TestCase):
         now[0] = 3000
         line = summary.headline({"xysg": "新芽山谷", "fls": "弗利斯城邦"})
         self.assertEqual(line, "跑完了，但有路段没到终点：新芽山谷、弗利斯城邦，用时 50 分钟，3/4 段到了终点，"
-                               "发现特殊奇波 1 只，有 1 个点没飞到。去「大地图」看位置。")
+                               "发现特殊奇波 1 只，有 1 个点没飞到。去「地图」看位置。")
         summary.maps["fls"].segments["2"] = "到段尾"
         summary.gaps.clear()
         summary.maps["fls"].sightings.clear()
@@ -1175,7 +1193,7 @@ class HeadlineTest(unittest.TestCase):
         summary = self.chests(("开了", ""), minutes=71)
         summary.maps["fls"].segments["1"] = "到段尾"
         summary.maps["xysg"].sightings["a"] = (1, 2, "精确命中")
-        self.assertEqual("跑完了：弗利斯城邦，用时 71 分钟，1/1 段到了终点，发现特殊奇波 1 只，顺便开了 1 个宝箱。去「大地图」看位置。",
+        self.assertEqual("跑完了：弗利斯城邦，用时 71 分钟，1/1 段到了终点，发现特殊奇波 1 只，顺便开了 1 个宝箱。去「地图」看位置。",
                          summary.headline({"xysg": "新芽山谷", "fls": "弗利斯城邦"}))
 
     def test_every_chest_has_a_line(self):

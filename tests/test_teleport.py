@@ -100,6 +100,9 @@ class TeleportTest(unittest.TestCase):
         self.assertGreaterEqual(drags[1]["duration"] + drags[1]["settle_time"], 1.5)
         off = [c.kwargs["map_drag_off"] for c in task._recorder.flight.call_args_list if "map_drag_off" in c.kwargs]
         self.assertEqual([[-576, 0], [4, 0]], off[:2])
+        want = [c.kwargs["map_drag_want"] for c in task._recorder.flight.call_args_list if "map_drag_off" in c.kwargs]
+        self.assertEqual([576, 0], want[0], "想走多少；实际走的是它加上差的")
+        self.assertEqual([.25, .5], [c.kwargs["map_drag_s"] for c in task._recorder.flight.call_args_list if "map_drag_off" in c.kwargs][:2])
 
     def test_a_point_beside_the_zoom_slider_is_moved_away_first(self):
         """弗利斯实飞：拖到位以后，要去的传送点正好贴着底下那条缩放条，点击被它吃掉，两个蛋巢都说「未确认传送点面板」。
@@ -818,6 +821,157 @@ class TransferSafetyTests(unittest.TestCase):
             self.run_transfer()
         self.assertEqual([a[0] for a in self.actions], ["m", "w", "w", "w"])
         self.assertGreaterEqual(self.actions[0][1], 45)
+
+    def whole_map(self, *, spare=False, loads=((0, 2),), **more):
+        """跑整张图的时候落地。spare：附近还有别的合法传送点，换过去重传归外面那一层。loads：[(从第几秒, 到第几秒)] 是加载画面。"""
+        self.rescue_scene(**{"reviewed": False, **more})
+        from src.tasks.KiboRouteTask import FULL_MAP
+        self.task.config["路线来源"] = FULL_MAP
+        self.task._may_swap, self.task._recorder = spare, Mock(folder=Path("."))
+        self.enterContext(patch("src.tasks.KiboRouteTask._alternate_station", return_value=self.alternate() if spare else None))
+        world, dark = self.task.next_frame.side_effect, self.map_frame
+        self.past = lambda: -1 if self.start is None else self.clock - self.start
+
+        def frame():
+            shown = world()
+            return dark if any(a <= self.past() < b for a, b in loads) else shown
+        self.task.next_frame.side_effect = frame
+        self.task._world_hud = lambda frame: not np.array_equal(frame, dark)
+        self.enterContext(patch("bsm.calibrate.detect_minimap", side_effect=lambda frame: None if np.array_equal(frame, dark) else (1, 2, 3)))
+
+    def test_a_whole_map_does_not_wait_so_long(self):
+        """12-24 有两次落地认不出位置，等了 74、76 秒。没有别的站可换的，开图、三次前进都照做。"""
+        for loads in (((0, 2),), ((-3, -1),)):                              # 后一个加载得快，只有刚点完那一眼看得到
+            with self.subTest(loads=loads):
+                self.task.click.reset_mock()
+                self.whole_map(loads=loads)
+                with self.assertRaisesRegex(RuntimeError, "同区定位"):
+                    self.run_transfer()
+                self.assertEqual(["m", "w", "w", "w"], [a[0] for a in self.actions])
+                self.assertTrue(15 <= self.actions[0][1] < 21, self.actions)
+                self.assertLess(self.clock - self.start, 65)
+
+    def test_picking_up_after_the_map_waits_like_before(self):
+        """整图飞完接着捡宝箱、捡蛋的，没有人替它换站：照旧等满 45 秒，单独去捡的也是这样。"""
+        for flown, at_least in ((False, 15), (True, 45)):
+            with self.subTest(flown=flown):
+                self.task.click.reset_mock()
+                self.whole_map()
+                self.task._run_summary = SimpleNamespace(flown=flown, check=lambda: None, cancelled=None)
+                with self.assertRaisesRegex(RuntimeError, "同区定位"):
+                    self.run_transfer()
+                self.assertTrue(at_least <= self.actions[0][1] < at_least + 6, self.actions)
+
+    def test_with_another_station_nearby_it_gives_up_sooner(self):
+        from src.tasks.KiboRouteTask import LandingUnlocated
+        self.whole_map(spare=True)
+        self.task._route_locator = Mock(region="fls")                       # 上次认出来还是在另一张图：请定位重来，可是不在这里干等
+        with self.assertRaises(LandingUnlocated):
+            self.run_transfer()
+        self.assertEqual(["m", "w"], [a[0] for a in self.actions])
+        self.assertLess(self.clock - self.start, 45)
+        self.task._route_locator.request_locator_reset.assert_called_once_with("xysg")
+        (name, picture), = [call.args for call in self.task._recorder.still.call_args_list if "landing_lost" in call.args[0]]
+        self.assertLess(picture.shape[0], self.panel.shape[0], "只存左上角那一块")
+
+    def test_already_on_the_other_station_it_tries_everything(self):
+        self.whole_map(spare=True)
+        with self.assertRaisesRegex(RuntimeError, "同区定位"):
+            self.run_transfer(station=self.alternate())
+        self.assertEqual(["m", "w", "w", "w"], [a[0] for a in self.actions])
+
+    def test_found_after_twenty_seconds(self):
+        for spare in (False, True):
+            with self.subTest(spare=spare):
+                self.task.click.reset_mock()
+                self.whole_map(spare=spare)
+                lost = SimpleNamespace(located=False)
+                self.state.side_effect = lambda: self.origin if self.start is None or self.clock - self.start >= 20 else lost
+                self.assertTrue(self.run_transfer())
+                self.assertNotIn("w", [a[0] for a in self.actions])
+
+    def test_a_slow_load_does_not_count(self):
+        """点了「传送」过几秒才开始加载，那几秒里看到的技能栏不算；加载完，技能栏又过十秒才出来，从那时起数。"""
+        self.whole_map(loads=((5, 60),))
+        self.task._world_hud = lambda frame: not 5 < self.past() < 70
+        with self.assertRaisesRegex(RuntimeError, "同区定位"):
+            self.run_transfer()
+        self.assertTrue(85 <= self.actions[0][1] < 92, self.actions)
+
+    def test_the_load_may_start_late(self):
+        """点了「传送」过了二十来秒才出加载画面（12-10 见过一次 25 秒）：没见过加载画面以前还没走，看到的技能栏是原来那个地方的，不自救。"""
+        lost = SimpleNamespace(located=False)
+        for spare in (False, True):
+            for began, took in ((22, 60), (20, 45), (22, 20)):
+                for hitch in ((), ((3, 3.6),)):                             # 点完以后卡一下没有画面，不是加载画面
+                    with self.subTest(spare=spare, began=began, took=took, hitch=hitch):
+                        self.task.click.reset_mock()
+                        self.whole_map(spare=spare, loads=((began, began + took),))
+                        shown = self.task.next_frame.side_effect
+                        self.task.next_frame.side_effect = lambda: None if any(a <= self.past() < b for a, b in hitch) and shown() is not None else shown()
+                        self.state.side_effect = lambda: self.origin if self.start is None or self.past() >= began + took + 3 else lost
+                        self.assertTrue(self.run_transfer())
+                        self.assertEqual([], self.actions)
+                        self.assertLess(self.past(), began + took + 8)
+
+    def test_no_load_ever_seen_waits_as_before(self):
+        self.whole_map(loads=())
+        with self.assertRaisesRegex(RuntimeError, "同区定位"):
+            self.run_transfer()
+        self.assertEqual(["m", "w", "w", "w"], [a[0] for a in self.actions])
+        self.assertGreaterEqual(self.actions[0][1], 40)
+        self.task.click.reset_mock()
+        self.whole_map(loads=(), reviewed=True)
+        with self.assertRaisesRegex(RuntimeError, "同区定位"):
+            self.run_transfer()
+        self.assertEqual(["w", "m", "w", "w"], [a[0] for a in self.actions])
+        self.assertTrue(24 <= self.actions[0][1] < 27, self.actions)
+
+    def test_the_map_is_being_read_again(self):
+        """满 12 秒软件自己让定位线程重开，慢电脑要把几张地图重新读一遍：读完以前开图、往前走都没有用，读好了从头数。"""
+        for reads, first in ((8, 35), (90, 45)):                           # 最多还是等到老规矩的 45 秒
+            for spare in (False, True):
+                with self.subTest(reads=reads, spare=spare):
+                    self.task.click.reset_mock()
+                    self.whole_map(spare=spare)
+
+                    class Service:                                          # 叫它重开以后，过一秒界面那条线才真的动手
+                        region, asked, request_locator_reset = "fls", float("inf"), Mock(return_value=False)
+                        restart_requested = property(lambda one: one.asked <= self.past() < one.asked + 1, lambda one, _: setattr(one, "asked", self.past()))
+                        status = property(lambda one: "正在加载地图" if one.asked + 1 <= self.past() < one.asked + 1 + reads else "定位中")
+                    service = self.task._route_locator = Service()
+                    with patch("src.kibo.map_service.MapService.running", return_value=service), self.assertRaisesRegex(RuntimeError, "同区定位"):
+                        self.run_transfer()
+                    self.assertEqual(["m", "w"] if spare else ["m", "w", "w", "w"], [a[0] for a in self.actions])
+                    self.assertTrue(first - 2 <= self.actions[0][1] - 2 < first + 5, self.actions)
+                    if spare:
+                        self.assertEqual(0 if reads > 60 else 1, service.request_locator_reset.call_count, "正在读的不掐掉")
+
+    def test_a_reviewed_station_walks_first(self):
+        """两处落点先往前走比先开图管用（_EARLY_LANDING）：照旧先走，只是提早。"""
+        self.whole_map(reviewed=True)
+        with self.assertRaisesRegex(RuntimeError, "同区定位"):
+            self.run_transfer()
+        self.assertEqual(["w", "m", "w", "w"], [a[0] for a in self.actions])
+        self.assertTrue(15 <= self.actions[0][1] < 18, self.actions)
+
+    def test_only_the_first_try_of_a_segment_may_swap(self):
+        from src.tasks.KiboRouteTask import LandingUnlocated
+        seen = []
+
+        def land(route, state, **more):
+            seen.append(vars(self.task).get("_may_swap"))
+            if len(seen) < 2:
+                raise LandingUnlocated("认不出")
+            return True
+        self.task._teleport_to_start = land
+        self.task._last_transfer = None
+        with patch("src.tasks.KiboRouteTask._alternate_station", return_value=self.alternate()):
+            self.task._segment_start(self.route, self.state)
+        self.assertEqual([True, False], seen)
+        seen[:] = [None, None]
+        self.task._transfer(self.route, self.state)
+        self.assertFalse(seen[-1], "省时间的中途传送没有人替它换站")
 
     def test_recheck_each_input_even_after_confirmed_hud(self):
         for mode in ("hud", "mini", "none", "frozen", "load", "panel", "map"):

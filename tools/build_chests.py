@@ -23,7 +23,8 @@ HARVEST, TABLES = Path("harvest"), "tables/local/tables"
 SCENES = {"xysg": 100, "fls": 101}
 DAILY = "2|4"                    # 刷新周期：每天凌晨 4 点
 BOX, MIMIC = 33, 52              # world_spawner 的 objectType：宝箱、装成宝箱的宝箱怪
-LOOK_FIRST = (100703, 100704, 100804, 100902, 100908, 101004)     # 照碰撞体像是裹在石头里。飞到上空看过、其实去得了的，从这里去掉再重做一份
+LOOK_FIRST = (100704, 100902, 100908, 101004)     # 照碰撞体像是裹在石头里。飞到上空看过、其实去得了的，从这里去掉再重做一份
+OPEN = (100703, 100804)          # 碰撞体说裹在石头里，照原始三角面是敞着的（2026-12-26，还没实机）
 
 
 def chests(harvest):
@@ -66,7 +67,7 @@ def judge(region, data, rows):
         px, py = data.pixel(x, z)
         spot = SimpleNamespace(x=px, y=py, height=high, closed=chest_pick.WRAPPED if id in LOOK_FIRST else "")
         told.append([id, group, x, high, z, kind, chest_pick.closed(land, spot, shut, bosses), int(bool(chest_pick.ways(land, spot, shut, bosses)))])
-        if not told[-1][6] and chest_pick.wrapped(land, spot):
+        if not told[-1][6] and id not in OPEN and chest_pick.wrapped(land, spot):
             print(f"{id}：照碰撞体像是裹在石头里，却没写进 LOOK_FIRST。没看过画面的话加上再跑一次")
     return told
 

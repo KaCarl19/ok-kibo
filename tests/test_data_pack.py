@@ -399,6 +399,23 @@ class InstallTest(Folder):
             self.assertIsNotNone(swept.cells_for("xysg"))
         self.assertIsNotNone(exact_ground.ground_for("xysg", 15.))
 
+    def test_found_while_he_plays_with_the_watch_on(self):
+        """正有一本「看过的地方」在记：等它放手再照新的算，不能一直当没有地形，到重开软件才好。"""
+        self.addCleanup(swept.cells_for.cache_clear)
+        self.addCleanup(swept.set_live, None)
+        self.pack()
+        with patch.object(data_pack.shutil, "disk_usage", return_value=(0, 0, 1000)), self.assertLogs(data_pack.logger, "WARNING"):
+            data_pack.prepare()
+        hand = swept.Tracker("20261222_142800", hand=True)
+        with patch.object(swept.Cells, "build", side_effect=lambda region, data, edge: data):
+            swept.cells_for.cache_clear()
+            self.assertIsNone(swept.cells_for("xysg"))
+            swept.set_live(hand)
+            self.assertTrue(data_pack.again())
+            self.assertTrue(swept.due())
+            swept.release(hand)
+            self.assertIsNotNone(swept.cells_for("xysg"))
+
     def test_others_can_tell_it_is_unpacking(self):
         """界面线程看到正在展开就先不问，不然要陪着等十来秒。"""
         self.pack()
@@ -1493,8 +1510,9 @@ class StartTest(unittest.TestCase):
             order.append("展开" if threading.current_thread() is not threading.main_thread() else "在界面线程里展开")
             begun.set()
         with patch.dict(sys.modules, {"ok": SimpleNamespace(OK=App), "src.config": SimpleNamespace(config={})}), patch.object(sys, "argv", ["main.py"]), \
-                patch.object(data_pack, "prepare", prepare):
+                patch.object(data_pack, "prepare", prepare), patch("src.kibo.game_screen.arm") as screen, patch("src.kibo.launcher_off.arm") as launcher:
             main.main()
+        self.assertEqual((1, 1), (screen.call_count, launcher.call_count), "真打开了软件，这两样才动这台电脑")
         self.assertEqual(["抢到锁", "展开", "窗口"], order, "锁还没抢到就展开的话，连点两次图标，两份会同时展开")
 
     def test_offline_window_does_not_unpack(self):

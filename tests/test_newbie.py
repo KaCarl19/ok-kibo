@@ -149,7 +149,7 @@ class ListTests(unittest.TestCase):
 class TipTests(unittest.TestCase):
     def test_each_page(self):
         from src.ui.panels import registry
-        want = dict(map="tap", found="look", auto="move", hunt="move", box="tap", ai="send", stats="look") | {"raise": "tap"}
+        want = dict(map="tap", found="look", daily="move", tools="look", auto="move", hunt="move", box="tap", ai="send", stats="look") | {"raise": "tap"}
         got = {page: tip for page in registry.PAGES if (tip := newbie.tip(page, facts())) is not None}
         self.assertEqual(want, {page: tip.label for page, tip in got.items()})
         self.assertEqual({"map", "hunt"}, {page for page, tip in got.items() if tip.first}, "自己出的只有两页")
@@ -164,9 +164,10 @@ class TipTests(unittest.TestCase):
         mine = [key for key in texts.TEXTS if key.startswith(("guide.", "tip.", "trouble.", "more.", "help.send_"))]
         self.assertGreater(len(mine), 100)
         for key in mine:
-            said = texts.TEXTS[key].removesuffix("找宝箱，去左边的「小工具」。")          # 说的是开一次就没的那种。每天换的那种还没开通，不提
-            for word in ("安全", "不会封", "官方", "宝箱"):
-                self.assertNotIn(word, said, key)
+            for word in ("安全", "不会封", "官方"):
+                self.assertNotIn(word, texts.TEXTS[key], key)
+            if "捡宝箱" in texts.TEXTS[key]:                      # 每天换的那种 2026-12-24 起开通了，页面上标着「试验」，引导里也照实说
+                self.assertIn("还在试", texts.TEXTS[key], key)
 
     # 这几个名字是游戏的、Windows 的、框架那一页的，或者是一次开关里的一项，不在我们的文字里
     ELSEWHERE = {"控制", "其他", "空中骑乘快捷操作", "长按跳跃", "连续跳跃", "开启", "关闭", "低", "柔和镜头", "退出启动器", "启动", "停止", "设置", "已保存的密码", "Remote Desktop Services",

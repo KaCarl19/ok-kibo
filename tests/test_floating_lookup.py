@@ -3,7 +3,7 @@ import ast
 import unittest
 from unittest.mock import patch
 
-from PySide6.QtCore import QEvent, Qt, qInstallMessageHandler
+from PySide6.QtCore import QEvent, QPoint, Qt, qInstallMessageHandler
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import QApplication, QLineEdit, QWidget
 
@@ -230,9 +230,12 @@ class Lookup(env.Case):
     def test_using_the_main_window_counts_as_someone_being_there(self):
         self.out(self.map)
         activity = self.map.task_pill.activity
-        activity._active_at = 0
-        QApplication.sendEvent(self.home, QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_A, Qt.KeyboardModifier.NoModifier))
-        self.assertGreater(activity._active_at, 0)
+        activity.poll()
+        for at, front, counts in ((QPoint(11, 12), self.window, True), (QPoint(11, 12), self.window, False), (QPoint(50, 60), None, False), (QPoint(50, 60), self.window, True)):
+            with self.subTest(at=at, front=front), patch.object(QApplication, "activeWindow", return_value=front), patch("src.ui.mascot.QCursor.pos", return_value=at):
+                activity._active_at = 0
+                activity.poll()
+                self.assertEqual(counts, activity._active_at > 0)
 
     # ---- 新手引导 ----
     def test_guide_only_points_at_things_in_its_own_window(self):

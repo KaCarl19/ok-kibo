@@ -60,7 +60,7 @@ class ShippedTests(unittest.TestCase):
         """不收掉落、不收名字。"""
         self.assertEqual({"schema", "data", "xysg", "fls"}, set(SHIPPED))
         whys = {spot[6] for region in ("xysg", "fls") for spot in SHIPPED[region]["spots"]}
-        self.assertEqual({"", "在禁飞区里", "在首领的领地里", "在山洞里", "头顶有东西盖着，从上面下不去", "旁边没有落脚的地方", "像是裹在石头里，要先看过画面"}, whys)
+        self.assertEqual({"", "在禁飞区里", "在首领的领地里", "在山洞里，从旁边也飞不进去", "头顶有东西盖着，从旁边也飞不进去", "旁边没有落脚的地方", "像是裹在石头里，要先看过画面"}, whys)
         self.assertLess(chest_book.SHIPPED.stat().st_size, 12_000)
 
     @unittest.skipUnless((builder.HARVEST / builder.TABLES).is_dir(), "这台电脑上没有解包的表")
@@ -94,10 +94,11 @@ class TerrainTests(unittest.TestCase):
 
     def test_the_list_of_ones_to_look_at_is_still_true(self):
         from src.kibo import chest_pick
+        reasons = {row[0]: row[6] for region in self.data for row in SHIPPED[region]["spots"]}         # 从旁边进得去的，spots 里不写缘故了
         wrapped = {spot.id for region, data in self.data.items() for spot in chest_book.spots(region)
-                   if spot.closed in ("", chest_pick.WRAPPED, chest_pick.NO_FOOT) and chest_pick.wrapped(builder.ground(data), spot)}
+                   if reasons[spot.id] in ("", chest_pick.WRAPPED, chest_pick.NO_FOOT) and chest_pick.wrapped(builder.ground(data), spot)}
         self.assertEqual({100703, 100704, 100804, 100902, 100908, 101004}, wrapped)
-        self.assertLessEqual(set(builder.LOOK_FIRST), wrapped)
+        self.assertEqual(wrapped, {*builder.LOOK_FIRST, *builder.OPEN})
 
     def test_a_chest_high_on_a_rock(self):
         """101003 站在比大片地面高二十多米的石头上：只问地面会说没处落脚。"""
