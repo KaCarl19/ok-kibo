@@ -162,7 +162,7 @@ Click the one that fits you.
 3. Click 地图 (Map) on the left to see where you are, what is around you and which places were checked today.
 4. To have rare Kibo noted while you play, click 帮我盯着 (Watch for me) on the home page.
 
-On the Japanese and Traditional Chinese servers, please use the map only for now. 帮我盯着 (Watch for me) has not been tested there. 去这里 (Go here) and 飞这条 (Fly this) on the map do use the mouse and keyboard, so they are not part of it.
+On the Traditional Chinese server, please use the map only for now. Map runs on the Japanese server were fixed in 1.2.5 and still need players to try them. 帮我盯着 (Watch for me) has not been tested there. 去这里 (Go here) and 飞这条 (Fly this) on the map do use the mouse and keyboard, so they are not part of it.
 
 </details>
 
@@ -416,7 +416,7 @@ The picture must be 16:9, such as 1920×1080 or 2560×1440.
 | --- | --- |
 | System | 64-bit Windows 10 or 11 |
 | Memory | The game alone needs more than 9 GB and the app another 2 to 3 GB, so 16 GB is tight. |
-| Game | The PC client. Automatic features have only been tested on the mainland China server. On the Japanese and Traditional Chinese servers, please use the map only for now. |
+| Game | The PC client. Automatic features have only been tested on the mainland China server. On the Traditional Chinese server, please use the map only for now. Map runs on the Japanese server were fixed in 1.2.5 and still need players to try them. |
 | Game picture | 1920×1080 or 2560×1440. Both have been used for full runs. Version 1.1.0 was tested mostly at 1920×1080, with one short run at 2560×1440. |
 | Maps | 新芽山谷 and 弗利斯城邦. The more teleport points you have unlocked, the better it works. |
 | Mount | Ride one that can fly, and carry mount food. The app stops and tells you when the food runs out. |
@@ -524,7 +524,7 @@ Everything below was tested on one PC only, the author's: mostly 1920×1080, bac
 
 ## Updating
 
-This page describes **1.2.4**. The interface is completely different from 1.0. If you are updating from 1.0, start with [what changes](#coming-from-10). If you still use 1.0.8, read the [1.0.8 guide](https://github.com/KaCarl19/ok-kibo/blob/v1.0.8/README.md) (Chinese).
+This page describes **1.2.5**. The interface is completely different from 1.0. If you are updating from 1.0, start with [what changes](#coming-from-10). If you still use 1.0.8, read the [1.0.8 guide](https://github.com/KaCarl19/ok-kibo/blob/v1.0.8/README.md) (Chinese).
 
 If a run is in progress, stop it first. How the update happens depends on how you open the app:
 
