@@ -156,7 +156,7 @@ config = {
         '海外 <a href="https://github.com/sponsors/KaCarl19">GitHub Sponsors</a>。'
         '赞助者每月可参与新功能投票，决定下一个做什么。赞助不购买任何功能，软件对所有人免费。</p>'
         '<p>本软件基于 <a href="https://github.com/ok-oldking/ok-script">ok-script</a> 开发；'
-        '以 Apache-2.0 + Commons Clause 发布，禁止出售本软件。</p>'
+        '按 ok-kibo 使用许可发布：免费使用，不能改成别的软件再发布，不能出售。</p>'
     ),
     'screenshots_folder': "screenshots", #截图存放目录, 每次重新启动会清空目录
     'gui_title': 'ok-kibo',  #窗口名

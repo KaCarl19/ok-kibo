@@ -54,4 +54,4 @@
 - **转弯老是过头**，点「进阶」，在「自动跑图」的「重新校准」里点「开始量」，找一块空地，十几秒就好。
 - [加入 QQ 群 1125272810](https://qm.qq.com/q/8X1QPu2DQc) · [完整使用说明](https://github.com/KaCarl19/ok-kibo#readme) · [提交问题](https://github.com/KaCarl19/ok-kibo/issues)。「帮助」里「打包」出来的文件只私下发给作者，别贴到 Issues 或群里。
 
-软件免费使用，禁止出售。详见[许可证与附加条款](https://github.com/KaCarl19/ok-kibo/blob/main/LICENSE)。
+软件免费使用。没有作者同意，不能改成别的软件再发布，也不能出售。详见[使用许可](https://github.com/KaCarl19/ok-kibo/blob/main/LICENSE)。

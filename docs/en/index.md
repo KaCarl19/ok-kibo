@@ -54,4 +54,4 @@ Everything was tested on one PC only, the author's, on the mainland China server
 - **It keeps turning too far:** switch to 进阶 (Advanced), open 自动跑图 (Automatic run) and click 开始量 (Start measuring) under 重新校准 (Recalibrate). Do it on open ground. It takes less than 20 seconds.
 - [QQ group 1125272810](https://qm.qq.com/q/8X1QPu2DQc) · [Full guide](https://github.com/KaCarl19/ok-kibo/blob/main/README_en.md) · [Report an issue](https://github.com/KaCarl19/ok-kibo/issues). Send the file made by 打包 (Pack) under 帮助 (Help) to the author privately. Do not post it in an issue or in the group.
 
-Free to use. Selling the software is prohibited under the [license and additional terms](https://github.com/KaCarl19/ok-kibo/blob/main/LICENSE).
+Free to use. Without the author's permission you may not publish modified versions or sell the software. See the [license](https://github.com/KaCarl19/ok-kibo/blob/main/LICENSE).

@@ -54,4 +54,4 @@
 - **轉彎老是過頭**時，請點「進階」，在「自動跑圖」的「重新校準」裡點「開始量」，找一塊空地，十幾秒就好。
 - [加入 QQ 群 1125272810](https://qm.qq.com/q/8X1QPu2DQc) · [完整說明](https://github.com/KaCarl19/ok-kibo#readme) · [回報問題](https://github.com/KaCarl19/ok-kibo/issues)。「幫助」裡「打包」出來的檔案只私下傳給作者，不要貼到 Issues 或群組裡。
 
-軟體免費使用，禁止販售。詳見[授權與附加條款](https://github.com/KaCarl19/ok-kibo/blob/main/LICENSE)。
+軟體免費使用。未經作者同意，不能改成別的軟體再發布，也不能販售。詳見[使用授權](https://github.com/KaCarl19/ok-kibo/blob/main/LICENSE)。

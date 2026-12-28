@@ -664,7 +664,7 @@ See the [source setup instructions](README.md#从源码运行) (Windows, Python 
 
 ok-kibo is free. If you paid for it, ask the seller for a refund. [GitHub Sponsors](https://github.com/sponsors/KaCarl19) and [爱发电](https://ifdian.net/a/kacarl) support development without unlocking extra features.
 
-[Apache License 2.0 with the Commons Clause and additional terms](LICENSE) applies. **Selling the software is prohibited.** Third-party map tiles, point data, game imagery and the separately distributed proprietary height model are excluded.
+The [ok-kibo License](LICENSE) applies. You may use the app free of charge, read the code, change it for your own use, and share the original files. Issues and pull requests are welcome. **Without the author's permission you may not publish modified versions or software based on it, including software made by reverse engineering or rewriting it with AI, and you may not sell it.** Version 1.2.5 and earlier stay under the license they were released with. Third-party map tiles, point data, game imagery and the separately distributed proprietary height model are excluded.
 
 Work by others:
 
