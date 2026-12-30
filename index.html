@@ -347,7 +347,7 @@ button{font:inherit;color:inherit;cursor:pointer}
         <div class="say"><span class="pin" aria-hidden="true">2</span>
           <h3>贴着地面，一处一处飞过去</h3>
           <p>它照真实地形飞，自己绕开山。会刷新奇波的地方，新芽山谷有 962 处，弗利斯城邦有 1247 处。飞完一遍，再回头补漏掉的。</p>
-          <p class="fact">两张图连着跑，作者完整跑完过两趟，一次 51 分钟，一次 72 分钟，没有撞到东西。</p>
+          <p class="fact">两张图连着跑，作者照新路线完整跑完过一趟，50 分钟，没有撞到东西，也没有卡住。</p>
         </div>
       </li>
       <li class="stop">
@@ -441,9 +441,10 @@ button{font:inherit;color:inherit;cursor:pointer}
         <h3>反复打奇波<span class="trial">试验</span></h3>
         <p>选几种奇波，它一处一处轮着打，盼着冒出特殊的。见到特殊的就停手叫你，不管哪一种都不打。</p>
         <ul class="points">
-          <li>后台桌面、你自己的桌面都能打。最长连着打过 33 分钟，是在后台打的。</li>
+          <li>开跑前它会问你要不要替你换编队：给上场的带上「星云伊欧」，练度差不多的远程角色换上场，打完换回去。</li>
+          <li>后台桌面、你自己的桌面都能打。最长连着打过 62 分钟，是在后台打的。</li>
           <li>出一只特殊的全看运气。两种一起打，平均也要 20 个小时上下。</li>
-          <li>角色会真的挨打，挑打得过的。个子高的、飞得高的经常打不完。</li>
+          <li>角色会真的挨打，挑打得过的。个子高的经常打不完；飞得高的，没有「星云伊欧」也打不完。</li>
           <li>它会先把世界等级调低，停下再调回来。停了以后，自己看一眼大地图左上角。</li>
         </ul>
         <span class="tag hand">会动键盘鼠标，第一次会再问你</span>
@@ -454,7 +455,7 @@ button{font:inherit;color:inherit;cursor:pointer}
       <svg viewBox="0 0 420 420" role="img" aria-label="示意图：八处奇波围成一圈，蝴蝶坐骑轮着去打"><circle cx="210" cy="210" r="150" fill="none" stroke="#7fa6b2" stroke-width="2" stroke-dasharray="3 9"/><circle id="lapTrace" cx="210" cy="210" r="150" fill="none" stroke="#ad1a68" stroke-width="4" transform="rotate(-90 210 210)" stroke-dasharray="0 999"/><g id="lapSpots"></g><text id="lapClock" x="210" y="216" text-anchor="middle" font-size="50" class="disp" fill="#112f3d">0:00</text><text x="210" y="246" text-anchor="middle" font-size="16" fill="#3d5966">这一圈用了多久</text><g id="lapMe"><use href="#butterfly" transform="scale(1.1)"/></g></svg>
       <div>
         <h3>为什么要十分钟以内转完一圈</h3>
-        <p style="margin-top:8px">奇波打完 10 分钟又会冒出来，所以一圈照 10 分钟以内排，转回来刚好接着打。最近 8 圈里有 3 圈超了。</p>
+        <p style="margin-top:8px">奇波打完 10 分钟又会冒出来，所以一圈照 10 分钟以内排，转回来刚好接着打。打得慢的号会超一点，超了，下一圈它自己少去几处。</p>
         <p class="tell" id="lapTell" role="status">点一下，看它转一圈。空心的是刚打完、还没冒出来的。</p>
         <button class="btn" id="lapGo" type="button">转一圈</button>
         <p class="cap">示意图，时间是随便举的例子。</p>
@@ -616,7 +617,7 @@ button{font:inherit;color:inherit;cursor:pointer}
           <tr><th>两张图连着跑</th><td>完整跑完两趟</td></tr>
           <tr><th>捡蛋</th><td>去得了的 65 个里捡到 59 个</td></tr>
           <tr><th>捡每日宝箱</th><td>两张图各走过一遍，56 处开了 26 个</td></tr>
-          <tr><th>反复打奇波</th><td>最长连着打了 33 分钟，还没有连着打过几个小时</td></tr>
+          <tr><th>反复打奇波</th><td>最长连着打了 62 分钟，还没有连着打过几个小时</td></tr>
           <tr><th>「去这里」</th><td>试了一次，飞到了</td></tr>
           <tr><th>换游戏号</th><td>换过一次，记录没有混</td></tr>
         </tbody></table>
@@ -625,7 +626,7 @@ button{font:inherit;color:inherit;cursor:pointer}
         <h3>没试过的</h3>
         <ul class="points">
           <li>别人的电脑、WeGame 版。</li>
-          <li>繁中服请先只看地图。日服能跑图，1.2.5 刚修好，还在等玩家试。</li>
+          <li>繁中服、日服能跑图，作者没有那边的号，没在真游戏里试过，请在旁边看着。</li>
           <li>Windows 家庭版能不能开后台桌面。</li>
           <li>4K 屏幕。21:9 这类超宽画面不支持。</li>
           <li>接自己的 AI，还没在真软件里从头用过一遍。</li>
@@ -668,7 +669,7 @@ button{font:inherit;color:inherit;cursor:pointer}
 
 <footer class="foot">
   <div class="wrap cols">
-    <p>ok-kibo 是玩家自己做的，不是官方软件，和《蓝色星原：旅谣》的开发商、运营商没有关系。这一页写的是 1.2.5。</p>
+    <p>ok-kibo 是玩家自己做的，不是官方软件，和《蓝色星原：旅谣》的开发商、运营商没有关系。这一页写的是 1.2.6。</p>
     <ul>
       <li><a href="https://github.com/KaCarl19/ok-kibo/blob/main/docs/index.md">使用指南</a></li>
       <li><a href="https://github.com/KaCarl19/ok-kibo/blob/main/docs/zh-TW/index.md" lang="zh-TW">繁體中文</a></li>
