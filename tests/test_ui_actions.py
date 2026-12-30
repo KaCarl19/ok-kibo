@@ -921,6 +921,18 @@ class LineTests(Running):
                 actions.hunt(window, **order, **more)
                 write.assert_called_once_with(**order, **want)
 
+    def test_an_order_from_the_ai_does_not_take_the_level(self):
+        """他在那一页选了打第 5 级的，只管他自己开的单子：AI 开的照旧不写，流程在最低那一级打。那一页开的单子每次都写。"""
+        from types import SimpleNamespace as NS
+        from src.kibo import consent
+        from src.tasks import hunt_hands
+        order, window = dict(kinds=[("500002", True)], region="新芽山谷", hours=1.), NS(_kibo_mode=NS(prefs=NS(data={"hunt": {"done": ["xysg"], "low": 5}})))
+        for more, want in (({}, {"past": True}), ({"past": False, "low": 5}, {"past": False, "low": 5})):
+            with self.subTest(**more), patch.object(consent, "given", return_value=True), patch.object(actions, "_start", side_effect=lambda _w, _n, _s, late: late() and ""), \
+                    patch.object(hunt_hands, "write_order") as write:
+                actions.hunt(window, **order, **more)
+                write.assert_called_once_with(**order, **want)
+
     def test_the_same_order_once_more(self):
         """不给单子就照上次那一张，一个字都不改写。读不出来的不开始。"""
         from src.kibo import consent

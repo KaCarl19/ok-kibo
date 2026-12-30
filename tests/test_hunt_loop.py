@@ -3850,6 +3850,308 @@ class TopTests(unittest.TestCase):
             self.assertEqual((["vanished"], "vanished"), (world.asked, loop.ledger["raise"]))
 
 
+class ChosenLevelTests(unittest.TestCase):
+    """他自己选了打第几级的（主人 2026-12-29）：照他选的打。没解锁的用能选的最高那一级；要抓的时候照旧先调到最高；结束时调回他原来的。"""
+
+    def tiers(self, world):
+        return [row[1] for row in world.log if row[0] == "set_tier"]
+
+    def fight(self, low, *, plan=None, saved=None, until=None, unseen=False, **more):
+        """打到头一下，返回 (假世界, 流程)。unseen：大地图左上角看不到等级。"""
+        plan = plan or make_plan(n=2)
+        world = World(plan, **{"unsure": 0., "blink": 0., **more})
+        if unseen:
+            world._do_read_tier = lambda: Result(False, note="unseen")
+        loop = start(plan, world, dict(low=low, high=None), saved=saved)
+        drive(loop, world, until=until or (lambda: world.strikes))
+        return world, loop
+
+    def finish(self, world, loop):
+        loop.stop()
+        drive(loop, world)
+        return world.told[-1]
+
+    def said(self, world):
+        return [text for text in world.told if text.startswith(hunt_loop.LEVEL_SAYS)]
+
+    def elsewhere(self, plan):
+        """同一份计划搬到弗利斯城邦：那里没有第 1 档。"""
+        return replace(plan, region="fls", spots=tuple(replace(one, region="fls") for one in plan.spots))
+
+    def test_the_one_he_chose(self):
+        for low in (1, 2, 5, 7):
+            with self.subTest(low=low):
+                world, loop = self.fight(low)
+                self.assertEqual((low, low, []), (world.tier, loop.low, self.said(world)))
+                self.finish(world, loop)
+                self.assertEqual(5, world.tier)
+
+    def test_not_unlocked_yet(self):
+        """选第 5 级，只解锁到第 4 级，现在在第 2 级：在第 4 级打（以前是留在第 2 级）。说一次，开始打那句、停下来那句也写着。"""
+        world, loop = self.fight(5, tier=2, options=(1, 2, 3, 4))
+        words = "你选的是「灵之星流」，这个号最高只能选到「莹之星洄」，这一趟就在「莹之星洄」打"
+        self.assertEqual((4, [hunt_loop.LEVEL_SAYS + words]), (world.tier, self.said(world)))
+        self.assertIn(words, next(text for text in world.told if text.startswith("开始打。")))
+        drive(loop, world, until=lambda: loop.meter.kills)
+        self.assertIn(words, self.finish(world, loop))
+        self.assertEqual(2, world.tier)
+
+    def test_not_unlocked_and_the_list_never_shows(self):
+        """能选哪几档一直没看清，点了才知道没解锁：就在现在这一级打（它一定比选的低），不停下来。"""
+        world = World(plan := make_plan(n=2), tier=2, options=None, unsure=0., blink=0.)
+        world.locked = {3, 4, 5, 6, 7}
+        loop = start(plan, world, dict(low=5, high=None))
+        drive(loop, world, until=lambda: world.strikes)
+        said, = self.said(world)
+        self.assertIn("你选的是「灵之星流」，这个号还没解锁", said)
+        self.assertIn("就在现在的「启之星泉」打", said)
+        self.assertEqual((2, 2, 2), (world.tier, loop.low, loop.high))
+        world.scene = "lost"                                             # 掉线重进，又看不清一次：不再去点那一档，也不再说一遍
+        tries = len(self.tiers(world))
+        drive(loop, world, until=lambda: loop.meter.visits >= 2)
+        self.assertEqual((tries, 1), (len(self.tiers(world)), len(self.said(world))))
+        self.finish(world, loop)
+        self.assertEqual((2, {}), (world.tier, loop.ledger["restore"]))
+
+    def test_the_page_that_never_can_be_read(self):
+        """等级那一页一直看不清：能选哪几档没看到，换也换不过去。没动过那一项的人写着的是第 1 级，照旧在现在的等级打，一直打下去；自己选了高的才停下说。"""
+        for region, tier in (("xysg", 4), ("xysg", 1), ("fls", 4), ("fls", 2)):
+            plan = make_plan(n=2) if region == "xysg" else self.elsewhere(make_plan(n=2))
+            world = World(plan, tier=tier, options=None, unsure=0., blink=0.)
+            world.refuse = {"set_tier"}
+            loop = start(plan, world, dict(low=1, high=None))
+            drive(loop, world, until=lambda: loop.meter.visits >= 3)
+            least = hp.step(region, 1)
+            words = f"你选的是「{TIERS[least - 1]}」，能选哪几档没看清，没能换过去，这一趟就在「{TIERS[tier - 1]}」打"
+            with self.subTest(region=region, tier=tier):
+                self.assertEqual((tier, tier, {}, tier > least), (world.tier, loop.low, loop.ledger["restore"], bool(self.tiers(world))))
+                self.assertEqual([hunt_loop.LEVEL_SAYS + words] * (tier > least), self.said(world))
+                self.assertFalse(loop.above, "他选的就是最低那一级，别叫他选低一点")
+                tries = len(self.tiers(world))
+                world.scene, visits = "lost", loop.meter.visits              # 掉线重进：不再去换一遍，也不再说一遍
+                drive(loop, world, until=lambda: loop.meter.visits > visits + 1)
+                self.assertEqual((tries, tier > least), (len(self.tiers(world)), len(self.said(world))))
+                end = self.finish(world, loop)
+                self.assertIs(tier > least, words in end)
+        for low in (3, 5):
+            world = World(make_plan(n=2), tier=4, options=None, unsure=0., blink=0.)
+            world.refuse = {"set_tier"}
+            drive(start(world.plan, world, dict(low=low, high=None)), world)
+            with self.subTest(low=low):
+                self.assertEqual([], world.strikes)
+                self.assertIn(f"世界等级没能调到「{TIERS[low - 1]}」", " ".join(world.told))
+
+    def test_the_page_can_be_read_again_later(self):
+        """头一回看不清，在现在的第 4 级打；掉线重进又看清了：换到他选的第 1 级，那句不再带着。结束时回第 4 级。"""
+        world = World(plan := make_plan(n=2), tier=4, options=None, unsure=0., blink=0.)
+        world.refuse = {"set_tier"}
+        loop = start(plan, world, dict(low=1, high=None))
+        drive(loop, world, until=lambda: loop.meter.visits)
+        world.refuse, world.options, world.scene, visits = set(), (1, 2, 3, 4, 5), "lost", loop.meter.visits
+        drive(loop, world, until=lambda: loop.meter.visits > visits + 1)
+        self.assertEqual((1, 1, ""), (world.tier, loop.low, loop._as_is))
+        self.finish(world, loop)
+        self.assertEqual(4, world.tier)
+
+    def test_the_ball_of_the_one_he_chose_was_not_seen(self):
+        """能选的里头没看到第 1 级，更高的看到了：一档一档解锁的，它一定也能选，照样去调，不悄悄高一级打。真调不过去的才在第 2 级打，说出来。"""
+        world, loop = self.fight(1, tier=4, options=(2, 3, 4, 5))
+        self.assertEqual((1, [1], []), (world.tier, self.tiers(world), self.said(world)))
+        plan = make_plan(n=2)
+        world = World(plan, tier=4, options=(2, 3, 4, 5), unsure=0., blink=0.)
+        real = world._do_set_tier
+        world._do_set_tier = lambda tier: Result(False, note="这张图没有「初之星溯」这一档。") if tier == 1 else real(tier)
+        loop = start(plan, world, dict(low=1, high=None))
+        drive(loop, world, until=lambda: world.strikes)
+        self.assertEqual((2, 2), (world.tier, loop.low))
+        self.assertEqual([hunt_loop.LEVEL_SAYS + "你选的是「初之星溯」，能选哪几档没看清，没能换过去，这一趟就在「启之星泉」打"], self.said(world))
+        self.finish(world, loop)
+        self.assertEqual(4, world.tier)
+        world = World(plan, tier=4, unsure=0., blink=0.)                     # 看清了它能选、就是换不成的，照旧停下
+        world.refuse = {"set_tier"}
+        drive(start(plan, world, dict(low=1, high=None)), world)
+        self.assertEqual([], world.strikes)
+
+    def test_nothing_on_the_list_comes_out_that_low(self):
+        """单子上只有要第 2 级才出现的，这个号只解锁到第 1 级：叫他先解锁或者换几种，不叫他去选第 1 级，选了那一页又叫他选回来。"""
+        plan = make_plan(n=2, gates={"900001": 2})
+        self.assertEqual((2, 2), (plan.min_tier, plan.first_tier))
+        for options in ((1,), None):
+            world = World(plan, tier=1, options=options, unsure=0., blink=0.)
+            world.locked = {2, 3, 4, 5, 6, 7}
+            with self.subTest(options=options):
+                drive(start(plan, world, dict(low=2, high=None)), world)
+                self.assertEqual(([], 1), (world.strikes, world.tier))
+                self.assertIn("单子上的奇波要到「启之星泉」才出现。先在游戏里解锁「启之星泉」，或者换几种再开始", world.told[-1])
+                self.assertNotIn("选成", world.told[-1])
+
+    def test_locked_below_what_the_list_needs(self):
+        """他为了进化形态选了第 2 级，其实只解锁到第 1 级：什么都没动就停下，告诉他改选几级。"""
+        plan = replace(make_plan(n=2), min_tier=2)
+        for options in ((1,), None):
+            world = World(plan, tier=1, options=options, unsure=0., blink=0.)
+            world.locked = {2, 3, 4, 5, 6, 7}
+            with self.subTest(options=options):
+                drive(start(plan, world, dict(low=2, high=None)), world)
+                self.assertEqual(([], 1), (world.strikes, world.tier))
+                self.assertIn("你选的是「启之星泉」", world.told[-1])
+                self.assertIn("单子上有的奇波要到「启之星泉」才出现。把世界等级选成 1 级再开始", world.told[-1])
+                if options:
+                    self.assertEqual([], self.tiers(world))
+
+    def test_a_special_from_last_time_comes_first(self):
+        """上回断在一只特殊奇波旁边，这回又选得太高：先把那只处理完，再停下说。"""
+        plan = replace(make_plan(n=2), min_tier=2)
+        world = World(plan, tier=2, options=(1, 2), unsure=0., blink=0.)
+        world.put(1)
+        loop = start(plan, world, dict(low=2, high=None))
+        drive(loop, world, until=lambda: loop.run["special"] and loop.phase == "leave")
+        world.job, world.options, world.tier = None, (1,), 1
+        again = start(plan, world, dict(low=2, high=None, after="continue"), saved=world.saved)
+        drive(again, world)
+        self.assertIn("yours", world.asked)
+        self.assertIn("把世界等级选成 1 级再开始", world.told[-1])
+
+    def test_no_button_and_the_lowest_one(self):
+        """没动过那一项的人写着第 1 级。左上角还没有按钮的号照旧照现在的等级打，不能因为单子上多了个 1 就停下。选了高的照旧停，说该去开哪一项。"""
+        for plan, low, goes in ((make_plan(n=2), 1, True), (make_plan(n=2), None, True), (make_plan(n=2), 2, False), (self.elsewhere(make_plan(n=2)), 1, True),
+                                (self.elsewhere(make_plan(n=2)), 2, True), (self.elsewhere(make_plan(n=2)), 3, False)):
+            world, loop = self.fight(low, plan=plan, unseen=True)
+            with self.subTest(region=plan.region, low=low):
+                self.assertEqual((goes, []), (bool(world.strikes), self.tiers(world)))
+                self.assertIs(goes, "照现在的等级打" in " ".join(world.told))
+                self.assertFalse(loop.above)
+
+    def test_the_map_without_a_first_level(self):
+        plan = self.elsewhere(make_plan(n=2))
+        for options in ((2, 3, 4, 5), None):
+            world, loop = self.fight(1, plan=plan, options=options)
+            with self.subTest(options=options):
+                self.assertEqual((2, [2], [], False), (world.tier, self.tiers(world), self.said(world), loop.above))
+
+    def test_higher_than_where_he_was(self):
+        """他自己在第 1 级，选了打第 3 级的：先调上去，出了特殊的调到最高，抓完回第 3 级，结束时调回第 1 级。每一段断电都调得回去。"""
+        plan = make_plan(n=2)
+
+        def begin():
+            world = World(plan, tier=1, catch=1., unsure=0., blink=0.)
+            world.put(1)
+            return world, start(plan, world, dict(low=3, high=None, on_special="capture", after="continue", hours=20.),
+                                saved=dict(schema=1, run=None, ledger={"raise": "kept", "restore": {}}))
+        world, loop = begin()
+        drive(loop, world, until=lambda: loop.run["caught"] and loop.phase == "fight")
+        self.assertEqual([3, 7, 3], self.tiers(world))
+        self.finish(world, loop)
+        self.assertEqual((1, []), (world.tier, world.violations))
+        for phase in ("lower", "fight", "raise", "act", "again"):
+            world, loop = begin()
+            drive(loop, world, until=lambda: loop.phase == phase)
+            self.assertEqual(1, loop.original)
+            world.job, killed = None, world.killed
+            again = start(plan, world, dict(low=3, high=None, on_special="capture", after="continue", hours=20.), saved=world.saved)
+            drive(again, world, until=lambda: world.killed > killed)
+            self.finish(world, again)
+            with self.subTest(phase=phase):
+                self.assertEqual((1, {}), (world.tier, again.ledger["restore"]))
+
+    def test_where_he_already_is(self):
+        world, loop = self.fight(5)
+        self.assertEqual(([], {}), (self.tiers(world), loop.ledger["restore"]))
+        world, loop = self.fight(7)
+        self.assertEqual((7, 7), (loop.low, loop.high))
+        world.put(1)
+        drive(loop, world, until=lambda: loop.run["special"] and loop.phase == "ask")
+        self.assertEqual(([7], False), (self.tiers(world), loop.eases), "已经是最高的了，没得再调")
+        self.assertIn("。抓的时候也在「恒之星渊」，不会另外调高", next(text for text in world.told if text.startswith("开始打。")))
+
+    def test_too_slim_up_there_goes_back_to_the_one_he_chose(self):
+        plan = make_plan(n=2)
+        world = World(plan, catch=1., unsure=0., blink=0.)
+        world.poor = (7,)
+        world.put(1)
+        loop = start(plan, world, dict(low=3, high=None, on_special="capture"), saved=dict(schema=1, run=None, ledger={"raise": "kept", "restore": {}}))
+        drive(loop, world)
+        self.assertEqual(([3, 7, 3, 5], 1), (self.tiers(world), loop.run["caught"]))
+
+    def test_never_put_back_last_time(self):
+        """上回崩在第 1 级，原来是第 6 级。这回选第 4 级：结束时回第 6 级。"""
+        pending = dict(schema=1, run=None, ledger={"restore": {"xysg": {"original": 6, "ours": [1]}}})
+        world, loop = self.fight(4, tier=1, saved=pending)
+        self.assertEqual((4, 6), (world.tier, loop.original))
+        self.finish(world, loop)
+        self.assertEqual(6, world.tier)
+
+    def test_after_a_reconnect(self):
+        """掉线重进，等级要重新看：还是照他选的，没解锁的那句不再说一遍。"""
+        world, loop = self.fight(5, tier=2, options=(1, 2, 3, 4))
+        world.scene, world.tier = "lost", 2
+        visits = loop.meter.visits
+        drive(loop, world, until=lambda: loop.meter.visits > visits + 1)
+        self.assertEqual((4, 1), (world.tier, len(self.said(world))))
+
+    def test_where_it_says_to_choose_a_lower_one(self):
+        """倒下、打不动、血太少：打的不是最低那一级、又是他自己选的，才说可以选低一点。"""
+        for low, tier, said in ((3, 5, True), (1, 5, False), (None, 5, False)):
+            words = []
+            world, loop = self.fight(low, tier=tier)
+            for _ in range(2):
+                world.scene = "down"
+                drive(loop, world, until=lambda: world.scene == "world" or loop.phase == "done")
+                if loop.phase != "done":
+                    drive(loop, world, until=lambda: world.scene == "world" and loop.phase in ("done", "travel", "clean"))
+            drive(loop, world)
+            words.append(next(text for text in world.told if text.startswith("连续倒下")))
+            world, loop = self.fight(low, tier=tier)
+            loop._hurt, loop._weak = True, 5
+            loop._skip("打了太久")
+            words.append(loop._cleaning)
+            words.append(loop._low_blood())
+            for text in words:
+                with self.subTest(low=low, text=text):
+                    self.assertIs(said, "把世界等级选低一点" in text)
+
+    def test_stopping_at_any_moment(self):
+        """选了第几级都一样：几时按停止，等级都调回他原来的，调不回去的说清楚。"""
+        plan = make_plan(n=2)
+        for low in (1, 3, 7):
+            def begin():
+                world = World(plan)
+                world.put(1)
+                return world, start(plan, world, dict(low=low, high=None))
+            world, loop = begin()
+            total = drive(loop, world)
+            for step in range(0, total, max(1, total // 40)):
+                world, loop = begin()
+                seen = [0]
+                drive(loop, world, until=lambda: seen.__setitem__(0, seen[0] + 1) or seen[0] > step)
+                strikes = len(world.strikes)
+                loop.stop()
+                drive(loop, world)
+                with self.subTest(low=low, step=step):
+                    self.assertTrue(settled(world), world.told[-2:])
+                    self.assertEqual((strikes, "done"), (len(world.strikes), loop.phase))
+
+    def test_errors_never_lose_the_level(self):
+        """端口随便哪一下抛错：照样不打特殊奇波；等级没调回去的，账里记着、话里说了。"""
+        for seed in range(60):
+            low = (1, 3, 7)[seed % 3]
+            rng, plan = random.Random(seed), make_plan(n=3)
+            world = World(plan, seed=seed, rate=.05, options=rng.choice(((1, 2, 3, 4, 5, 6, 7), (1, 2, 3, 4, 5), None)))
+            for index in range(3):
+                world.put(index, shown=rng.uniform(0., 60.))
+            loop = start(plan, world, dict(hours=.3, after="continue", low=low, high=None))
+            for name in ("look", "cease", "release", "start", "poll", "weigh", "ask", "notify"):
+                def bad(*args, _real=getattr(world, name), **kwargs):
+                    if rng.random() < (.04 if loop.run["special"] else .002):
+                        raise rng.choice((TypeError, OSError, RuntimeError))("没料到的")
+                    return _real(*args, **kwargs)
+                setattr(world, name, bad)
+            drive(loop, world, errors=99)
+            with self.subTest(seed=seed, low=low):
+                self.assertEqual([], world.violations)
+                self.assertTrue(world.tier == 5 or "没调回" in loop.message or world.saved["ledger"]["restore"], loop.message)
+
+
 class RestTests(unittest.TestCase):
     def test_says_why_it_skips_the_others(self):
         """玩家问「蝙蝠为什么只有 2 处」：开始打那句说完去几处，再说别的几处为什么不去。"""

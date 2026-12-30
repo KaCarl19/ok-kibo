@@ -266,6 +266,7 @@ class BuildTests(unittest.TestCase):
         plan = self.build([spot("a"), spot("b", 100.)], gates={"900001": 2})
         self.assertEqual((plan.min_tier, plan.want.tier), (2, 2))
         self.assertEqual(self.build([spot("a")], gates={"900002": 3}).min_tier, 1)
+        self.assertEqual((2, 1), (plan.first_tier, self.build([spot("a")], gates={"900002": 3}).first_tier))
         strong = [spot("a", levels=((1, 10), (2, 90)))]          # 要到第 2 档才出现，那就得按第 2 档的等级看打不打得过
         with self.assertRaisesRegex(ValueError, "等级太高 1 处"):
             hp.build(strong, Want(("900001",), max_level=50), RATES, region="xysg", gates={"900001": 2}, **ANY)
@@ -581,6 +582,36 @@ class PlacesTests(unittest.TestCase):
             self.assertEqual({line: want}, self.places(*spots, lines=(line,), max_level=cap, gates={"900002": 2}, climb=climb))
             plan = hp.build(spots, Want(line.codes, max_level=cap, lines=(line,)), RATES, region="xysg", gates={"900002": 2}, climb=climb, **ANY)
             self.assertEqual((tier, want[0]), (plan.want.tier, len(plan.spots)))
+
+
+class FixedLevelTests(unittest.TestCase):
+    """他自己选了打第几级的：就照那一级看，不为进化形态、也不为多出几只往上调。"""
+
+    def test_each_map_has_its_own_lowest(self):
+        """弗利斯城邦没有第 1 档：选 1 的，在那里算第 2 档。别的照选的来。"""
+        self.assertEqual([1, 2, 5, 7], [hp.step("xysg", n) for n in (1, 2, 5, 7)])
+        self.assertEqual([2, 2, 5, 7], [hp.step("fls", n) for n in (1, 2, 5, 7)])
+
+    def test_the_real_levels_agree(self):
+        """hp.FLOOR 是照本机资料写的：游戏更新以后变了，这里先知道。"""
+        for region, name in hp.MAPS.items():
+            if (book := hp.load(region)) is None:
+                self.skipTest("本机没有群落资料")
+            first = [min(dict(one.levels)) for one in book.spots if one.kind == "群落" and one.special and one.levels]
+            self.assertGreater(first.count(hp.step(region, 1)), .99 * len(first), name)
+
+    def test_the_plan_and_the_list_stay_on_it(self):
+        """乙要第 2 档才出现。选 1 的碰不上它；选 2、选 5 的带着它。几处能去，填单子的时候和开跑时一样多。"""
+        up, family = dict(levels=((1, 10), (2, 20), (5, 50))), Line("甲", ("900001", "900002"), True)
+        spots = [spot("a", **up), spot("b", 300., members=(("900002", 2),), **up)]
+        more = dict(gates={"900002": 2}, climb=False)
+        for tier, late, n in ((1, ("900002",), 1), (2, (), 2), (5, (), 2)):
+            with self.subTest(tier=tier):
+                plan = hp.build(spots, Want(family.codes, tier=tier, lines=(family,)), RATES, region="xysg", easy=None, **more, **ANY)
+                self.assertEqual((tier, late, n), (plan.want.tier, plan.want.late, len(plan.spots)))
+                self.assertLessEqual(plan.min_tier, tier, "不会说这一单非得更高一档不可")
+                (count, why), = hp.places((family,), spots, RATES, tier=tier, **more, **ANY).values()
+                self.assertEqual((n, 2 - n), (count, sum(why.values())))
 
 
 class ForecastTests(unittest.TestCase):

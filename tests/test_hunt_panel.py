@@ -40,8 +40,10 @@ class World:
 
 
 def spot(n, region, x, *members, level=9, **more):
+    """level：每一级上它们都是几级；写成一串的，一级一个。弗利斯城邦没有第 1 级。"""
     from src.kibo.hunt_plan import Spot
-    return Spot(f"{region}:{n}", region, f"演示{n}", float(x), 0., members, 600., ((1, level), (2, level)), site=f"群落{n}", **more)
+    levels = tuple(level) if isinstance(level, (list, tuple)) else (level, level)
+    return Spot(f"{region}:{n}", region, f"演示{n}", float(x), 0., members, 600., tuple((i, one) for i, one in enumerate(levels, 1) if region == "xysg" or i > 1), site=f"群落{n}", **more)
 
 
 def land(only=("xysg", "fls"), **more):
@@ -112,29 +114,141 @@ class Sums(unittest.TestCase):
     def test_the_list_counts_each_kind_alone(self):
         from src.ui.panels.p_hunt import survey
         self.world = land(gates={"xysg": {CHILD: 2}})
-        self.assertEqual({("xysg", True): {BABY: 1, CHILD: 1, CHICK: 1, RABBIT: 1}, ("xysg", False): {BABY: 1, CHICK: 1, RABBIT: 1}, ("fls", True): {HEN: 2}, ("fls", False): {HEN: 2}},
-                         survey().kinds, "还不能调世界等级的号，碰不上要高一档才出现的")
+        low, high = {BABY: 1, CHICK: 1, RABBIT: 1}, {BABY: 1, CHILD: 1, CHICK: 1, RABBIT: 1}
+        self.assertEqual({("xysg", 1): low, **{("xysg", n): high for n in range(2, 8)}, **{("fls", n): {HEN: 2} for n in range(2, 8)}},
+                         survey().kinds, "第 1 级碰不上要高一级才出现的；弗利斯城邦没有第 1 级")
         self.world = land(only=("xysg",))
         self.assertEqual({"xysg"}, set(survey().books))
         self.world = World()
         self.assertEqual(({}, {}), (survey().books, survey().kinds))
 
     def test_it_counts_what_the_order_counts(self):
-        """列表里写的几处，和写单子那边数的是同一个数：挨着别的种类的、等级高的、要高一档才出现的，都一样。"""
+        """列表里写的几处，和写单子那边数的是同一个数，七级都是：挨着别的种类的、等级高的、要高一级才出现的，都一样。"""
         from src.tasks import hunt_hands
         from src.ui.panels.p_hunt import survey
         rows = (0, [RABBIT]), (10, [CHICK]), (100, [RABBIT, CHICK]), (200, [CHICK]), (300, [BABY]), (310, [CHILD])
         seen = []
         for level in (12, 60, None):
-            self.world = crowd(*rows, level=30, gates={"xysg": {CHILD: 2}})
+            self.world = crowd(*rows, level=(30, 40, 50, 60, 70, 80, 90), gates={"xysg": {CHILD: 2}})
             self.world.level = level
-            for tiers in (False, True):
-                kinds = survey().kinds.get(("xysg", tiers), {})
+            made = survey()
+            for low in range(1, 8):
+                kinds = made.kinds["xysg", low]
                 for code in CODES:
-                    with self.subTest(level=level, tiers=tiers, code=code):
-                        self.assertEqual([kinds.get(code, 0)], [maps["xysg"][0] for maps in hunt_hands.places([(code, False)], tiers=tiers).values()])
-            seen.append(kinds.get(RABBIT, 0))
-        self.assertEqual([0, 2, 2], seen, "队伍才 12 级的去不了 30 级的；不知道几级就不按等级挑")
+                    with self.subTest(level=level, low=low, code=code):
+                        self.assertEqual([kinds.get(code, 0)], [maps["xysg"][0] for maps in hunt_hands.places([(code, False)], region="xysg", low=low).values()])
+            seen.append([made.kinds["xysg", low].get(RABBIT, 0) for low in (1, 5, 7)])
+            self.assertEqual([made.kinds["xysg", 1].get(code, 0) for code in CODES], [maps["xysg"][0] for code in CODES for maps in hunt_hands.places([(code, False)], tiers=False).values()])
+        self.assertEqual([[0, 0, 0], [2, 2, 0], [2, 2, 2]], seen, "队伍才 12 级的去不了 30 级的，60 级的打到 74 级；不知道几级就不按等级挑")
+
+    def test_the_level_counts_with_and_without_the_quest(self):
+        """做没做完主线、看没看过地形，每一级几处都和单子那边数的一样。"""
+        from src.tasks import hunt_hands
+        from src.ui.panels.p_hunt import FULL_ORDER, dig, survey
+        homes = spot(1, "xysg", 0, (BABY, 3), level=(10, 30, 60)), replace(spot(3, "xysg", 120, (RABBIT, 4), level=(10, 30, 60)), quest=True), spot(4, "xysg", 900, (RABBIT, 4), level=(40, 80, 90))
+        self.world = World({"xysg": homes, "fls": (spot(5, "fls", 0, (RABBIT, 2), level=(0, 30, 60)),)}, level=30)
+        made = survey()
+        with patch.object(hunt_hands, "site_of", lambda region, mark=(): Site(self.world.homes[region], (900.,))):
+            _stamp, _region, site, (kinds, full) = dig(made, "xysg")
+        for low in (1, 2, 3):
+            for past, book in ((False, made.kinds), (True, made.full)):
+                with self.subTest(low=low, past=past):
+                    asked = {region: found[0] for maps in hunt_hands.places([(BABY, False)], region="xysg", low=low, past=past).values() for region, found in maps.items()}
+                    self.assertEqual(asked["xysg"], book["xysg", low].get(BABY, 0))
+            asked = {region: found[0] for maps in hunt_hands.places([(RABBIT, False)], region="xysg", low=low, past={one: True for one in FULL_ORDER}).values() for region, found in maps.items()}
+            self.assertEqual([asked["xysg"], asked["fls"]], [made.full["xysg", low].get(RABBIT, 0), made.full["fls", max(low, 2)].get(RABBIT, 0)], low)
+        self.assertEqual(([2, 1, 0], [1, 1, 0]), ([made.full["xysg", low].get(RABBIT, 0) for low in (1, 2, 3)], [full["xysg", low].get(RABBIT, 0) for low in (1, 2, 3)]), "看过地形的，洞里那一处不算")
+        self.assertEqual({1, 2, 3, 4, 5, 6, 7}, {level for _region, level in kinds})
+
+    def test_the_guess_is_the_plan_of_that_level(self):
+        """选了第几级，算的就是那一级的：去哪几处、碰不上谁，和单子交过去以后排的一样。队伍再强也不替他往上调。"""
+        from src.kibo import hunt_plan
+        rows = (0, [BABY]), (200, [CHILD]), (400, [RABBIT])
+        for team in (None, 30, 99):
+            for low in (1, 2, 3):
+                world = crowd(*rows, level=(10, 30, 60), gates={"xysg": {CHILD: 2}})
+                world.level = team
+                told = self.guess(world, BABY, RABBIT, low=low)
+                lines = hunt_plan.pick([(BABY, True), (RABBIT, True)])
+                want = hunt_plan.Want(tuple(code for line in lines for code in line.codes), tier=low, max_level=None if team is None else team + 14, lines=lines)
+                with self.subTest(team=team, low=low):
+                    try:
+                        plan = hunt_plan.build(world.homes["xysg"], want, world.rates(), region="xysg", gates={CHILD: 2}, climb=False, pure=True)
+                    except ValueError:
+                        self.assertEqual((0, True), (told.kills, bool(told.why)))
+                        continue
+                    self.assertEqual((len(plan.spots), low), (sum(one.places for one in told.shares), plan.want.tier))
+                    self.assertEqual({CHILD: 2} if low == 1 else {}, told.needs)
+                    self.assertEqual({(30, 30), (10, 10), (60, 60)} & {told.foes}, {({1: 10, 2: 30, 3: 60}[low],) * 2})
+
+    def test_which_level_would_be_better(self):
+        """还不出现的，往上找最近的、原来打得到的一种不少的那一级；太强的，往下找最高的、低一点打得到的全都打得到的那一级。没有就不出主意。"""
+        gates, levels = {"xysg": {CHILD: 2}}, (10, 30, 50, 70, 90, 100, 110)
+
+        def ask(team, low, *wants, rows=((0, [BABY]), (200, [CHILD]), (400, [RABBIT])), **more):
+            world = crowd(*rows, level=levels, gates=gates)
+            world.level = team
+            return self.guess(world, *wants, low=low, **more)
+        self.assertEqual(2, ask(30, 1, BABY).better, "带着的进化形态，第 2 级就有")
+        self.assertEqual(0, ask(30, 1, BABY, tiers=False).better, "这个号还不能调")
+        self.assertEqual(0, ask(10, 1, BABY).better, "第 2 级打不过，去了也碰不上")
+        self.assertEqual(0, ask(30, 1, RABBIT).better)
+        self.assertEqual((2, "选的这几种要世界等级 2 级才出现。改成 2 级再打。"), (lambda one: (one.better, one.why))(ask(30, 1, (CHILD, False))))
+        got = ask(40, 5, BABY, RABBIT)
+        self.assertEqual((2, True, "选的这几种在这一级比你的队伍高太多，打不过。把世界等级选低一点。", (90, 90)), (got.better, got.calm, got.why, got.foes), "第 3 级打得过，可比队伍高：换过去又会叫他选低，不如一次说到位")
+        mixed = World({"xysg": (spot(1, "xysg", 0, (BABY, 2), level=levels), spot(2, "xysg", 200, (RABBIT, 2), level=(10, 12, 14, 16)))}, level=40)
+        got = self.guess(mixed, BABY, RABBIT, low=4)
+        self.assertEqual((2, "", (16, 16)), (got.better, got.why, got.foes), "一种太强、一种正好：先打正好的，说一声改成几级都打得过")
+        lost = World({"xysg": (spot(1, "xysg", 0, (CHILD, 2), level=(10, 30)), spot(2, "xysg", 200, (RABBIT, 2), level=(10, 90)))}, level=40, gates=gates)
+        self.assertEqual(0, self.guess(lost, (CHILD, False), RABBIT, low=1).better, "调上去碰得上它，可目绒兔就打不过了：不出这个主意")
+        self.assertEqual(0, self.guess(lost, (CHILD, False), RABBIT, low=2).better, "调下来也一样，会丢一种")
+
+    def test_the_way_down_never_takes_itself_back(self):
+        """说「就都打得过」的，换过去就真没有一处太强，也不比队伍高：不能点完又叫他选低。做不到的，指最低的那一级，只说多一些。"""
+        from src.ui.panels.p_hunt import _levels
+        rows = World({"xysg": (spot(1, "xysg", 0, (BABY, 2), level=(10, 30, 45, 60, 80, 90, 99)), spot(2, "xysg", 200, (BABY, 2), level=(22, 57, 60, 70, 88, 90, 99)),
+                               spot(3, "xysg", 400, (CHILD, 2), level=(12, 40, 60, 75, 80, 90, 99)), spot(4, "xysg", 600, (RABBIT, 2), level=(20, 28, 32, 50, 74, 90, 99)))}, gates={"xysg": {CHILD: 2}})
+        seen = set()
+        for team in (8, 25, 45, 60):
+            for wants in ((BABY,), (RABBIT,), (BABY, RABBIT), ((CHILD, False), RABBIT)):
+                rows.level = team
+                told = {low: self.guess(rows, *wants, low=low) for low in _levels("xysg")}
+                for low, one in told.items():
+                    if not 0 < one.better < low:
+                        self.assertFalse(one.calm)
+                        continue
+                    there = told[one.better]
+                    seen.add(one.calm)
+                    with self.subTest(team=team, wants=wants, low=low, better=one.better):
+                        self.assertGreater(there.own, one.own)
+                        if one.calm:
+                            self.assertLessEqual(there.foes[1], team)
+                            self.assertEqual(0, sum(maps["xysg"][1].get("等级太高", 0) for maps in there.found.values()))
+                            self.assertEqual(one.needs, there.needs, "低到有的都不出现了，不算都打得过")
+        self.assertEqual({True, False}, seen)
+
+    def test_a_form_that_no_level_brings(self):
+        """要高一级才出现、可换过去也打不到的：写真正的缘故。只在夜里的、太强的都算；换一级就打得到的不算。已经在别处说过的（要做完主线的那几处）不重复。"""
+        gates = {"xysg": {CHILD: 2}}
+        night = World({"xysg": (spot(1, "xysg", 0, (BABY, 2)), *(spot(n, "xysg", 100 * n, (CHILD, 2), appear="夜晚") for n in (2, 3)), replace(spot(4, "xysg", 600, (CHILD, 2)), quest=True))}, gates=gates)
+        self.assertEqual({CHILD: "2 处只在夜晚出现，软件还不会挑时候"}, self.guess(night, BABY).vain)
+        self.assertEqual({}, self.guess(night, BABY, low=2).vain, "已经出现了，就不是等级的事")
+        self.assertEqual({}, self.guess(night, BABY, done=("xysg",)).vain, "做完主线的那一处，2 级打得到")
+        self.assertEqual({}, self.guess(night, BABY, tiers=False).vain)
+        strong = World({"xysg": (spot(1, "xysg", 0, (BABY, 2), level=(10, 50)), spot(2, "xysg", 200, (CHILD, 2), level=(10, 48)), spot(3, "xysg", 400, (CHILD, 2), level=(10, 52)))}, level=20, gates=gates)
+        got = self.guess(strong, BABY)
+        self.assertEqual(({CHILD: "它大约 48 到 52 级，比你的队伍高太多"}, 0), (got.vain, got.better))
+        self.assertEqual({}, self.guess(replace(strong, level=45), BABY).vain)
+
+    def test_the_level_belongs_to_the_map(self):
+        """弗利斯城邦没有第 1 级：选 1 的，在那里照第 2 级看。换回新芽山谷还是 1。"""
+        draft = self.draft(HEN, region="fls")
+        self.assertEqual((2, 1, 1), (draft.at(), draft.at("xysg"), draft.low))
+        self.assertEqual((5, 5), (lambda one: (one.at(), one.at("xysg")))(replace(draft, low=5)))
+        self.assertEqual((2, 1), (lambda one: (one.at(), one.at("xysg")))(replace(draft, low=5, tiers=False)))
+        world = World({"xysg": (), "fls": (spot(4, "fls", 0, (HEN, 5), level=(0, 20, 60)),)}, level=30)
+        got = self.guess(world, HEN, region="fls")
+        self.assertEqual((1, (20, 20), 0), (got.shares[0].places, got.foes, got.better))
 
     def test_each_kind_says_where_it_can_go(self):
         """一家子住在一起的那一处只算一处；这张图上没有的、去不了的，带着哪张图有、为什么。"""
@@ -191,19 +305,17 @@ class Sums(unittest.TestCase):
         self.assertEqual(((), 2), (lambda one: (one.others, one.shares[0].places))(self.guess(beside, RABBIT)), "挨着的是另一处，不算混着")
 
     def test_one_that_only_comes_out_higher_up(self):
-        """有的进化形态要高一档才出现，带着它，整张单子就都在那一档打。不动世界等级的号碰不上它，也不能照样算着几处。
-        为了多出几只才调高的，要知道队伍几级、那一档的怪不比队伍高：和真开跑时一样挑。"""
+        """有的进化形态要高一级才出现：照他选的那一级说，碰不上的写明要第几级，不替他往上调。队伍几级都一样。"""
         world = land(gates={"xysg": {CHILD: 2, HEN: 3}}, level=30)
-        said = lambda one: (one.late, one.tier, one.missed)
-        self.assertEqual((("水灵偶",), "启之星泉", ()), said(self.guess(world, BABY)))
-        for level in (None, 8):
+        for level in (None, 8, 30):
             with self.subTest(level=level):
-                self.assertEqual(((), "", ("水灵偶",)), said(self.guess(replace(world, level=level), BABY)))
-                self.assertEqual((("水灵偶",), "启之星泉", ()), said(self.guess(replace(world, level=level), (CHILD, False))), "只打它一种，不调高就没得打")
-        self.assertEqual(((), "", ()), said(self.guess(world, RABBIT)))
-        self.assertEqual(((), "", ()), said(self.guess(world, (BABY, False))))
-        low = self.guess(world, BABY, tiers=False)
-        self.assertEqual((((), "", ("水灵偶",)), 1), (said(low), low.shares[0].places))
+                there = replace(world, level=level)
+                self.assertEqual([({CHILD: 2}, 1), ({}, 2)], [(one.needs, one.shares[0].places) for one in (self.guess(there, BABY, low=low) for low in (1, 2))])
+                alone = self.guess(there, (CHILD, False))
+                self.assertEqual((0, {CHILD: 2}, 2), (alone.kills, alone.needs, alone.better), "只打它一种的，第 1 级开始不了，告诉他改成几级")
+        self.assertEqual([{}, {}], [self.guess(world, one).needs for one in (RABBIT, (BABY, False))])
+        low = self.guess(world, BABY, tiers=False, low=5)
+        self.assertEqual(({CHILD: 2}, 1, 0), (low.needs, low.shares[0].places, low.better), "这个号还不能调：选过几都不算")
         self.assertIn("世界等级", str(self.guess(world, (CHILD, False), tiers=False).found))
 
     def test_only_what_is_on_the_list_is_counted(self):
@@ -272,8 +384,9 @@ class Sums(unittest.TestCase):
     def test_what_is_handed_over(self):
         """一种一种地交过去，各自写着带不带进化形态；这张图上去不了的那几种不带。"""
         got = self.order(land(), BABY, (CHICK, False), (HEN, False), hours=4, after="continue", tiers=False)
-        self.assertEqual(dict(kinds=[(BABY, True), (CHICK, False)], region="xysg", hours=4., after="continue", tiers=False, who=0, raise_first=True, dress=True, past=False, most=24, anyway=True), got,
+        self.assertEqual(dict(kinds=[(BABY, True), (CHICK, False)], region="xysg", hours=4., after="continue", low=None, tiers=False, who=0, raise_first=True, dress=True, past=False, most=24, anyway=True), got,
                          "该问的这一页都问过了，进了游戏不再问一遍，那时候人可能走开了")
+        self.assertEqual([1, 4], [self.order(land(), BABY, low=low)["low"] for low in (1, 4)], "第几级每次都写：流程就在那一级打，不替他往上调")
 
     def test_goes_on_unless_he_said_stop(self):
         """主人 2026-12-24：默认接着打。1.1.1 以前没动过也存着「停下」，分不出是不是他选的，照新的默认；以后亲手选的停下记得住。"""
@@ -287,13 +400,24 @@ class Sums(unittest.TestCase):
     def test_remembered_and_mended(self):
         """存盘的样子读回来还是它；哪一项坏了只丢那一项。"""
         from src.ui.panels.p_hunt import Draft
-        mine = self.draft(BABY, (RABBIT, False), region="fls", hours=8, after="continue", tiers=False, who=3, raise_first=False, dress=False)
+        mine = self.draft(BABY, (RABBIT, False), region="fls", hours=8, after="continue", low=4, tiers=False, who=3, raise_first=False, dress=False)
         self.assertEqual(mine, Draft.of(mine.row()))
+        self.assertEqual([1, 2, 7], [Draft.of({"low": low}).low for low in (1, 2, 7)])
+        self.assertEqual([1] * 8, [Draft.of(saved).low for saved in ({}, *({"low": low} for low in (0, 8, -1, True, "2", 2., None)))], "以前的单子没有这一项，写坏了的也是，都当第 1 级")
         self.assertEqual(-1, Draft.of({"who": -1}).who)
         for bad in (None, [], "x", {"wants": 5}, {"wants": True}, {"hours": 2.0}, {"region": "别处", "hours": True, "after": 3, "tiers": "是", "who": 4, "raise_first": 1, "dress": 0}, {"who": True}, {"who": "2"}):
             self.assertEqual(Draft(), Draft.of(bad))
         got = Draft.of({"wants": [["没有这种", True], ["500297", True], [BABY], [RABBIT, "是"], [CHICK, True], [CHICK, False]], "hours": 7, "region": "fls"})
         self.assertEqual((1, CHICK, "fls", 2), (len(got.wants), got.wants[0].code, got.region, got.hours))
+
+    def test_the_level_is_called_one_thing(self):
+        """页面上选的是「几级」：说它的话里不混着写「第几档」，也没有数字以外的英文。"""
+        from src.ui.texts import TEXTS
+        mine = {key: text for key, text in TEXTS.items() if key.startswith(("hunt.low", "hunt.row_need", "hunt.row_part", "hunt.row_missed", "hunt.row_never", "hunt.list_", "hunt.need_higher", "hunt.need_weaker", "hunt.guess_high"))}
+        self.assertGreater(len(mine), 15)
+        for key, text in mine.items():
+            self.assertNotIn("档", text, key)
+        self.assertNotIn("hunt.late", TEXTS)
 
     def test_overlapping_kinds_from_a_file(self):
         """界面上拼不出来，存盘的文件里可能有：两种的进化形态重了。合成一系算，两行都说得出话。"""
@@ -308,10 +432,14 @@ class Sums(unittest.TestCase):
         from tempfile import TemporaryDirectory
         from src.tasks import hunt_hands
         from src.ui.panels.p_hunt import WHO
-        order = self.order(land(), BABY, (CHICK, False), hours=1, who=2, raise_first=False)
+        order = self.order(land(), BABY, (CHICK, False), hours=1, who=2, raise_first=False, low=3)
         with TemporaryDirectory() as folder, patch.object(hunt_hands, "ORDER", Path(folder) / "order.json"):
             made = hunt_hands.write_order(**order)
             self.assertEqual(hunt_hands.HERE, hunt_hands.write_order(**{**order, "who": WHO[-1]}).who)
+            self.assertEqual((3, None), (made.low, hunt_hands.write_order(**{**order, "low": None, "tiers": False}).low))
+        from src.kibo.hunt_loop import TIERS
+        from src.ui.panels.p_hunt import TOP
+        self.assertEqual(len(TIERS), TOP)
         self.assertEqual((hunt_hands.AUTO, hunt_hands.HERE, False, None), (WHO[0], WHO[-1], made.raise_first, made.high))
         self.assertEqual(("xysg", 1., "continue", True, True, 24, 2), (made.region, made.hours, made.after, made.tiers, made.anyway, made.most, made.who))
         self.assertEqual([("水灵仔一系", (BABY, CHILD, GROWN)), ("苗鸡", (CHICK,))], [(line.text, line.codes) for line in made.lines])
@@ -329,6 +457,8 @@ class Page(Board):
             stack.enter_context(part)
         from src.ui import hunting as reader
         reader.passed.clear()
+        self.tops = {}                                                   # 上次看到这个号最高能选第几级
+        stack.enter_context(patch.object(p_hunt, "unlocked", lambda: self.tops))
         self.site, self.waits = lambda region, mark: None, True          # 默认没有地形：照资料说「大约」
         from src.tasks import hunt_hands
         stack.enter_context(patch.object(hunt_hands, "site_of", lambda region, mark=(): self.site(region, mark)))
@@ -352,6 +482,12 @@ class Page(Board):
             env.pump(.02)
         self.feed(panel, self.last, **self.more)
         settle()
+
+    def again(self, panel):
+        """资料换过了：重读一遍。先喂一下它才知道要读，不然干等到超时。"""
+        panel.land = None
+        self.feed(panel, self.last)
+        self.ready(panel)
 
     def add(self, panel, name):
         panel.add.clicked.emit()
@@ -402,7 +538,7 @@ class Adding(Page):
         self.assertRegex(panel.within.text(), r"^打 2 小时，出一只的机会大约 \d+%。$")
         self.assertRegex(panel.why.text(), r"^平均 .+出一只特殊的，每小时大约打 \d+ 只。会自己打开游戏", "窗口小的时候，不用往下翻也看得到")
         self.assertEqual(2, len(panel.each.text().splitlines()), "先写总的，再一种一种分开")
-        self.assertEqual({"region": "xysg", "wants": [[BABY, True], [RABBIT, True]], "hours": 2, "then": "continue", "tiers": True, "who": 0, "raise_first": True, "dress": True, "done": [], "guessed": []}, self.prefs.data["hunt"])
+        self.assertEqual({"region": "xysg", "wants": [[BABY, True], [RABBIT, True]], "hours": 2, "then": "continue", "low": 1, "tiers": True, "who": 0, "raise_first": True, "dress": True, "done": [], "guessed": []}, self.prefs.data["hunt"])
 
     def test_who_fights(self):
         """没进游戏就能选，下次打开还在，跟着单子交过去。没选过的是「自动」，以前存着 0 的也是；谁在场谁打另有一项。"""
@@ -502,44 +638,305 @@ class Adding(Page):
         self.add(panel, "苗鸡")
         self.assertFalse(panel.others.isVisible())
 
-    def test_a_higher_level_for_the_whole_order_is_said(self):
+    def test_an_evolved_form_that_only_comes_out_higher_up(self):
+        """带着的进化形态这一级碰不上：那一行写明要第几级，旁边给「改成 2 级」。他点了才换，加奇波、换图都不替他换。"""
         self.land = replace(land(), gates={"xysg": {CHILD: 2}}, level=30)
         panel = self.page()
+        self.assertFalse(panel.low_go.isVisible())
         self.add(panel, "水灵仔")
-        self.assertEqual("水灵偶要到「启之星泉」才出现，所以整张单子都在那一档打，不会调到最低。想在低一点的档打，就别带。", panel.late.text())
-        space(panel.tiers)
+        self.assertEqual(("新芽山谷大约有 1 处。水灵偶要世界等级 2 级才出现，这次碰不上。", 1), (self.notes(panel)[0][1], panel.draft.low))
+        self.assertEqual(("text2", True, "改成 2 级，水灵偶也打得到"), (panel.rows[0].note.property("ink"), panel.low_go.isVisible(), panel.low_go.text()))
+        panel.low_go.clicked.emit()
         self.ready(panel)
-        self.assertEqual("水灵偶要到更高的世界等级才出现，这次碰不上。", panel.late.text())
+        self.assertEqual((1, 2, False), (panel.low.currentIndex(), self.prefs.data["hunt"]["low"], panel.low_go.isVisible()))
+        self.assertIs(panel.low, panel.window().focusWidget(), "那一行收起来了，键盘留在下拉框上")
+        self.assertEqual("连同水灵偶，新芽山谷大约有 2 处。", self.notes(panel)[0][1])
+        self.assertIn("等级越高它们越耐打", panel.higher.text())
+        space(panel.tiers)                                               # 这个号还不能调
+        self.ready(panel)
+        self.assertEqual("新芽山谷大约有 1 处。水灵偶要更高的世界等级才出现，这个号现在碰不上。", self.notes(panel)[0][1])
+        self.assertFalse(panel.low_go.isVisible() or panel.low_row.isVisible() or panel.higher.isVisible())
         panel.add.clicked.emit()
-        self.assertNotIn("水灵偶", [one.name for one in panel.list.rows.rows if one.here], "列表里也别写着这里有")
-        panel.shut.clicked.emit()
-        space(panel.rows[0].family)
-        self.ready(panel)
-        self.assertFalse(panel.late.isVisible())
+        self.assertNotIn("水灵偶", [one.name for one in panel.list.rows.rows], "调不了的，列表里也别叫他去调")
 
     def test_the_one_you_picked_does_not_come_out_at_this_level(self):
-        """不知道队伍几级的，流程不为一种形态往高调。他挑的正是要高一档才出现的那种：那一行要说碰不上它，还要说怎么才打得到，不能写成「大约有 1 处」。"""
+        """他挑的正是要高一级才出现的那种：那一行说清要第几级、现在选的是几级。不能调等级的，不叫他去选。"""
         self.land = replace(land(), gates={"xysg": {CHILD: 2}})
         panel = self.page()
         self.add(panel, "水灵偶")
-        self.assertEqual("水灵偶要到更高的世界等级才出现，这次碰不上，只打水灵仔，新芽山谷大约 1 处。想打它，就去掉「连同进化形态」。", self.notes(panel)[0][1])
-        self.assertEqual("warn", panel.rows[0].note.property("ink"))
+        self.assertEqual("水灵偶要世界等级 2 级才出现，这次只打水灵仔，新芽山谷大约 1 处。", self.notes(panel)[0][1])
+        self.assertEqual(("warn", True), (panel.rows[0].note.property("ink"), panel.go.isEnabled()))
         space(panel.tiers)
         self.ready(panel)
-        self.assertEqual("新芽山谷打不到水灵偶，只有水灵仔，大约 1 处。", self.notes(panel)[0][1], "这个号还不能调等级，去掉勾也没用，不出这个主意")
+        self.assertEqual("新芽山谷打不到水灵偶，只有水灵仔，大约 1 处。水灵偶要更高的世界等级才出现，这个号现在碰不上。", self.notes(panel)[0][1])
         space(panel.tiers)
         self.ready(panel)
         space(panel.rows[0].family)
         self.ready(panel)
-        self.assertEqual("新芽山谷大约有 1 处。", self.notes(panel)[0][1], "单独打它，就调到它会出现的那一档")
+        self.assertEqual("水灵偶要世界等级 2 级才出现，现在选的是 1 级，这次不打它。", self.notes(panel)[0][1])
+        self.assertEqual((False, "选的这几种要世界等级 2 级才出现。改成 2 级再打。"), (panel.go.isEnabled(), panel.why.text()))
+        panel.low_go.clicked.emit()
+        self.ready(panel)
+        self.assertEqual(("新芽山谷大约有 1 处。", True), (self.notes(panel)[0][1], panel.go.isEnabled()))
+
+    def test_waiting_for_the_level_and_for_the_quest(self):
+        """夜猫鸮：几处要高一级才出现，另外几处要先做完主线。两样都要说。另一张图上打得到的，也告诉他。"""
+        self.land = World({"xysg": (spot(1, "xysg", 0, (CHILD, 2)), spot(2, "xysg", 200, (CHILD, 2)), replace(spot(3, "xysg", 400, (CHILD, 2)), quest=True)), "fls": (spot(4, "fls", 0, (CHILD, 5)),)},
+                          gates={"xysg": {CHILD: 2}})
+        self.prefs.data["hunt"] = {"wants": [[CHILD, False]]}
+        panel = self.page()
+        self.assertEqual("水灵偶要世界等级 2 级才出现，现在选的是 1 级，这次不打它。另外 1 处要做完主线「约定的夙愿之星」才出现。弗利斯城邦有 1 处能去。", self.notes(panel)[0][1])
+
+    def test_which_level_to_fight_at(self):
+        """主人 2026-12-29：「可以选择刷多少世界等级的怪，默认1级」。七级都摆着，选了记得住，跟着单子交过去；排在奇波前面。"""
+        from src.kibo.hunt_loop import TIERS
+        panel = self.page()
+        self.assertEqual([f"{n} 级 {name}" for n, name in enumerate(TIERS, 1)], [panel.low.itemText(i) for i in range(panel.low.count())])
+        self.assertEqual((0, "世界等级"), (panel.low.currentIndex(), panel.low.accessibleName()))
+        self.assertIn("打的时候大世界用哪一级。越高它们越强，打得越慢；停下时调回你原来的。", panel.low_row.note.text())
+        self.add(panel, "目绒兔")
+        self.assertEqual(1, self.p.order_of(panel.draft, panel.told)["low"], "没动过的也写着：就在第 1 级，不替他往上调")
+        panel.low.setCurrentIndex(4)
+        panel.low.activated.emit(4)
+        self.ready(panel)
+        self.assertEqual((5, 5), (self.prefs.data["hunt"]["low"], self.p.order_of(panel.draft, panel.told)["low"]))
+        self.assertEqual(4, self.page().low.currentIndex(), "下次打开还在")
+        self.assertLess(panel.low.mapTo(panel, panel.low.rect().topLeft()).y(), panel.add.mapTo(panel, panel.add.rect().topLeft()).y())
+        space(panel.tiers)
+        self.ready(panel)
+        self.assertEqual((True, 5, None), (panel.low_row.isHidden(), self.prefs.data["hunt"]["low"], self.p.order_of(panel.draft, panel.told)["low"]), "收起来，记着，不交过去")
+        space(panel.tiers)
+        self.assertEqual((False, 4), (panel.low_row.isHidden(), panel.low.currentIndex()))
+
+    def test_how_strong_they_are_there(self):
+        """选高了的，说清它们几级、比不比队伍高。只提醒，照样能开始；一种都打不过了才不让，告诉他改成几级。"""
+        self.land = crowd((0, [RABBIT]), (200, [RABBIT]), level=(10, 40, 90))
+        self.land.level = 30
+        panel = self.page()
+        self.add(panel, "目绒兔")
+        note = lambda: (panel.low_say.text(), panel.low_say.property("ink"))
+        plain = "打的时候大世界用哪一级。越高它们越强，打得越慢；停下时调回你原来的。"
+        self.assertEqual(("这次去打的奇波大约 10 级，你的队伍大约 30 级。", "text2"), note())
+        self.assertEqual(plain + note()[0], panel.low.accessibleDescription())
+        panel._set(low=2)
+        self.ready(panel)
+        self.assertEqual(("这次去打的奇波大约 40 级，比你的队伍（大约 30 级）高，打得慢，也容易倒下。选低一点更稳。", "warn"), note())
+        self.assertEqual((plain, "text2"), (panel.low_row.note.text(), panel.low_row.note.property("ink")), "平常那句另起一行，不跟着变颜色")
+        self.assertEqual(note()[0], panel.low.accessibleDescription(), "要提醒的时候，念的就是提醒的那句")
+        self.assertTrue(panel.go.isEnabled())
+        panel._set(low=3)
+        self.ready(panel)
+        self.assertEqual((False, "选的这几种在这一级比你的队伍高太多，打不过。把世界等级选低一点。", "改成 1 级，就都打得过", True), (panel.go.isEnabled(), panel.why.text(), panel.low_go.text(), panel.low_go.isVisible()))
+        self.assertEqual(("它们大约 90 级，比你的队伍（大约 30 级）高太多。", "warn"), note(), "打不过的，不说「打得慢」")
+        panel.low_go.clicked.emit()
+        self.ready(panel)
+        self.assertEqual(("text2", False), (note()[1], panel.low_go.isVisible()), "点完不能又叫他选低")
+        self.land = replace(self.land, level=5)                          # 最低那一级就比队伍高：没有更低的可选，不叫他选低一级
+        panel._set(low=1)
+        self.again(panel)
+        self.assertEqual(("warn", True, False), (note()[1], "已经是最低的一级了，先把队伍练高一点更稳。" in note()[0], "选低一点" in note()[0]))
+        self.land = replace(self.land, level=None)
+        self.again(panel)
+        self.assertEqual(("这次去打的奇波大约 10 级。", "text2"), note())
+        panel._set(low=2)
+        self.ready(panel)
+        self.assertEqual(("还不知道你的队伍几级，选高了可能打不过。先让软件看一遍角色和背包。这次去打的奇波大约 40 级。", "warn"), note())
+
+    def test_the_link_says_what_it_brings(self):
+        self.land = World({"xysg": (spot(1, "xysg", 0, (BABY, 3)), spot(2, "xysg", 100, (CHILD, 3)), spot(3, "xysg", 200, (GROWN, 3)))}, gates={"xysg": {CHILD: 2, GROWN: 2}})
+        panel = self.page()
+        self.add(panel, "水灵仔")
+        self.assertEqual("改成 2 级，水灵偶等 2 种也打得到", panel.low_go.text())
+        self.assertEqual("世界等级改成 2 级，水灵偶等 2 种也打得到", panel.low_go.accessibleName())
+        self.assertEqual("新芽山谷大约有 1 处。水灵偶、汐灵偶要世界等级 2 级才出现，这次碰不上。", self.notes(panel)[0][1])
+        self.assertFalse(panel.low_cost.isVisible(), "处数没少、也没更强，没什么要付出的")
+
+    def test_the_link_says_what_it_costs(self):
+        """换高一级能多打一种，可别的可能去不了、奇波也比队伍高：写在链接下面，点以前就看得到。"""
+        self.land = World({"xysg": (spot(1, "xysg", 0, (BABY, 3), level=(22, 52)), spot(2, "xysg", 300, (BABY, 3), level=(30, 64)), spot(3, "xysg", 600, (BABY, 3), level=(32, 66)),
+                                    spot(4, "xysg", 900, (CHILD, 3), level=(32, 57)))}, level=45, gates={"xysg": {CHILD: 2}})
+        panel = self.page()
+        self.add(panel, "水灵仔")
+        self.assertEqual(("改成 2 级，水灵偶也打得到", "那样的话，它们会到 57 级，比你的队伍高，能去的从 3 处变成 2 处。", True), (panel.low_go.text(), panel.low_cost.text(), panel.low_cost.isVisible()))
+        self.assertEqual(panel.low_cost.text(), panel.low_go.accessibleDescription())
+        panel.low_go.clicked.emit()
+        self.ready(panel)
+        self.assertEqual((2, False, False), (panel.draft.low, panel.low_go.isVisible(), panel.low_cost.isVisible()))
+        self.land = replace(self.land, level=None)                       # 不知道队伍几级：不说比它高，说会到几级
+        panel._set(low=1)
+        self.again(panel)
+        self.assertEqual("那样的话，它们会到 66 级。", panel.low_cost.text())
+
+    def test_only_what_it_goes_for_is_counted(self):
+        """太强的那几处不去，写的几级就是真去打的那几处的，后面说一声更强的不去。"""
+        self.land = World({"xysg": (spot(1, "xysg", 0, (BABY, 3), level=12), spot(2, "xysg", 300, (RABBIT, 3), level=88))}, level=40)
+        panel = self.page()
+        self.add(panel, "水灵仔")
+        self.assertEqual("这次去打的奇波大约 12 级，你的队伍大约 40 级。", panel.low_say.text())
+        panel._wants([*panel.draft.wants, self.p.Want(RABBIT)])
+        self.ready(panel)
+        self.assertEqual("这次去打的奇波大约 12 级（更强的不去），你的队伍大约 40 级。", panel.low_say.text())
+
+    def test_the_wheel_leaves_the_level_alone(self):
+        """选完以后下拉框还拿着键盘。鼠标停在它上面往下翻，翻的是页面，存着的世界等级不能悄悄变。方向键照旧能换。"""
+        from PySide6.QtCore import QEvent, QPoint, QPointF
+        from PySide6.QtGui import QKeyEvent, QWheelEvent
+        self.land = replace(land(), gates={"xysg": {CHILD: 2}})
+        panel = self.page(height=420)
+        self.add(panel, "水灵仔")
+        panel.low_go.clicked.emit()
+        self.ready(panel)
+        self.assertTrue(panel.low.hasFocus())
+        at = QPointF(panel.low.rect().center())
+        for down in (-120, 120):
+            wheel = QWheelEvent(at, panel.low.mapToGlobal(at), QPoint(), QPoint(0, down), Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False)
+            QApplication.sendEvent(panel.low, wheel)
+            self.assertFalse(wheel.isAccepted(), "没人要的滚轮会交给外面，翻的是页面")
+        settle()
+        self.assertEqual((2, 1), (self.prefs.data["hunt"]["low"], panel.low.currentIndex()))
+        QApplication.sendEvent(panel.low, QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Down, Qt.KeyboardModifier.NoModifier))
+        self.ready(panel)
+        self.assertEqual(3, self.prefs.data["hunt"]["low"])
+
+    def test_the_link_does_what_it_says(self):
+        """正重读资料的时候，算好的清空了，链接还摆着：点了就换成它写着的那一级，不能存成 1 级。"""
+        self.land = World({"xysg": (spot(1, "xysg", 0, (RABBIT, 3), level=(10, 20, 30, 38, 60, 70, 80)),)}, level=40)
+        self.prefs.data["hunt"] = {"wants": [[RABBIT, True]], "low": 7}
+        panel = self.page()
+        self.assertEqual("改成 4 级，就都打得过", panel.low_go.text())
+        panel.told = self.p.Guess()
+        panel._sync_level()
+        self.assertTrue(panel.low_go.isVisible())
+        panel.low_go.clicked.emit()
+        self.assertEqual(4, self.prefs.data["hunt"]["low"])
+        self.ready(panel)
+        self.assertFalse(panel.low_go.isVisible())
+        panel._take_better()
+        self.assertEqual(4, self.prefs.data["hunt"]["low"], "没摆出来的不算")
+
+    def test_what_is_under_the_button_says_it_is_the_lowest_ones_pace(self):
+        """高一级一只要打多久没量过。「大概会怎样」窗口小的时候要翻才看得到，按钮下面那句里也要说。"""
+        panel = self.page()
+        self.add(panel, "目绒兔")
+        self.assertRegex(panel.why.text(), r"^平均 .+出一只特殊的，每小时大约打 \d+ 只。会自己")
+        panel._set(low=2)
+        self.ready(panel)
+        self.assertRegex(panel.why.text(), r"^照最低一级的快慢估，平均 .+出一只特殊的，每小时打 \d+ 只；真打起来会慢。会自己")
+        self.add(panel, "菜鸡")
+        panel._set(region="fls", low=1)
+        self.ready(panel)
+        self.assertRegex(panel.why.text(), r"^平均 ", "弗利斯城邦最低就是 2 级")
+    def test_from_which_level_to_which(self):
+        self.land = World({"xysg": (spot(1, "xysg", 0, (RABBIT, 3), level=12), spot(2, "xysg", 100, (RABBIT, 3), level=17))}, level=30)
+        panel = self.page()
+        self.add(panel, "目绒兔")
+        self.assertEqual("这次去打的奇波大约 12 到 17 级，你的队伍大约 30 级。", panel.low_say.text())
+        self.land = replace(self.land, level=15)
+        self.again(panel)
+        self.assertIn("大约 12 到 17 级，有的比你的队伍（大约 15 级）高，打得慢，也容易倒下", panel.low_say.text())
+
+    def test_the_map_without_a_first_level(self):
+        """弗利斯城邦没有 1 级：说清在那里照几级打。换回新芽山谷还是 1 级。"""
+        panel = self.page()
+        self.add(panel, "菜鸡")
+        self.assertNotIn("没有 1 级", panel.low_row.note.text())
+        panel.region.set_current("fls")
+        self.ready(panel)
+        self.assertIn("弗利斯城邦没有 1 级，在这里照 2 级打。", panel.low_row.note.text())
+        self.assertEqual((0, 7, False), (panel.low.currentIndex(), panel.low.count(), panel.higher.isVisible()))
+        panel.region.set_current("xysg")
+        self.ready(panel)
+        self.assertEqual((0, 1), (panel.low.currentIndex(), panel.draft.low))
+        self.assertNotIn("没有 1 级", panel.low_row.note.text())
+
+    def test_not_unlocked_the_last_time_it_looked(self):
+        """上次看到最高能选第 3 级：选高了只提醒一句，照样能开始，他可能刚解锁。"""
+        self.tops, self.land = {"xysg": 3}, crowd((0, [RABBIT]), level=(10,) * 7)
+        self.land.level = 30
+        panel = self.page()
+        self.add(panel, "目绒兔")
+        for low, said in ((3, False), (4, True)):
+            panel._set(low=low)
+            self.ready(panel)
+            self.assertIs(said, "上次看到这个号最高能选「3 级 跃之星涌」。还没解锁的话，就照最高能选的那一级打。" in panel.low_say.text())
+            self.assertEqual((True, "text2"), (panel.go.isEnabled(), panel.low_say.property("ink")))
+
+    def test_not_unlocked_and_a_form_needs_it(self):
+        """上次看到最高能选第 1 级，单子上有要第 2 级才出现的：不给「改成 2 级」的链接，说要先解锁；他还是选了 2 级的，说会停下来，不说「照最高能选的打」。"""
+        self.tops = {"xysg": 1}
+        self.land = replace(land(), gates={"xysg": {CHILD: 2}}, level=30)
+        panel = self.page()
+        self.add(panel, "水灵仔")
+        self.assertEqual((False, True), (panel.low_go.isVisible(), panel.go.isEnabled()))
+        self.assertIn("水灵偶要 2 级才出现，上次看到这个号最高能选「1 级 初之星溯」，要先在游戏里解锁。", panel.low_say.text())
+        panel._set(low=2)
+        self.ready(panel)
+        self.assertTrue(panel.low_say.text().startswith("上次看到这个号最高能选「1 级 初之星溯」，单子上有的要 2 级才出现。还没解锁的话，它不会打，会停下来请你改。"), "最要紧的在前")
+        self.assertEqual((False, "warn", True), ("照最高能选的" in panel.low_say.text(), panel.low_say.property("ink"), panel.go.isEnabled()), "他可能刚解锁了，不拦")
+        panel._wants([self.p.Want(BABY, False)])
+        self.ready(panel)
+        self.assertIn("就照最高能选的那一级打。", panel.low_say.text())
+        panel._set(low=1, wants=[[CHILD, False]])
+        self.ready(panel)
+        self.assertEqual((False, False, "选的这几种要世界等级 2 级才出现，上次看到这个号最高能选 1 级。先在游戏里解锁，或者换几种。"), (panel.low_go.isVisible(), panel.go.isEnabled(), panel.why.text()))
+        self.tops = {}
+        self.ready(panel)
+        self.assertEqual((True, "选的这几种要世界等级 2 级才出现。改成 2 级再打。"), (panel.low_go.isVisible(), panel.why.text()))
+
+    def test_a_form_that_no_level_brings_is_said(self):
+        """换一级也打不到的，别只写要几级：他照着换过去，还是打不到。"""
+        self.land = World({"xysg": (spot(1, "xysg", 0, (BABY, 2)), spot(2, "xysg", 200, (CHILD, 2), appear="夜晚"), spot(3, "xysg", 400, (GROWN, 2)))}, gates={"xysg": {CHILD: 2, GROWN: 2}})
+        panel = self.page()
+        self.add(panel, "水灵仔")
+        self.assertEqual("新芽山谷大约有 1 处。水灵偶要世界等级 2 级才出现，换过去也打不了：1 处只在夜晚出现，软件还不会挑时候。汐灵偶要世界等级 2 级才出现，这次碰不上。", self.notes(panel)[0][1])
+        self.assertEqual("改成 2 级，汐灵偶也打得到", panel.low_go.text())
+        panel._wants([self.p.Want(CHILD)])
+        self.ready(panel)
+        self.assertEqual("水灵偶要世界等级 2 级才出现，换过去也打不了：1 处只在夜晚出现，软件还不会挑时候。这次只打水灵仔，新芽山谷大约 1 处。汐灵偶要世界等级 2 级才出现，这次碰不上。", self.notes(panel)[0][1])
+        panel._wants([self.p.Want(CHILD, False)])
+        self.ready(panel)
+        self.assertEqual("水灵偶要世界等级 2 级才出现，换过去也打不了：1 处只在夜晚出现，软件还不会挑时候。这次不打它。", self.notes(panel)[0][1])
+        self.assertEqual("选的这几种，新芽山谷一处都去不了。换一张图，或者换几种。", panel.why.text())
+
+    def test_the_list_names_the_other_level(self):
+        """这一级打不到、换一级就打得到的，排在打得到的后面，写着要第几级；选高了，列表不能一下子空掉。"""
+        self.land = World({"xysg": (spot(1, "xysg", 0, (BABY, 3), level=(10, 30, 60)), spot(2, "xysg", 60, (CHILD, 2), level=(10, 30, 60)), spot(3, "xysg", 120, (RABBIT, 4), level=(10, 12, 14)),
+                                    replace(spot(5, "xysg", 180, (CHICK, 4), level=(10, 30, 60)), quest=True)), "fls": (spot(4, "fls", 0, (HEN, 5), level=(0, 20, 60)),)}, gates={"xysg": {CHILD: 2}}, level=20)
+        panel = self.page()
+        panel.add.clicked.emit()
+        settle()
+        said = lambda: [panel.list.rows.said(one) for one in panel.list.rows.rows]
+        self.assertEqual(["水灵仔，约 1 处", "目绒兔，约 1 处", "苗鸡，做完主线才有，约 1 处"], sorted(said()[:3], key=lambda one: "主线" in one))
+        self.assertEqual(["水灵偶，要世界等级 2 级", "菜鸡，要去弗利斯城邦打"], said()[3:])
+        panel._set(low=3)
+        self.assertEqual("目绒兔，约 1 处", said()[0])
+        self.assertEqual({"水灵仔，这一级太强，2 级打得过", "水灵偶，这一级太强，2 级打得过", "苗鸡，做完主线才有，这一级太强，2 级打得过"}, set(said()[1:4]))
+        self.assertEqual(["菜鸡，要去弗利斯城邦打，选 2 级"], said()[4:])
+        self.assertFalse(panel.left_out.isVisible())
+        panel.word.setText("水灵偶")
+        self.assertFalse(panel.nothing.isVisible())
+        panel._pick(panel.list.rows.rows[0])
+        self.assertEqual(3, panel.draft.low, "加一种，不替他换等级")
+
+    def test_the_tick_stays_when_the_level_hides_it(self):
+        """替他勾的「主线做完了」，不能因为这会儿选的这一级碰不上它就勾掉。"""
+        self.land = World({"xysg": (spot(1, "xysg", 0, (BABY, 3)), spot(2, "xysg", 60, (RABBIT, 4), level=(60, 60)), replace(spot(3, "xysg", 120, (RABBIT, 4), level=(10, 60)), quest=True)), "fls": ()}, level=20)
+        self.site = lambda region, mark: Site(self.land.homes[region])
+        self.prefs.data["hunt"] = {"region": "xysg", "wants": [[RABBIT, True]], "done": ["xysg"], "guessed": ["xysg"], "low": 2}
+        panel = self.page()
+        self.assertTrue(panel.land.sure("xysg"))
+        self.assertEqual({}, panel.land.hidden("xysg", 2))
+        self.add(panel, "水灵仔")
+        self.assertEqual(["xysg"], self.prefs.data["hunt"]["done"])
+        panel._drop(panel.draft.wants[0])
+        self.assertEqual([], self.prefs.data["hunt"]["done"])
 
     def test_not_knowing_how_strong_the_team_is_is_said(self):
         panel = self.page()
         self.add(panel, "目绒兔")
         self.assertIn("还不知道你的队伍几级", panel.level.text())
         self.land = replace(land(), level=30)
-        panel.land = None
-        self.ready(panel)
+        self.again(panel)
         self.assertFalse(panel.level.isVisible())
 
     def test_list(self):
@@ -868,7 +1265,7 @@ class Going(Page):
     def test_straight_on(self):
         panel = self.ordered()
         self.press(panel.go)
-        self.assertEqual([("start_hunt", dict(kinds=[(RABBIT, True)], region="xysg", hours=2., after="continue", tiers=True, who=0, raise_first=True, dress=True, past=False, most=24, anyway=True))], self.did())
+        self.assertEqual([("start_hunt", dict(kinds=[(RABBIT, True)], region="xysg", hours=2., after="continue", low=1, tiers=True, who=0, raise_first=True, dress=True, past=False, most=24, anyway=True))], self.did())
         panel.refuse("单子上哪里不对。")
         self.assertEqual(("单子上哪里不对。", "bad"), (panel.why.text(), panel.why.property("ink")))
         panel.hours.set_current("4")
@@ -1136,6 +1533,25 @@ class Going(Page):
         panel.hours.set_current("8")
         settle()
         self.assertEqual((True, True, []), (panel.question.isHidden(), panel.go.isVisible(), self.did()))
+
+    def test_changing_the_level_while_asked(self):
+        """正问着又去换世界等级：那一句收掉；几处能去还没重算出来以前，点了也不算。"""
+        panel = self.ordered()
+        self.last = facts(done_today=frozenset())
+        self.ready(panel)
+        self.press(panel.go)
+        self.assertTrue(panel.question.isVisible())
+        with patch.object(panel, "_reckon"):
+            panel.low.activated.emit(1)
+            settle()
+            self.assertEqual((True, True, []), (panel.question.isHidden(), panel.go.isVisible(), self.did()))
+            self.press(panel.go)
+            self.assertTrue(panel.question.isHidden())
+        panel._reckon()
+        self.ready(panel)
+        self.press(panel.go)
+        self.press(panel.question.yes)
+        self.assertEqual([("start_hunt", 2)], [(do, order["low"]) for do, order in self.did()])
 
     def test_why_it_cannot_start(self):
         from src.ui.ui_state import Chore
@@ -1451,6 +1867,35 @@ class Looks(Page):
                     self.assertEqual([], clipped(panel))
                     self.assertTrue(inside(panel, panel.now.go))
                     self.assertTrue(all(not one.visibleRegion().isEmpty() for one in panel.now.option_buttons if one.isVisible()), "种类再多，能选的也得看得见")
+
+    def test_fits_with_everything_to_say_about_the_level(self):
+        """世界等级那一行下面的话最长的时候（没有 1 级以外的都说），窄窗口里也不切字，左右不用滚。"""
+        for region, low, team in (("xysg", 2, 5), ("xysg", 3, 20), ("fls", 1, 5), ("xysg", 2, None)):
+            for width, height in ((452, 420), (480, 560), (780, 620), (1100, 900)):
+                with self.subTest(size=(width, height), region=region, low=low, team=team):
+                    self.tops = {"xysg": 1, "fls": 1}
+                    self.land = World({"xysg": (spot(1, "xysg", 0, (BABY, 3), level=(10, 18, 60)), spot(2, "xysg", 60, (CHILD, 2), level=(10, 15, 60))),
+                                       "fls": (spot(4, "fls", 0, (HEN, 5), level=(0, 18, 60)),)}, gates={"xysg": {GROWN: 4, CHILD: 2}}, level=team)
+                    self.prefs = Prefs(hunt={"region": region, "low": low, "wants": [[BABY, True], [HEN, False]]})
+                    panel = self.page(width, height)
+                    self.assertIn("上次看到这个号最高能选", panel.low_say.text())
+                    self.assertEqual([], clipped(panel))
+                    self.assertEqual(0, panel.area.horizontalScrollBar().maximum())
+                    self.assertGreaterEqual(panel.low.width(), panel.low.sizeHint().width())
+
+    def test_the_link_and_its_cost_fit(self):
+        """「改成几级」和换过去要付出什么，最长的时候窄窗口里也不切字。链接只有一行，不会自己换行。"""
+        self.land = World({"xysg": (spot(1, "xysg", 0, (BABY, 3), level=(22, 52)), spot(2, "xysg", 300, (BABY, 3), level=(30, 64)), spot(3, "xysg", 600, (CHILD, 3), level=(32, 57)), spot(4, "xysg", 900, (GROWN, 3), level=(32, 57)))},
+                          level=45, gates={"xysg": {CHILD: 2, GROWN: 2}})
+        self.prefs = Prefs(hunt={"wants": [[BABY, True]]})
+        for width, height in ((452, 420), (780, 620)):
+            with self.subTest(width=width):
+                panel = self.page(width, height)
+                self.assertTrue(panel.low_go.isVisible() and panel.low_cost.isVisible())
+                self.assertEqual([], clipped(panel))
+                self.assertGreaterEqual(panel.low_go.width(), panel.low_go.sizeHint().width())
+                self.assertLessEqual(panel.low_go.mapTo(panel, panel.low_go.rect().bottomRight()).x(), panel.low_row.mapTo(panel, panel.low_row.rect().bottomRight()).x())
+                self.assertEqual(0, panel.area.horizontalScrollBar().maximum())
 
     def test_everything_has_a_name(self):
         from PySide6.QtWidgets import QAbstractButton

@@ -482,6 +482,7 @@ class Bench(unittest.TestCase):
         (self.folder / "frames").mkdir()
         self.enterContext(patch("src.kibo.hunt_loop.os.fsync"))         # 存检查点要等硬盘，用例里不用等
         self.enterContext(patch.object(hunt_hands, "STATE", self.folder / "state.json"))
+        self.enterContext(patch.object(work, "TIER_FILE", self.folder / "tier_read" / "now.json"))          # 读到的世界等级会记一笔，别写到用户那里
         self.enterContext(patch.object(hunt_hands, "_swept_today", lambda: False))
         self.enterContext(patch.object(consent, "given", lambda kind, who: self.agreed))
         self.enterContext(patch.object(hunt_hands.capture_plan, "load", lambda: self.sizes))       # 本机有没有资料，用例都一样
@@ -3750,6 +3751,44 @@ class TroubleTests(Bench):
         self.assertIsNone(self.task._run_summary.cancelled, "这个记号留着，以后松开前进时就不会取消自动往前跑")
 
 
+class LevelTests(Bench):
+    """他在页面上选了打第几级的。"""
+
+    def test_one_that_is_not_unlocked_pops_up_once(self):
+        """选了第 5 级，这个号只解锁到第 4 级：就在第 4 级打，弹一次，记录里也有。平常调好等级只写进日志。"""
+        self.begin(world := World(n=1, tier=2), low=5)
+        world.levels = (1, 2, 3, 4)
+        self.go(lambda: world.fought)
+        said = "打群落：世界等级：你选的是「灵之星流」，这个号最高只能选到「莹之星洄」，这一趟就在「莹之星洄」打"
+        self.assertEqual(([True], 4), ([loud for text, loud in self.task.said if text == said], world.tier))
+        self.assertFalse([text for text, loud in self.task.said if loud and "已经调到" in text])
+        from src.kibo.hunt_loop import LEVEL_SAYS
+        from src.ui.ui_state import HUNT_ALONE
+        self.assertIn(LEVEL_SAYS, HUNT_ALONE, "界面照这个开头弹那一条")
+        self.record.close()
+        self.assertIn(said.removeprefix("打群落："), (self.folder / "hunt.md").read_text(encoding="utf-8"))
+
+    def test_what_can_be_chosen_is_written_down(self):
+        """看等级的时候看清了能选哪几档：记下来，填单子的那一页好说「最高能选到哪」。写不进去的不耽误打。"""
+        port, loop = self.begin(World(n=1))
+        self.assertTrue(port._run("read_tier").ok)
+        self.assertEqual((5, [1, 2, 3, 4, 5]), (lambda row: (row["level"], row["can"]))(work.saved_tiers()["新芽山谷"]))
+        self.world.levels = None                                         # 这一眼没看清能选哪几档：以前看清的留着
+        port._run("read_tier")
+        self.assertEqual([1, 2, 3, 4, 5], work.saved_tiers()["新芽山谷"]["can"])
+        with patch.object(work, "note_tier", side_effect=ValueError("坏了")):
+            self.assertTrue(port._run("read_tier").ok)
+
+    def test_the_slow_hint_names_the_level(self):
+        """打得很慢：打的不是最低那一级、又是他自己选的，才说可以选低一点。"""
+        for order, level, said in ((dict(low=3), 3, True), (dict(low=1), 1, False), (dict(low=None), 3, False)):
+            port, loop = self.begin(World(n=1), **order)
+            loop.low = level
+            port._hint("slow", "打得很慢。想换一位伤害高的，先停下来，再在单子的「谁上场打」里选。")
+            with self.subTest(order=order, level=level):
+                self.assertIs(said, self.task.said[-1][0].endswith("里选。或者把世界等级选低一点。"), self.task.said[-1])
+
+
 class TierTests(Bench):
     def test_reads_and_switches_with_the_real_driver(self):
         """真的状态机、真的驱动、真的手，画面用 test_tier 的假游戏：读出来的、切过去的，都是流程要的样子。"""
@@ -4223,6 +4262,30 @@ class DriverTests(Bench):
         for n, line in enumerate(rounds, 1):
             self.assertRegex(line, rf"^转完 {n} 圈。一圈 1 处 1 只，上一圈实测 .+，在 10 分钟以内。第 1/1 处「演示群0」，已经打了 {n} 只，用了")
 
+    def test_which_level_is_kept_for_later(self):
+        """选了第几级、真在第几级打、能选到哪，记一行：以后量得出每一级一只要打多久。"""
+        world = World(n=1, tier=2)
+        world.levels = (1, 2, 3, 4)
+        world.on_tick = lambda: world.fought and self.loop.stop()
+        self.run_it(world, Order("xysg", LINES, hours=1., low=5, anyway=True))
+        self.assertEqual([dict(chosen=5, used=4, unlocked=[1, 2, 3, 4])], [row["level"] for row in self.rows() if "level" in row])
+
+    def levels_kept(self, **order):
+        world = World(n=1, tier=4)
+        world.on_tick = lambda: world.fought and self.loop.stop()
+        self.run_it(world, Order("xysg", LINES, hours=1., anyway=True, **order))
+        self.assertTrue(world.fought)
+        return [row["level"] for row in self.rows() if "level" in row]
+
+    def test_no_level_is_kept_when_it_leaves_the_level_alone(self):
+        """不动等级的，流程拿第 1 档充数：不能当成在第 1 级打的记下来。"""
+        self.assertEqual([], self.levels_kept(tiers=False))
+
+    def test_no_level_is_kept_when_there_is_no_button(self):
+        """左上角没看到等级、照现在的等级打的，也一样。"""
+        with patch.object(HuntPort, "_read_tier", lambda _port: Result(False, note="unseen")):
+            self.assertEqual([], self.levels_kept(low=1))
+
     def test_a_form_that_needs_a_higher_tier_is_explained(self):
         """有一种进化形态要到第 2 档才出现。为它调高了的，说清楚整张单子为什么在第 2 档刷；没调高的，说清楚这次碰不上它。"""
         lines, away = (hunt_plan.Line("木灵苞", (KIND, "500048"), True),), hunt_plan.Line("汐灵偶", ("500004",))
@@ -4367,6 +4430,34 @@ class OrderTests(unittest.TestCase):
         self.assertEqual([(0, {"等级太高": 2})], [found["xysg"] for found in hunt_hands.places("苗鸡", region="xysg", low=2).values()], "自己选了档位的，照那一档看")
         with self.assertRaisesRegex(ValueError, "等级太高"):
             hunt_hands.write_order("蔓音花", "xysg")
+
+    def test_the_level_he_chose_goes_for_every_map(self):
+        """他选的第几级跟着单子走：换一张图看也照这一级。弗利斯城邦没有第 1 档，选 1 的照第 2 档看。只去哪几群的，照旧只管这张图。"""
+        self.demo()
+        self.level = 30                                                  # 45 级以上的不打：第 1 档 40 级的打得过，第 2 档 60 级的打不过
+        got = lambda low, **more: {line.name: {region: n for region, (n, _why) in found.items()}
+                                   for line, found in hunt_hands.places([("苗鸡", False), ("雷咚咚", False)], region="xysg", low=low, **more).items()}
+        self.assertEqual({"苗鸡": {"xysg": 2, "fls": 0}, "雷咚咚": {"xysg": 0, "fls": 0}}, got(1), "弗利斯在第 2 档，那里 60 级")
+        self.assertEqual({"苗鸡": {"xysg": 0, "fls": 0}, "雷咚咚": {"xysg": 0, "fls": 0}}, got(2))
+        self.level = 50
+        self.assertEqual({"苗鸡": {"xysg": 1, "fls": 0}, "雷咚咚": {"xysg": 0, "fls": 3}}, got(2, sites=["群落xysg1"]))
+        self.assertEqual({"苗鸡": {"xysg": 2, "fls": 0}, "雷咚咚": {"xysg": 0, "fls": 3}}, got(2, tiers=False), "不能调等级的号，选了什么都不算")
+
+    def test_the_level_he_chose_is_not_raised(self):
+        """蔓音花要第 2 档才出现。选了 1 的不替他往上调：单打它就是去不了；没说打第几级的（AI 开的、以前的单子）照旧调上去。"""
+        self.demo()
+        late = {"要到更高的世界等级才出现": 1}
+        for low, want in ((1, (0, late)), (2, (1, {})), (None, (1, {}))):
+            self.assertEqual([want], [found["xysg"] for found in hunt_hands.places("蔓音花", region="xysg", low=low).values()], low)
+        with self.assertRaisesRegex(ValueError, "要到更高的世界等级才出现"):
+            hunt_hands.write_order("蔓音花", "xysg", low=1)
+        self.assertEqual((2, None), (hunt_hands.write_order("蔓音花", "xysg", low=2).low, hunt_hands.write_order("蔓音花", "xysg").low))
+        self.assertIsNone(hunt_hands.read_order().low, "没写就是没写，读回来也是")
+
+    def test_the_level_is_named_as_the_map_has_it(self):
+        self.assertIn("打的时候世界等级用「启之星泉」", hunt_hands.write_order("雷咚咚", "弗利斯城邦", low=1).text())
+        self.assertIn("打的时候世界等级用「初之星溯」", hunt_hands.write_order("苗鸡", "新芽山谷", low=1).text())
+        self.assertIn("打的时候世界等级用能选的最低档", hunt_hands.write_order("苗鸡", "新芽山谷").text())
 
     def test_the_other_map_is_asked_one_line_at_a_time(self):
         """别的图要另开一单，所以一系一系单独看：几系在那张图上凑不到同一档，也不说成去不了。选中的那张图才照一张单子合着看。"""
@@ -4617,10 +4708,20 @@ class PlanTests(unittest.TestCase):
         self.book = replace(self.book, gates={high: 2}, spots=(*first, replace(last, members=((high, 2),))))
         with patch("src.kibo.hunt_plan.load_rates", lambda: hunt_plan.Rates({KIND: .01, high: .01}, {}, "测试")):
             for level, more, want in ((12, dict(tiers=False), (2, 1)), (99, dict(tiers=False), (2, 1)), (12, dict(tiers=False, low=2), (2, 1)), (12, {}, (2, 1)), (99, {}, (3, 2)),
-                                      (None, {}, (2, 1)), (59, {}, (2, 1)), (99, dict(low=1), (2, 1))):       # 不知道队伍几级、比队伍高、用户自己选了档位的，都不只为多出几只就调高
+                                      (None, {}, (2, 1)), (59, {}, (2, 1)), (99, dict(low=1), (2, 1)), (99, dict(low=2), (3, 2)), (12, dict(low=1), (2, 1))):       # 不知道队伍几级、比队伍高、用户自己选了档位的，都不只为多出几只就调高
                 with patch("src.tasks.hunt_hands.team_level", lambda: level):
                     plan, _ = self.plan(lines, **more)
                     self.assertEqual(want, (len(plan.spots), plan.want.tier), (level, more))
+
+    def test_the_level_he_chose_is_the_level_of_the_plan(self):
+        """单子上只有一种要第 2 档才出现的：选 1 的开不了，说清为什么，不偷偷调上去；没说第几级的照旧替他调。"""
+        high = next(code for code in SPECIES if code != KIND and hunt_plan.attackable(code))
+        lines = (hunt_plan.Line(SPECIES[high][0], (high,)),)
+        self.book = replace(self.book, gates={high: 2}, spots=tuple(replace(s, levels=((1, 10), (2, 60)), members=((high, 2),)) for s in self.book.spots))
+        with patch("src.kibo.hunt_plan.load_rates", lambda: hunt_plan.Rates({high: .01}, {}, "测试")):
+            with self.assertRaisesRegex(ValueError, "要到更高的世界等级才出现"):
+                self.plan(lines, low=1)
+            self.assertEqual([2, 2], [self.plan(lines, low=low)[0].want.tier for low in (2, None)])
 
     def test_missing_material_is_said(self):
         for target, said in (("src.kibo.hunt_plan.load", "奇波资料"), ("src.kibo.hunt_plan.load_rates", "概率")):

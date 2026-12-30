@@ -272,6 +272,8 @@ After the first start it takes up about 1.3 GB.
 
 From then on, 更新 (Update) downloads from MirrorChyan, installs the new version and restarts the app. If MirrorChyan does not have the new version yet, or the download fails, the app updates from GitHub instead. Installed copies of 1.2.6 and earlier cannot do this: they have 下载新版安装包 (Download the new installer), and you run the installer yourself. You do not need MirrorChyan: downloads and updates from GitHub are free.
 
+If an installed copy stops half way through an update with `Failed to fetch`, it could not reach GitHub. It has already gone back to the version you had, and that still works. Try again, or download the new installer and install it over the old copy: settings and records stay.
+
 </details>
 
 <details>
@@ -526,13 +528,14 @@ Everything below was tested on one PC only, the author's: mostly 1920×1080, bac
 - Some species have very few places the app can reach; the page says why. For those that live in caves, it teleports in by the boss icon, keeps away from the boss and runs to them; it sometimes misses one that flies very high.
 - Ordinary Kibo of other species are hit only when they stand right in the way. Rare ones are never attacked, whatever the species: the app stops and calls you.
 - Tall Kibo are often not defeated; neither are high-flying ones if you have no 星云伊欧.
-- The app lowers your world level first. When a rare one appears, it raises the level to the highest before you catch it, because levels and potential are better there; to skip this, set 抓之前先把世界等级调到 (World level before catching) to 不调 (Leave it). It restores your level when it stops. Check the top left of the in-game map afterwards.
+- 世界等级 (World level) on the page sets the level it farms at. The default is 1, the fastest; in 弗利斯城邦 the lowest is 2. Higher levels mean stronger Kibo, slower fights and a team that goes down more easily. If you have not unlocked the level you chose, it uses the highest one you have; if something on your list does not appear at that level, it stops without fighting and asks you to change the order. Some evolved forms only appear from level 2; the page tells you which. Choosing a higher level is new and has not been tried in the real game yet, so please watch the first few runs.
+- When a rare one appears, it raises the level to the highest before you catch it, because levels and potential are better there; to skip this, set 抓之前先把世界等级调到 (World level before catching) to 不调 (Leave it). It restores your level when it stops. Check the top left of the in-game map afterwards.
 
 </details>
 
 ## Updating
 
-This page describes **1.2.7**. The interface is completely different from 1.0. If you are updating from 1.0, start with [what changes](#coming-from-10). If you still use 1.0.8, read the [1.0.8 guide](https://github.com/KaCarl19/ok-kibo/blob/v1.0.8/README.md) (Chinese).
+This page describes **1.2.8**. The interface is completely different from 1.0. If you are updating from 1.0, start with [what changes](#coming-from-10). If you still use 1.0.8, read the [1.0.8 guide](https://github.com/KaCarl19/ok-kibo/blob/v1.0.8/README.md) (Chinese).
 
 If a run is in progress, stop it first. How the update happens depends on how you open the app:
 
