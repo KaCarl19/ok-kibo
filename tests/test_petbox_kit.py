@@ -1,5 +1,8 @@
 """仓库整理几个测试共用的假资料和假奇波。物种、因子、工种的名字全是编的，不是游戏里的。"""
+from contextlib import closing
+from pathlib import Path
 import random
+import sqlite3
 
 NOW = 1_800_000_000.            # 随便定的「现在」；北京时间 2027-01-15 16:00
 VERSION = "90000001"
@@ -33,9 +36,24 @@ def raw(extra=()):
                        "talent": {"601": "力气大 1 级"}, "factor": {"71": "硬壳", "72": "快手", "73": "长腿", "81": "打瞌睡"}}}
 
 
-def facts(extra=()):
+def facts(extra=(), wild=None):
+    """wild：野外抓得到的那几种，不给就是都抓得到。"""
     from src.kibo.petbox import data
-    return data.Book(raw(extra))
+    rows = raw(extra)
+    return data.Book(rows, [row["id"] for row in rows["species"]] if wild is None else wild)
+
+
+def library(folder, extra=()):
+    """旁边的资料库里写上：这份小资料里的，野外都抓得到。"""
+    with closing(sqlite3.connect(Path(folder) / "knowledge.sqlite")) as file, file:
+        file.execute("CREATE TABLE IF NOT EXISTS habitat(pet INTEGER, phase INTEGER, hidden INTEGER)")
+        file.executemany("INSERT INTO habitat(pet, phase, hidden) VALUES(?, 0, 0)", [(row["id"],) for row in raw(extra)["species"]])
+
+
+def ready(**more):
+    """家园已经换好了，可以挑放生了。"""
+    from src.kibo.petbox.rules import Needs
+    return Needs(first="", **more)
 
 
 PLAIN = {"species": 11, "special": 0, "nickname": "", "level": 10, "grade": 2, "aptitude": 1,

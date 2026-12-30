@@ -39,8 +39,8 @@ class SpotTests(Book):
     def test_what_comes_with_the_software(self):
         """设计第 1 节那张表：打掉、抓 56 处；不管它也是 56 处，2026-12-25 起旁边没路跑的也去，另加两处稳是宝箱怪的。2026-12-26 起多 3 处从上面下得去的、14 处从旁边进的。"""
         self.assertEqual([47, 49], [len(book.spots(region)) for region in ("xysg", "fls")])
-        self.assertEqual([37, 36], [len(self.ids(region)) for region in ("xysg", "fls")])
-        self.assertEqual([38, 37], [len(self.ids(region, leave=False)) for region in ("xysg", "fls")])
+        self.assertEqual([38, 40], [len(self.ids(region)) for region in ("xysg", "fls")])
+        self.assertEqual([39, 41], [len(self.ids(region, leave=False)) for region in ("xysg", "fls")])
         self.assertEqual((), book.spots("xll"))
         self.assertEqual([], self.ids("xll"))
         self.assertEqual({3001101, 3002101}, {spot.id for region in ("xysg", "fls") for spot in book.spots(region) if spot.kind == book.MIMIC_ONLY})
@@ -114,7 +114,7 @@ class QuotaTests(Book):
 
     def test_a_whole_trip(self):
         """去不了的也可能有，要算进分母。"""
-        chance = book.chance("fls", self.trip())
+        chance = book.chance("fls", self.trip(**dict.fromkeys(("n102103", "n102106", "n102112", "n102307"), book.UNSURE)))         # 2026-12-27 放开禁飞圈以后去得了的，去过没看清
         self.assertEqual({1020: 4 / 7, 1021: 4 / 6, 1022: 1., 1023: 3 / 4, 30021: 1.}, chance)
 
     def test_an_empty_one_that_cannot_be(self):
@@ -178,9 +178,9 @@ class LeftTests(Book):
         for spot, state in ((one, book.OPENED), (two, book.OPENED), (three, book.MIMIC), (four, book.UNSURE), (five, book.SEEN)):
             book.note("fls", spot, state, DAY)
         told = book.tally("fls", DAY)
-        self.assertEqual((2, 1, 1, 4, 32, 36), (told.opened, told.mimics, told.odd, told.looked, told.left, told.reach))
-        self.assertEqual([15.7, 22.6], [round(book.tally(region, DAY).daily, 1) for region in ("xysg", "fls")])
-        self.assertEqual([16.7, 23.6], [round(book.tally(region, DAY, leave=False).daily, 1) for region in ("xysg", "fls")], "每天固定的那只宝箱怪也算一个")
+        self.assertEqual((2, 1, 1, 4, 36, 40), (told.opened, told.mimics, told.odd, told.looked, told.left, told.reach))
+        self.assertEqual([16.1, 25.1], [round(book.tally(region, DAY).daily, 1) for region in ("xysg", "fls")])
+        self.assertEqual([17.1, 26.1], [round(book.tally(region, DAY, leave=False).daily, 1) for region in ("xysg", "fls")], "每天固定的那只宝箱怪也算一个")
 
     def test_the_hopeless_mimic_comes_last(self):
         self.assertEqual(3001101, self.ids(leave=False)[-1])

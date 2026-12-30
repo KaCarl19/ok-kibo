@@ -184,7 +184,8 @@ class Says(Block):
         for more, off, note, why, minutes in (
                 (dict(bare=("xysg", "fls")), ("chest", "egg"), "没有地形资料", "这台电脑没有新芽山谷、弗利斯城邦的地形资料，捡蛋先用不了。", "大约 35 分钟"),
                 (dict(server="日服"), ("chest", "egg"), "日服还不能", "日服现在只能跑图，别的还没做好。不是日服的，到「设置」里「是哪个服」选。", "大约 35 分钟")):
-            with self.subTest(more):
+            from src.kibo import servers
+            with self.subTest(more), patch.dict(servers.CAN["ja"], chest=servers.SHUT, egg=servers.SHUT):
                 panel = self.show(facts(**today(**SOME), **more))
                 self.assertEqual({kind: kind not in off for kind in ALL}, {kind: panel.ticks[kind].box.isEnabled() for kind in ALL})
                 self.assertEqual([False] * len(off), [panel.ticks[kind].box.isChecked() for kind in off])
@@ -451,6 +452,89 @@ class Asking(Ready, Shelled):
     def asked(self):
         """正问着的那一句，没在问是空的。"""
         return self.panel.question.text.text() if self.panel.question.isVisible() else ""
+
+    def test_the_first_to_try_it_on_another_server_is_asked(self):
+        """做好了、还没人试过的外服：两样都先说清楚，没点头什么都不开始；不肯的那一样去掉，别的照做。"""
+        from src.kibo import game_version, servers
+        self.agree_all()
+        self.enterContext(patch.object(game_version, "server", return_value="ja"))
+        self.enterContext(patch.dict(servers.CAN["ja"], chest=servers.TRY, egg=servers.TRY))
+        self.tick()
+        self.tap(self.panel.go)
+        for word in ("一共 2 件，这是第 1 件", "日服捡每日宝箱还没有人试过", "只开 1 个箱子", "停止键"):
+            self.assertIn(word, self.asked)
+        self.assertIs(self.panel.question.no, QApplication.focusWidget())
+        self.tap(self.panel.question.no)
+        self.assertEqual(("", []), (self.asked, self.started))
+        self.tap(self.panel.go)
+        self.tap(self.panel.question.yes)
+        self.assertIn("日服捡蛋还没有人试过", self.asked)
+        self.assertEqual([], self.started)
+        self.tap(self.panel.question.other)
+        self.assertEqual([("run", "chest")], [day.want for day, *_ in self.started])
+        self.assertEqual((True, False), (self.consent.given("new_server", "ja:chest"), self.consent.given("new_server", "ja:egg")))
+
+    def test_after_the_first_one_it_asks_whether_it_was_right(self):
+        """外服先试的那一个做完了：这一块自己把那句话摆出来，只摆一次；没答以前按开始先问它；没做对的那一样关掉，别的照做。"""
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from src.kibo import game_version, server_trial, servers
+        self.agree_all()
+        self.enterContext(patch.object(game_version, "server", return_value="zh-TW"))
+        self.enterContext(patch.object(server_trial, "STORE", Path(self.enterContext(TemporaryDirectory())) / "trial.json"))
+        for job in ("chest", "egg"):
+            self.consent.agree("new_server", f"zh-TW:{job}")
+        server_trial._write("zh-TW:chest", {"at": "", "version": None, "app": server_trial._app(), "tries": 1, "ok": None})
+        self.tick()
+        self.assertIn("繁中服先试的 1 个箱子做完了", self.asked)
+        self.assertEqual(["先不说", "没做对", "做对了"], [button.text() for button in (self.panel.question.no, self.panel.question.other, self.panel.question.yes)])
+        self.tap(self.panel.question.no)
+        self.tick()
+        self.assertEqual("", self.asked, "说过先不说的，不追着问")
+        self.assertTrue(server_trial.pending(servers.TW, "chest"))
+        self.tap(self.panel.go)
+        self.assertIn("繁中服先试的 1 个箱子做完了", self.asked)
+        self.assertEqual([], self.started)
+        self.tap(self.panel.question.other)
+        self.assertTrue(server_trial.wrong(servers.TW, "chest"))
+        self.assertNotIn("chest", self.started[0][0].want)
+
+    def test_the_answer_goes_to_the_server_it_was_asked_about(self):
+        """「做对了没有」摊着的时候换了服：答的还是日服那一个，繁中服没试过的照旧先问。"""
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from src.kibo import game_version, server_trial, servers
+        self.agree_all()
+        now = self.enterContext(patch.object(game_version, "server", return_value="ja"))
+        self.enterContext(patch.object(server_trial, "STORE", Path(self.enterContext(TemporaryDirectory())) / "trial.json"))
+        for lang in servers.MADE:
+            self.consent.agree("new_server", f"{lang}:egg")
+        server_trial._write("ja:egg", {"at": "", "version": None, "app": server_trial._app(), "tries": 1, "ok": None})
+        self.tick()
+        self.assertIn("日服先试的 1 个蛋做完了", self.asked)
+        now.return_value = "zh-TW"
+        self.tap(self.panel.question.yes)
+        self.assertEqual((None, 1), (server_trial.left("ja", "egg"), server_trial.left("zh-TW", "egg")))
+
+    def test_what_it_says_on_another_server_agrees_with_itself(self):
+        """什么都没点过头的人在外服：先试的、第一次用的一共四段，没有一段说会还手、全走一遍；还手那一条不能一起记成同意，这一趟也真的不还手。"""
+        from src.kibo import game_version, servers
+        self.task.config[self.actions.CLEAR] = True
+        self.enterContext(patch.object(game_version, "server", return_value="ja"))
+        self.enterContext(patch.dict(servers.CAN["ja"], chest=servers.TRY, egg=servers.TRY))
+        self.tick()
+        self.tap(self.panel.go)
+        said = []
+        while self.asked and len(said) < 9:
+            said.append(self.asked)
+            self.tap(self.panel.question.yes)
+        self.assertEqual(4, len(said))
+        for text in said:
+            self.assertIn("不还手", text)
+            self.assertNotRegex(text, "打掉|全走一遍|全捡一遍|鼠标左键|[0-9]+ 分钟")
+        self.assertEqual((1, False), (len(self.started), self.started[0][1][self.actions.CLEAR]))
+        self.assertFalse(self.consent.given(*self.actions.CLEARING))
+        self.assertFalse(self.panel.clear_row.isVisible())
 
     def test_asks_both_before_anything_starts(self):
         self.tap(self.panel.go)
@@ -1154,7 +1238,9 @@ class OnHome(Home):
                 link.clicked.emit()
         self.assertEqual([("do_daily", (BOTH, "chest")), ("do_daily", (BOTH, "egg")), ("see_block", "daily")], [(call.args[0].do, call.args[0].arg) for call in did.call_args_list])
         self.assertEqual([("宝箱：今天开了 8 个，29 处没看", True), ("蛋：新芽山谷 8，弗利斯城邦 6", True)], self.rows(where="desk", **today(**SOME)), "用自己的桌面也捡得了")
-        self.assertEqual(("蛋：新芽山谷 8，弗利斯城邦 6（日服还不能）", False), self.rows(server="日服", **today(**SOME))[1])
+        self.assertEqual(("蛋：新芽山谷 8，弗利斯城邦 6", True), self.rows(server="日服", where="desk", **today(**SOME))[1], "日服先试一个，点得了")
+        with patch.dict("src.kibo.servers.CAN", {"ja": {}}):
+            self.assertEqual(("蛋：新芽山谷 8，弗利斯城邦 6（日服还不能）", False), self.rows(server="日服", **today(**SOME))[1])
         self.assertEqual(("蛋：弗利斯城邦 6（没有地形资料）", False), self.rows(server="", bare=("fls",), **today(xysg=0, eggs=((0, 8), (6, 0)), choice=BOTH))[1], "收起「去捡」，也说为什么")
         self.assertEqual("蛋：跑图时没看到", self.rows(bare=(), **today(xysg=0, fls=0, choice=BOTH))[1][0], "两张图今天都跑过了，不叫他再先跑一趟")
         self.assertEqual([], clipped(self.block))
@@ -1197,10 +1283,10 @@ class OnHome(Home):
             shell._greet_daily()
         self.assertFalse(said.called)
         from src.ui.panels import shell as module
-        with patch.object(module.game_version, "server", return_value=next(iter(module.SERVERS))), patch.object(shell.state.index, "ran_before", True), patch.object(shell, "toast") as said:
+        with patch.object(module.game_version, "server", return_value=next(iter(module.servers.NAMES))), patch.object(shell.state.index, "ran_before", True), patch.object(shell, "toast") as said:
             shell.prefs.put(seen={"daily": True})
             shell._greet_daily()
-        self.assertFalse(said.called, "外服还捡不了宝箱，不说能捡")
+        self.assertFalse(said.called, "外服还没人试过，不说能捡")
         shell.prefs.put(seen={"daily": True, "chest": True})
         self.assertEqual((True, True), (shell.prefs.data["seen"]["daily"], shell.prefs.data["seen"]["chest"]))
 

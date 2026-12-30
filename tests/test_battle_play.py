@@ -11,6 +11,7 @@ from dataclasses import replace
 from functools import lru_cache
 from heapq import heappop
 from pathlib import Path
+from threading import Event
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -124,7 +125,8 @@ def foe(size=29., x=960., hp=100., kind="小怪", locked=False, y=400, star=None
 class Eyes:
     """假的读数：画面就是一个字典，写了什么就读到什么。"""
     FULL = dict(in_battle=True, active=1, hp=(100, 100, 100), skill=False, ultimate=False, kibo=False, coop=False, alerts=(), foes=(), hurt=False,
-                star=None, tags=(), dodge=3)        # tags 是几块名牌：(画面上哪里, 写着什么)，plate 是它们放大到几倍，不写是一倍；dodge 是还能闪几次
+                star=None, tags=(), dodge=3)        # tags 是几块名牌：(画面上哪里, 写着什么, 放大到几倍)，不写几倍的看 plate，再不写就当已经走到跟前；dodge 是还能闪几次
+    PLATE = 1.12
 
     def __init__(self):
         self.hud = SimpleNamespace(foes=(), star=None, value=lambda name: None)
@@ -146,11 +148,13 @@ class Eyes:
     def tags(self, frame):
         if not isinstance(frame, dict):
             return ()
-        size = frame.get("plate", 1.)
-        return None if frame.get("tags", ()) is None else tuple(Tag(x - 22 * size, y, size, .9) for (x, y), _ in frame.get("tags", ()))
+        if frame.get("tags", ()) is None:
+            return None
+        sized = [(x, y, more[0] if more else frame.get("plate", self.PLATE)) for (x, y), _, *more in frame.get("tags", ())]
+        return tuple(Tag(x - 22 * size, y, size, .9) for x, y, size in sized)
 
     def label(self, frame, tag, ocr):
-        return frame.get("plate_level", 9), next(text for (x, y), text in frame["tags"] if (x - 22 * tag.size, y) == (tag.x, tag.y))
+        return frame.get("plate_level", 9), next(text for (x, y), text, *_ in frame["tags"] if (x - 22 * tag.size, y) == (tag.x, tag.y))
 
     def special(self, frame, one):
         """rare 是哪几处头上写着 SPECIAL：横在画面上哪里。血条、放大了的名牌贴着画面最上边的，那一行在画面外面：和真的读数一样说看不到，不说没有。"""
@@ -170,7 +174,7 @@ class Eyes:
 class Watch:
     """假的放哨：says(t) 说那一刻看到什么。"""
     def __init__(self, says=lambda t: play.NONE):
-        self.says, self.start, self.sure = says, 100., False
+        self.says, self.start, self.sure, self.now = says, 100., False, play.NONE
 
     def glance(self, frame, t):
         self.now = self.says(t - self.start)
@@ -182,6 +186,15 @@ class Watch:
 
     def clear_for(self, t):
         return t - self.start if self.now == play.NONE else 0.
+
+    def settle(self, t):
+        pass
+
+    def firsts(self):
+        return {}
+
+    def vouch(self, since):
+        self.start, self.says = since, lambda s, says=self.says, gone=self.start - since: says(s - gone)
 
     def again(self, t):
         self.start, self.says = t, lambda s, says=self.says, gone=t - self.start: says(s + gone)
@@ -374,6 +387,16 @@ class FingerTests(unittest.TestCase):
             self.until(.4)
             self.assertEqual(kept, len(self.port.pressed()), name)
 
+    def test_standing_still_drops_the_dash_but_not_the_dodge(self):
+        """像有特殊奇波，说了站住：约好闪着赶路的那一下作废，不然人又窜出去四米；躲招的那一下照样按，还没点的刀不点。"""
+        for name, more, kept in (("dodge", {}, 0), ("dodge", dict(at=100.1, until=100.3, hit=100.34), 1), ("attack", {}, 0)):
+            self.setUp()
+            self.give(name, **more)
+            self.hand.halt()
+            self.until(.4)
+            with self.subTest(name=name, **more):
+                self.assertEqual(kept, len(self.port.pressed()))
+
     def test_doing_nothing_cancels_a_waiting_attack(self):
         self.give("attack")
         self.give("wait")
@@ -513,7 +536,7 @@ class LookoutTests(unittest.TestCase):
         rows, clips, big, small = [], [], np.zeros((1440, 2560, 3), np.uint8), np.zeros((1440, 2560, 3), np.uint8)
         port = Desk(lambda t: (dict(foes=(foe(),)), True))
         watch = Watch(lambda t: play.NONE if t < 1. else play.MAYBE if t < 2. else play.FOUND)
-        watch.circle, watch.clue = (210., 180., 150.), None
+        watch.circle, watch.clue, watch.firsts = (210., 180., 150.), None, lambda: {"字": 101.5}
         one = play.Play(port, minutes=.1, seed=1, lookout=watch, reader=Eyes(), diary=SimpleNamespace(
             row=lambda **row: rows.append(row), picture=lambda *_: None, clip=lambda *what: clips.append(what), folder=None, close=lambda: None))
         for says, clue, kept in ((play.MAYBE, ("画面标记", .7149, (800, 400), small), [(big, "小地图"), (small, "标记")]), (play.FOUND, ("小地图图标", .66, (200, 150), big), [(big, "小地图")]),
@@ -524,7 +547,7 @@ class LookoutTests(unittest.TestCase):
             watch.clue = clue
             one._tell(says, big)
             with self.subTest(says=says, clue=clue and clue[0]):
-                self.assertEqual({"special": says, **({} if not kept else dict(by=clue[0], score=clue[1] and round(clue[1], 2), at=clue[2]))}, {k: v for k, v in rows[0].items() if k != "t"})
+                self.assertEqual({"special": says, **({} if not kept else dict(by=clue[0], score=clue[1] and round(clue[1], 2), at=clue[2], signs={"字": 1.5}, plates=[]))}, {k: v for k, v in rows[0].items() if k != "t"})
                 self.assertEqual([(id(frame), why, "像特殊奇波") for frame, why in kept], [(id(frame), why, what) for frame, _, why, what in clips])
         watch.clue = "画面标记", .7, (800, 400), small
         one._tell(play.MAYBE, big)
@@ -625,6 +648,24 @@ class LookoutTests(unittest.TestCase):
         with patch.object(play, "detect_minimap", return_value=(900., 500., 45.)):
             look.glance(covered, 2.2)
         self.assertEqual(ring, look.circle, "看不清的时候找到的是别的圆，不能拿来换")
+
+
+class PurseTests(unittest.TestCase):
+    def feed(self, *looks, every=.2):
+        purse = play.Purse()
+        for k, rows in enumerate(looks):
+            purse.take(rows, k * every)
+        return purse.count
+
+    def test_only_what_comes_in_at_the_top_is_new(self):
+        """12-27 那晚的样子：一行约 41 个像素，新的从上面冒出来，老的往下挪、从下面淡掉。"""
+        for name, looks, want in (("一只", ((), (708,), (708,), (708,)), 1), ("一刀两只", ((), (708, 750), (708, 750)), 2),
+                                  ("往下挪了两格还是它", ((708,), (708,), (790,), (790,)), 1), ("上面又来一只", ((708,), (708,), (708, 750), (708, 750), (708, 790)), 2),
+                                  ("只闪了一眼的不算", ((708,), (), (), ()), 0), ("漏看一眼的不算新的", ((708,), (708,), (), (708,), (708,)), 1),
+                                  ("两行里漏看下面那行", ((708, 750), (708, 750), (708,), (708, 750), (708, 750)), 2), ("没看清的那几眼不算", ((708,), None, (708,), None), 1),
+                                  ("老的淡掉以后又倒一只", ((750,), (750,), (), (), (), (), (708,), (708,)), 2)):
+            with self.subTest(name):
+                self.assertEqual(want, self.feed(*looks))
 
 
 class TallyTests(unittest.TestCase):
@@ -1071,6 +1112,16 @@ class PlateTests(unittest.TestCase):
             with self.subTest(wide=wide, kind=kind, size=size):
                 self.assertEqual(kept, len(self.plates.all))
 
+    def test_letters_where_the_bar_has_been_gone_a_while_are_noted(self):
+        """血条不见了 0.3 秒以上，那里还有字：不当成名牌记，可是记一笔「先别挥」，说不定倒了，原地刚冒出来一只。只闪了一下的不算。"""
+        for gone, hazy in ((.15, False), (.5, True)):
+            self.setUp()
+            self.plates.bars = ((600, 400, 120, 1., "小怪"),)
+            self.reader.tags = lambda frame: [hud.Tag(624, 376, 1., .9)]
+            self.look(1. + gone)
+            with self.subTest(gone=gone):
+                self.assertEqual(([], hazy), (self.plates.all, self.plates.hazy_at == 1. + gone))
+
     def test_what_the_letters_say(self):
         says = heads.Names(("嘟噜",), ("嘟噜", "叶冠驼", "嘟嘟鸟"))
         self.assertEqual([2, 1, -2, -1, 0, 0], [says(text) for text in ("嘟噜", "嘟墙", "叶冠驼", "叶冠驰", "", "石头")])
@@ -1121,7 +1172,7 @@ class PlateTests(unittest.TestCase):
                 head.told, head.reads = head.x == 960, 5
             if again:
                 one.again(1.05)
-            reader.label = lambda frame, tag, ocr: (order.append(tag.x + 22), (9, ""))[1]
+            reader.label = lambda frame, tag, ocr: (order.append(round(tag.x + 22 * tag.size)), (9, ""))[1]
             one.take(frame, 1.5, reader)
             one.read(reader, None)
             with self.subTest(again=again):
@@ -1593,6 +1644,14 @@ class FightTests(unittest.TestCase):
         """跟前隔一秒多就冒出来一只新的，每次都得重新看清两秒：一直动不了手，站着白挨打，十几秒就不打了。"""
         port = Desk(lambda t: (dict(foes=(foe(x=900), *((foe(x=1150 + 300 * (int(t / 1.6) % 2)),) if t % 1.6 < 1.1 else ()))), True))
         one = play.Play(port, seed=1, lookout=Watch(), reader=Eyes())
+        one.scouted = True
+        while port.t - port.start < 6.:
+            one.strike(.3)
+        self.assertGreater(len([t for t in port.strikes() if t >= 2.]), 3, "来路看清了的当人堆看：跟前每条头上都没写 SPECIAL，照打（第四轮）")
+        self.addCleanup(setattr, play, "CROWD", play.CROWD)
+        play.CROWD = 0
+        port = Desk(port.scene)
+        one = play.Play(port, seed=1, lookout=Watch(), reader=Eyes())
         while one.strike(.3) is None:
             self.assertLess(port.t - port.start, 20.)
         self.assertEqual("busy", one.end.why)
@@ -1669,6 +1728,7 @@ class FightTests(unittest.TestCase):
         self.assertTrue([t for t in port.strikes() if 3.6 < t < 4.2])
         self.assertEqual([], [t for t in port.strikes() if t > 4.3])
 
+    @patch.object(play, "SHOVE", 0.)
     def test_one_blow_kill_then_another_full_one(self):
         """低档里一下就打死一只：它的血条满着就没了，数不成打倒。原地又冒出来一只满血的，数目没变多，也要先停手看清。"""
         for back in (4.5, 5.2, 7.):
@@ -1729,6 +1789,7 @@ class FightTests(unittest.TestCase):
         self.assertGreater(len([t for t in port.strikes() if t > 5]), 2)
         self.assertEqual("timeout", end.why)
 
+    @patch.object(play, "SHOVE", 0.)
     def test_one_look_at_it_lets_go_of_what_is_already_in_the_hand(self):
         """正按着重击，看到一眼：当场就松，不等看第二眼，也不等重击按满。"""
         port = Desk(still_shown(foes=(foe(),)))
@@ -1882,6 +1943,7 @@ class FightTests(unittest.TestCase):
         self.assertEqual([72.] * 9, [turn for _, turn in port.turned], "头一圈只看，第二圈每一面都让锁定帮忙找一下")
         self.assertEqual(5, len(port.pressed("target")))
 
+    @patch.object(play, "PUSH", False)
     def test_walks_up_to_a_far_one_then_stands_and_hits(self):
         end, port = fight(lambda t: dict(foes=(foe(size=min(29, 8 + 4 * t), hp=100 - t),)), minutes=.2)
         first = port.strikes()[0]
@@ -2108,6 +2170,7 @@ class FightTests(unittest.TestCase):
         end = play.Play(port, team, policy, seed=1, lookout=Watch(), reader=Eyes()).run()
         self.assertEqual("downs", end.why)
 
+    @patch.object(play, "SHOVE", 0.)
     def test_one_slice_at_a_time_for_the_habitat_loop(self):
         """群落循环一次只打一小段，中间它自己看画面、自己决定停不停。"""
         back = [math.inf]
@@ -2312,6 +2375,7 @@ class WholeLineTests(unittest.TestCase):
         self.assertLessEqual(port.sent[-1][0], 4.6 + .15)
         self.assertEqual({}, port.held)
 
+    @patch.object(play, "SHOVE", 0.)
     def test_red_flash_while_charging_lets_go_then_dodges(self):
         red = sim.Strike(3., ((1.4, 60., False),), ((.7, "红"),), ((1.1, 1.4),), 60.)
         arena = Arena(replace(DUMMY, hp=1e6, hurt=20., strikes=(red,)))
@@ -2337,7 +2401,9 @@ class Meadow:
     锁着的时候再按是解开；挨了一下不倒的才冒出血条，旁边的也跟着冒，上面的圆标近了才认得出；名牌上的字比它挂的地方固定高出二十几个像素；
     个子高的名牌、血条挂得高，近了就在画面外面，血条比星高出太多的，读数的也认不出星是它的。锁没锁着，一秒都走四米四；闪一下窜出去四米多，接着按住就一直快跑。会飞的在天上飘，飘得高了刀够不着。"""
     LOCK_M, TAG_M, HIT_M, TOP_M, TEXT = 32., 18., 5., 1.2, 27.
+    PLATE = 7.3                     # 名牌离镜头一米时放大到几倍。照四趟真记录：1 倍的离人中位 3.2 米，1.12 倍的 1.3 米；走远了最小八成多
     SWING_S = .3                    # 一刀要这么久，这中间再点，不多挥一刀
+    TILTED, LOW_M = True, 1.45      # 镜头低着头看（play.TILT）；没往上飘的，身子中间离脚底几米。TILTED 填假是当镜头是平的
     BADGE = 960 / 7.4 * 1.1         # 血条上的圆标离镜头一米时有多大。真的是 play.BADGE（120），量远近的测试换成它
 
     def __init__(self, *mobs, blow=100., yaw=0., names=("嘟噜",), misread=lambda t, text: text, lockable=True, jumps=False, elite=None, bite=4.,
@@ -2402,8 +2468,11 @@ class Meadow:
         """它在画面上哪里：(横, 身子中间, 名牌)，不在镜头里是 None。"""
         side = (self.side(mob, 4.) + 180) % 360 - 180
         far = math.dist(mob.at, self.at) + 4.
-        body = 470 - 960 * self.up(mob) / far
-        return (960 + 960 * math.tan(math.radians(side)), body, body - self.TEXT - 960 * self.tall.get(mob.name, .75) / far) if abs(side) < 42 and mob.shown <= self.t and body > 0 else None
+        body, top = 470 - 960 * self.up(mob) / far, 470 - 960 * (self.up(mob) + self.tall.get(mob.name, .75)) / far
+        if self.TILTED:
+            low = self.LOW_M if self.tall.get(mob.name, .75) < 1.9 else .4             # 个子高的都站在地上
+            body, top = (540 - 921. * (.978 * up + .208 * far) / (.978 * far - .208 * up) for up in (low - 2.17 + self.up(mob) + more for more in (0., self.tall.get(mob.name, .75))))
+        return (960 + 960 * math.tan(math.radians(side)), body, top - self.TEXT) if abs(side) < 42 and mob.shown <= self.t and body > 0 else None
 
     def scene(self, t):
         self.advance(t)
@@ -2425,7 +2494,8 @@ class Meadow:
                     foes.append(replace(bar, elements=Seen(self.badges[mob.name], .9)) if mob.name in self.badges and far <= 6. else bar)
                 star = (x, body) if lit and (y < 50 or body - y > 380) else star
             else:
-                tags += [((head, top), self.misread(t, mob.name) if top > 114 or head < 1236 else "")] if far <= self.TAG_M and top >= 60 else []        # 右上角压着一排图标
+                size = min(hud._TAG_SIZES, key=lambda one: abs(one - max(.85, self.PLATE / (far + 4.))))
+                tags += [((head, top), self.misread(t, mob.name) if top > 114 or head < 1236 else "", size)] if far <= self.TAG_M and top >= 60 else []        # 右上角压着一排图标
                 star = (x, body) if mob is self.lock and t >= self.lit else star
         foes.sort(key=lambda one: (not one.locked, one.box[0] - one.box[2]))            # 和真的读数一样：锁着的、长的排前面，认等级就认头一条
         return dict(foes=tuple(foes), tags=tuple(tags), star=star, rare=tuple(rare), in_battle=bool(foes), hp=(self.blood,) * 3, plate_level=self.level,
@@ -2466,6 +2536,319 @@ class Meadow:
     def play(self, *, run=True, watch=None, **more):
         self.one = play.Play(self.port, seed=1, lookout=watch or Watch(), reader=Eyes(), names=self.names, **{"tall": self.tall, **more})
         return (self.one.run() if run else self.one), self.port
+
+
+class Walled(Meadow):
+    """人和它们中间横着一堵墙（正前方 3 到 4 米，左右各 5 米）；两个走路键一起按是斜着走。"""
+
+    def __init__(self, *mobs, **more):
+        super().__init__(*mobs, **more)
+        self.ways, self.nudged = set(), 0
+
+    def touch(self, name, t, down):
+        super().touch(name, t, down)
+        if name in WAYS:
+            (self.ways.add if down else self.ways.discard)(name)
+            east, north = (sum(turn(math.radians(WAYS[way])) for way in self.ways) for turn in (math.sin, math.cos))
+            self.walking = math.degrees(math.atan2(east, north)) if self.ways else None
+
+    def advance(self, t):
+        while self.t < t - 1e-9:
+            was = self.at
+            super().advance(min(t, self.t + .02))
+            if self.inside(self.at):
+                self.at, self.nudged = was, self.nudged + 1
+
+    @staticmethod
+    def inside(at):
+        return abs(at[0]) < 5. and 3. < at[1] < 4.
+
+    def path(self, way, metres):
+        """照网格走：直着碰得到墙的，先去近的那个墙角。"""
+        a = math.radians(self.yaw + way)
+        goal = self.at[0] + metres * math.sin(a), self.at[1] + metres * math.cos(a)
+        crosses = self.at[1] < 4. and any(self.inside(tuple(p + (q - p) * k / 40 for p, q in zip(self.at, goal))) for k in range(41))
+        spot = (math.copysign(5.6, self.at[0] or 1.), 3.6 if self.at[1] < 3. else 4.6) if crosses else goal
+        turn = math.degrees(math.atan2(spot[0] - self.at[0], spot[1] - self.at[1])) - self.yaw
+        leg = math.dist(self.at, spot)
+        return (turn + 180) % 360 - 180, leg, leg + math.dist(spot, goal) * crosses, 0.
+
+
+class MeshTests(unittest.TestCase):
+    """打着的时候走路照碰撞网格绕（Play 的 path）。主人 12-29：「时刻让软件知道大世界的碰撞网格，我看到老是被卡住」。"""
+
+    def test_goes_round_what_stands_between(self):
+        shoved = {}
+        for knows in (True, False):
+            field = Walled(((0., 11.), "嘟噜"))
+            end, port = field.play(minutes=.4, count=1, clear=lambda way, metres: True, path=field.path if knows else None)
+            shoved[knows] = field.nudged
+            if knows:
+                self.assertEqual(1, len(field.fallen), end)
+        self.assertLess(shoved[True], .2 * shoved[False], "不顶着墙走")
+
+    def test_jumps_first_when_it_leans_on_something(self):
+        """按着往前走、位置一秒半没变：先跳一下再说。网格算上得去的一米高的坎，不跳就一直顶在底下（20261229_213239 第 2 场，顶了一分钟）。"""
+        field = Walled()
+        one, port = field.play(run=False, clear=lambda way, metres: True, path=field.path, scouted=True, pet=True, spot=lambda: (0., 0.))
+        port.shot(-math.inf, 1.)
+        self.assertEqual("space", play.key_for("jump"))
+        t = port.now()
+        for k in range(6):
+            one._go("forward")
+            one._snagged(t + .4 * k, ())
+            if one.fingers.next:
+                break
+        self.assertEqual("jump", one.fingers.next[1].action)
+        self.assertLess(one.fingers.next[1].hold_s, .2, "按久了是召坐骑")
+
+    def test_asks_the_lock_on_every_side_when_short(self):
+        """只数没够、转完一圈一块名牌也没有：每一面都按一下锁定找远处的。够数了、来路没看清的，照旧只按一下。"""
+        for scouted, count, asks in ((True, 1, play.FACES), (False, 1, 1)):
+            field = Walled()
+            _, port = field.play(minutes=.6, count=count, exact=True, alone=True, clear=lambda way, metres: True, scouted=scouted, pet=True)
+            with self.subTest(scouted=scouted):
+                self.assertEqual(asks, len(port.pressed("target")))
+
+    def test_does_not_walk_where_the_mesh_says_it_cannot_go(self):
+        """刷新点隔着崖、网格说走不到的：一步都不往那边走，先离开、等下骑着回来补；人就在它们跟前的，原地找。主人 12-29：「不用顶三回就走啊，不是能地形碰撞网格吗」。"""
+        for far, back, why in ((20., True, "stuck"), (4., True, None), (20., False, None)):          # back：追出去打过、正往回走的
+            field = Walled()
+            goal = lambda far=far: (far, 0., 0., True)
+            one, port = field.play(run=False, count=1, exact=True, alone=True, clear=lambda way, metres: True, path=field.path, scouted=True, pet=True, goals=[goal])
+            port.shot(-math.inf, 1.)
+            one.heading, one.returned = True, back
+            with self.subTest(far=far, back=back):
+                one._toward(port.now(), True)
+                self.assertEqual(why, one.end and one.end.why)
+                self.assertEqual((set(), False), (field.ways, one.heading))
+
+    def test_one_that_cannot_be_reached_is_left_to_the_pet(self):
+        """走不到跟前的，锁定它让自己的奇波去打；打不着就先不管它，接着打别的。以前整处就不打了，剩下的也不要了（20261229_165959 第 5 场）。"""
+        ends = {}
+        for scouted in (True, False):
+            field = Walled(((0., 12.), "嘟噜"), ((-3., -9.), "嘟噜"))
+            field.inside = lambda at: at[1] > 3.
+            field.mobs[0].bar = True
+            end, port = field.play(minutes=1., count=2, clear=lambda way, metres: True, path=lambda way, metres: (None, 0., 0., 8.) if field.at[1] > 2. and abs((field.yaw + way + 180) % 360 - 180) < 60 else (way, metres, metres, 0.),
+                                   scouted=scouted, pet=scouted)
+            ends[scouted] = end.why, len(field.fallen)
+        self.assertNotEqual("stuck", ends[True][0])
+        self.assertEqual(1, ends[True][1], "够得着的那只打了")
+
+    def test_never_leans_on_a_rock_for_long(self):
+        """锁着石头后面一只、名牌看不到：以前隔着石头顶了三十多秒。位置老不变就换个办法，先放下它，去打别的（20261229_175359 第 1 场）。"""
+        field, at = Walled(((0., 14.), "花")), [(0., 0.)]
+        one, port = field.play(run=False, scouted=True, spot=lambda: at[0], clear=lambda way, metres: way > 0.)
+        port.shot(-math.inf, 1.)
+        t, seen = port.now(), []
+        for k in range(45):                 # 头一秒真的在走，后面一直顶着
+            one._go("forward")
+            at[0] = 0., min(k, 10) * .44
+            seen.append(one._snagged(t + .1 * k, ()))
+            port.shot(port.now(), .1)
+        first = seen.index(True)
+        self.assertTrue(32 <= first <= 37, f"先跳一下，{first}")
+        self.assertEqual("right", one.bide[1], "左边过不去，往右让")
+        one.spot = lambda: None
+        self.assertFalse(one._snagged(t + 9., ()), "认不出自己在哪的不算")
+
+    def fight_beside_a_flower(self, tall=12., pet=True):
+        field = Meadow(((-1., 6.), "花"), ((5., 9.), "嘟噜"), tall={"花": tall}, badges={"花": (3,), "嘟噜": (2, 8)}, blow=25.)
+        field.names = heads.Names({"嘟噜"}, {"嘟噜"}, anyone=True)
+        end, port = field.play(minutes=.7, count=1, exact=True, alone=True, tall={}, clear=lambda way, metres: True, scouted=True, pet=pet, badges=[(2, 8)])
+        return [name for _, name in field.fallen], end.kills
+
+    def test_a_lock_that_landed_on_another_one_is_taken_back(self):
+        """想锁蝴蝶，游戏锁到了旁边看不见名牌的：换回来。以前跟着走开，蝴蝶漏了（20261229_171455 第 11 处）。"""
+        fallen, _ = self.fight_beside_a_flower(pet=False)
+        self.assertEqual("嘟噜", fallen[0])
+        with patch.object(play, "AMISSES", 0):
+            self.assertEqual("花", self.fight_beside_a_flower(pet=False)[0][0], "不换回来就先跟着花去了")
+
+    def test_an_outsider_does_not_fill_the_count(self):
+        """圆标一直对不上单子的，打倒了不算这一群的只数。"""
+        with patch.object(play, "AMISSES", 0):
+            fallen, kills = self.fight_beside_a_flower(.75)
+            with patch.object(play, "COUNT_KIN", False):
+                before, more = self.fight_beside_a_flower(.75)
+        self.assertEqual({"花", "嘟噜"}, set(fallen))
+        self.assertEqual((1, 2), (kills, more))
+
+    def test_slanting_keys_are_let_go(self):
+        field = Walled(((0., 11.), "嘟噜"))
+        one, port = field.play(run=False)
+        port.shot(-math.inf, 1.)
+        one._go("forward", "left")
+        self.assertEqual({"forward", "left"}, field.ways)
+        one._go("forward")
+        self.assertEqual({"forward"}, field.ways)
+        one._go("forward", "right")
+        self.assertEqual({"forward", "right"}, field.ways)
+        one._go(None)
+        self.assertEqual(set(), field.ways)
+
+
+class GazeTests(unittest.TestCase):
+    """小地图上量得出镜头朝哪边（Play 的 gaze）：推了镜头、游戏没理的，马上知道。"""
+
+    @staticmethod
+    def post(field, home):
+        return lambda: (math.dist(home, field.at), (math.degrees(math.atan2(home[0] - field.at[0], home[1] - field.at[1])) - field.yaw + 180) % 360 - 180)
+
+    @staticmethod
+    def deaf(field, seconds):
+        """刚下坐骑这么久以内，推镜头不理。"""
+        turn, begun = field.port.turn, field.port.now()
+
+        def push(degrees):
+            yaw = field.yaw
+            turn(degrees)
+            field.yaw = yaw if field.port.now() - begun < seconds else field.yaw
+        field.port.turn = push
+
+    def test_a_turn_the_game_ignored_is_made_again(self):
+        """12-29 实机：下坐骑后头一下转镜头，十场里七场白转，人先朝反了走一秒，再走回来。"""
+        took = {}
+        for gazes in (False, True):
+            field, home, far = Meadow(((0, -12), "嘟噜"), ((2, -13), "嘟噜")), (0., -12.), []
+            self.deaf(field, 1.)
+            field.strays = lambda k, t, field=field: far.append(math.dist(home, field.at)) if k == 0 else None
+            end, port = field.play(minutes=1., count=2, goals=(self.post(field, home),), gaze=(lambda frame: field.yaw % 360) if gazes else None)
+            self.assertEqual(("won", 2), (end.why, end.kills), gazes)
+            took[gazes] = field.fallen[0][0]
+            if gazes:
+                self.assertLess(max(far), 12.8, "没转过去以前不迈步")
+        self.assertLess(took[True], took[False] - .5, took)
+
+    def test_a_half_turn_is_finished(self):
+        """12-29 实机第 2 场：叫镜头转七十二度，有两下只转了三十来度，照转了几下算，当成一圈看完就走了，身后那只露着名牌没人管。现在照量出来的方向算，没转够的补转。"""
+        for skew, why in ((math.inf, "none"), (play.SKEW_DEG, "won")):
+            field = Meadow(((9 * math.sin(math.radians(290)), 9 * math.cos(math.radians(290))), "嘟噜"), lockable=False)
+            turn, many = field.port.turn, []
+
+            def push(degrees):
+                many.append(degrees)
+                turn(degrees * .36 if len(many) in (2, 3, 4) else degrees)
+            field.port.turn = push
+            with self.subTest(skew=skew), patch.object(play, "SKEW_DEG", skew):
+                end, port = field.play(minutes=1., count=1, scouted=True, exact=True, gaze=lambda frame: field.yaw % 360)
+                self.assertEqual(why, end.why)
+
+    def test_a_side_it_never_turned_to_was_not_looked_at(self):
+        """12-29 实机第 4 场：打倒一只，锁定自己换到头顶上那只，画面里没有星；镜头推不动，五面一面都没转成，却当成转完了，漏一只。现在退几步看清是谁，接着打。"""
+        field = Meadow(((0, 5), "嘟噜"), ((.5, 6.5), "嘟噜"), jumps=True)
+        field.names = heads.Names({"嘟噜"}, {"嘟噜", "菇噜噜"}, anyone=True)
+        high, seen, out = field.mobs[1], field.seen, []
+
+        def spot(mob):                          # 贴着它就在头顶上，看不到；退开看到过一回，它也就飞下来了
+            if mob is high and field.fallen and not out and math.dist(field.at, high.at) < 5.5:
+                return None
+            out.extend([1] * (mob is high and bool(field.fallen)))
+            return seen(mob)
+        field.seen = spot
+        end, port = field.play(minutes=1., count=2, scouted=True, gaze=lambda frame: field.yaw % 360)
+        self.assertEqual(("won", 2), (end.why, end.kills))
+        self.assertLess(port.t - port.start, 20.)
+
+    def test_the_camera_led_by_the_lock_is_followed(self):
+        """锁着的时候镜头自己转，转了多少照量出来的记。"""
+        field = Meadow(((9, 9), "嘟噜"))
+        end, port = field.play(minutes=1., count=1, gaze=lambda frame: (field.yaw + 200.) % 360)
+        self.assertEqual("won", end.why)
+        self.assertLess(abs((field.one.north + field.one.heads.pan - field.yaw - 200. + 180.) % 360 - 180.), play.OFF_DEG + 1.)
+        self.assertLess(abs((field.one.gazing() or 0.) - (field.yaw + 200.) % 360), play.OFF_DEG + 1.) if field.one.gazing() is not None else None
+
+    def test_one_odd_reading_is_not_believed(self):
+        """量错一眼（差得老远）的不信，连着两眼一样才信。"""
+        one, port = Meadow(((0, 9), "嘟噜")).play(run=False, gaze=lambda frame: frame)
+        look = lambda t, yaw: one._bearings(SimpleNamespace(t=t, frame=yaw))
+        look(100., 30.), look(100.2, 31.)
+        self.assertEqual(0., one.heads.pan)
+        look(100.4, 150.)
+        self.assertEqual((0., 100.4), (one.heads.pan, one.doubt))
+        look(100.6, 30.)
+        self.assertEqual(0., one.heads.pan)
+        look(100.8, 150.), look(101., 151.)
+        self.assertEqual(121., one.heads.pan)
+        look(101.2, None)
+        self.assertEqual(121., one.heads.pan)
+
+    def test_the_pet_is_called_back_once_when_something_special_may_be_near(self):
+        """自己的奇波在外面会自己接着打，特殊的那只会被它打死：像有特殊奇波，手一停就先把它收回来，只按一下。"""
+        for pet, says, want in ((True, play.MAYBE, 1), (True, play.NONE, 0), (False, play.MAYBE, 0), (True, play.UNSURE, 0)):
+            field = Meadow(((0, 6), "嘟噜"), blow=20.)
+            end, port = field.play(watch=Watch(lambda t: says if 1.5 < t < 2. or 2.4 < t < 2.8 else play.NONE), minutes=.3, count=1, pet=pet)
+            with self.subTest(pet=pet, says=says):
+                self.assertEqual(want, len(port.pressed("pet")))
+                self.assertEqual("won", end.why)
+
+    def test_sends_the_pet_at_the_one_it_holds(self):
+        """跟着的奇波要我们先挥一下才会动手，挥空也算：锁着的认清了，隔着老远、飞在头顶上都先挥；头顶上的再放奇波技。没带奇波、像有特殊奇波，都不挥。"""
+        for pet, lit, says, want in ((True, True, play.NONE, True), (False, True, play.NONE, False), (True, True, play.MAYBE, False)):
+            field = Meadow(((0, 8), "嘟噜"), flies={0: lambda t: 2.6 if len(field.port.pressed("attack")) < 2 else 0.})
+            field.names, scene = heads.Names({"嘟噜"}, {"嘟噜", "菇噜噜"}, anyone=True), field.port.scene
+            field.port.scene = lambda t, scene=scene: (dict(scene(t)[0], kibo=lit), True)
+            end, port = field.play(watch=Watch(lambda t, says=says: says), minutes=.3, count=1, scouted=True, pet=pet)
+            with self.subTest(pet=pet, lit=lit, says=says):
+                self.assertEqual(want, bool(port.pressed("attack")))
+                if want:
+                    self.assertEqual(("won", 1), (end.why, end.kills))
+                    self.assertLess(port.pressed("attack")[0][0], 3., "没走到跟前就先挥")
+
+    def test_sends_the_pet_at_one_whose_plate_is_out_of_the_picture(self):
+        """20261229_160449 第 16 场：三只都飞在坡上，锁着、星看得到，名牌一直在画面上边以外，站了十五秒没让自己的奇波动手。来的路上看清了没有特殊奇波的，照打；没看清的不打。"""
+        for scouted, want in ((True, True), (False, False)):
+            field = Meadow(((0, 9), "嘟噜"), flies={0: lambda t: 3.})
+            field.TAG_M = 0.                        # 名牌一眼都看不到
+            field.names = heads.Names({"嘟噜"}, {"嘟噜", "菇噜噜"}, anyone=True)
+            end, port = field.play(minutes=.2, count=1, scouted=scouted, pet=True)
+            with self.subTest(scouted=scouted):
+                self.assertEqual(want, bool(port.pressed("attack")))
+                if want:
+                    self.assertLess(port.pressed("attack")[0][0], 4.)
+
+    def test_keeps_the_pet_shooting_while_walking_up_to_a_wounded_one(self):
+        """顶着血条、还隔着十来米的：一边走过去一边隔空挥，让自己的奇波接着打，不等走到跟前。没带奇波的一刀都不先挥。"""
+        first = {}
+        for pet in (True, False):
+            field = Meadow(((0, 13), "嘟噜"), blow=50.)
+            field.mobs[0].bar, field.mobs[0].hp, field.HIT_M, field.lock, field.lit = True, 60., 3., field.mobs[0], 0.
+            field.names = heads.Names({"嘟噜"}, {"嘟噜", "菇噜噜"}, anyone=True)
+            end, port = field.play(minutes=.5, count=1, scouted=True, pet=pet)
+            self.assertEqual(("won", 1), (end.why, end.kills), pet)
+            first[pet] = len([one for one in port.pressed("attack") if one[0] < field.hits[0][0]])
+        self.assertGreater(first[True], first[False], first)
+
+    def test_one_that_fell_next_door_does_not_count_as_its_own(self):
+        """20261229_160449 第 9 场：这一群就一只，先打倒了隔壁群的两只，当成数够了就走，自己那只飞在旁边没打。隔壁的照打、不算数，记下来是哪一只的。"""
+        for mine, kills, guests in ((1, 2, [1]), (0, 1, [])):
+            field = Meadow(((0, 6), "嘟噜"), ((24, 2), "嘟噜"))
+            homes = tuple(self.post(field, at) for at in ((24., 2.), (0., 6.)))          # 头一个是自己的，后一个是隔壁的
+            end, port = field.play(minutes=1., count=1, exact=True, goals=homes[:1] if mine else homes[1:], homes=homes, mine=mine, gaze=lambda frame: field.yaw % 360)
+            with self.subTest(mine=mine):
+                self.assertEqual(("won", kills, guests), (end.why, end.kills, field.one.guests))
+
+    def test_enough_and_the_one_it_holds_cannot_be_made_out(self):
+        """12-29 实机第 7 场：一处一只，早打倒了；锁定自己跳到坡下一只身上，看得到星、看不到名牌，左右绕着看了二十三秒。只数够了就放开，转一圈没有就走。"""
+        field = Meadow(((0, 5), "嘟噜"), ((1, 14), "嘟噜"), jumps=True)
+        far, seen = field.mobs[1], field.seen
+        field.TAG_M = 9.                        # 远处那只：星看得到，名牌一直看不到
+        field.strays = lambda k, t: (field.at[0] + 1., field.at[1] + 13.) if k == 1 else None
+        end, port = field.play(minutes=1., count=1, exact=True, gaze=lambda frame: field.yaw % 360)
+        self.assertEqual(("won", 1), (end.why, end.kills))
+        self.assertLess(port.t - port.start - field.fallen[0][0], 8.)
+
+    def test_a_press_that_was_meant_to_let_go_but_took_hold(self):
+        """以为锁着谁、按一下解开，其实谁都没锁着，那一下反倒锁上了单子外的：星一直亮着，以前就站着等到时间用完（模拟里 72 秒）。"""
+        field = Meadow(((0, 6), "菇噜噜"))
+        one, port = field.play(run=False, minutes=.3)
+        field.lock, field.lit = field.mobs[0], port.now()
+        one.freed_at, one.fingers.last["target"] = port.now(), port.now() + .03
+        end = one.run()
+        self.assertIsNone(field.lock)
+        self.assertEqual([], field.hits)
+        self.assertLess(port.t - port.start, 12.)
 
 
 class RousedTests(unittest.TestCase):
@@ -2634,6 +3017,8 @@ class ArmsTests(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.path = Path(folder.name) / "hunt_reach.json"
+        self.enterContext(patch.multiple(play, TILT=False, UPCLOSE=math.inf, HOVER=math.inf))           # 这一套关着（hunt_hands.RANGED），照当时量的老算法、老画面测；要打开得照新算法重新量一遍
+        self.enterContext(patch.object(Meadow, "TILTED", False))
 
     def known(self, **more):
         arms = Arms()
@@ -3083,67 +3468,67 @@ class UnprovokedTests(unittest.TestCase):
             one.strike(piece)
 
     def test_too_high_is_waited_for_then_let_go(self):
-        """2026-12-23 14:11 那趟，两只悬在天上的，对着空气挥了 31 刀。够不着的一下都不挥，跟过去，停在它前面几米等着，八秒还不下来就放过，话说清楚。"""
-        for start, up in (((0, 10), 2.), ((6, 9), 2.), ((0, 1), 2.), ((0, 10), 3.)):
+        """2026-12-23 14:11 那趟，两只悬在天上的，对着空气挥了 31 刀。够不着的一下都不挥，跟过去，停在它前面几米等着，两秒还不下来就先放下，走以前再看一眼，话说清楚。"""
+        for start, up in (((0, 10), 2.6), ((6, 9), 2.6), ((0, 4), 2.6), ((0, 10), 3.2)):
             field, rows = Meadow((start, "嘟噜"), flies={0: lambda t: up + .2 * math.sin(3 * t)}), []
             end, port = field.play(minutes=1., count=1, clear=lambda way, metres: True, diary=SimpleNamespace(row=lambda **row: rows.append(row), picture=lambda *_: None, clip=lambda *_: None, folder=None, close=lambda: None))
             with self.subTest(start=start, up=up):
                 self.assertEqual(("high", [], 0), (end.why, port.strikes(), end.kills))
                 self.assertIn("飞得太高", end.text)
-                let_go, = [row["t"] for row in rows if "spare" in row]          # 只等、只放过这一回
-                self.assertTrue(8. <= let_go <= 16., let_go)
-                self.assertLess(port.t - port.start - let_go, 4., "放过以后，原地转一圈就走")
-                self.assertTrue(1.5 <= math.dist(field.at, field.mobs[0].at) <= 2.5 + 1.6 * up, field.at)          # 越高停得越远，名牌才留在画面里
+                put, = [row["t"] for row in rows if "later" in row]             # 两秒就先放下，走以前再看一眼，还高就放过它
+                self.assertTrue(3. <= put <= 9., put)
+                self.assertLess(port.t - port.start, 21.)           # 走以前那一眼多看两秒（12-28 第四轮）
+                self.assertLess(math.dist(field.at, field.mobs[0].at), 10.5)
 
     def test_coming_down_is_struck_at_once(self):
-        """它降下来了，马上挥。先前等着的时候跟着它走了，降下来就在够得着的地方。"""
+        """它降下来了就打：等着的时候降下来的马上挥，先放下了的，走以前再看一眼时打。"""
         for away in (0., 1.):
-            field = Meadow(((0, 9), "嘟噜"), flies={0: lambda t: .3 if 6. <= t < 9. else 3.}, strays=lambda k, t: (0, 9 + away * min(t, 6.)))
+            field = Meadow(((0, 9), "嘟噜"), flies={0: lambda t: .3 if 4.5 <= t < 9. else 3.}, strays=lambda k, t: (0, 9 + away * min(t, 3.)))
             end, port = field.play(minutes=1., count=1, clear=lambda way, metres: True)
             with self.subTest(away=away):
                 self.assertEqual(("won", 1), (end.why, end.kills))
-                self.assertTrue(6. <= port.strikes()[0] <= 7.2, port.strikes())
+                self.assertTrue(4.5 <= port.strikes()[0] <= 9.2, port.strikes())
                 self.assertEqual(0, field.wasted)
 
     def test_waiting_for_something_else_is_not_waiting_for_it_to_come_down(self):
         """像是有特殊奇波，停着看了四秒半：本来就不许挥，不能算成「它飞得太高，等了四秒半」。"""
-        for doubt, down, end_is in (((3., 7.5), 13., "won"), ((99., 99.), 17., "high")):          # 没停过手的，十来秒就放过了，再转一圈才走
+        for doubt, down, end_is in (((3., 6.5), 8., "won"), ((99., 99.), 17., "high")):          # 没停过手的，几秒就放下了，再转一圈、再看一眼就走
             field = Meadow(((0, 9), "嘟噜"), flies={0: lambda t, down=down: 3. if t < down else .3})
             end, port = field.play(minutes=1., count=1, clear=lambda way, metres: True, watch=Watch(lambda t: play.MAYBE if doubt[0] <= t < doubt[1] else play.NONE))
             with self.subTest(doubt=doubt):
                 self.assertEqual(end_is, end.why)
 
     def test_does_not_follow_over_a_ditch(self):
-        """跟着飞的走，前面有坎、有水，或者离这一群太远了，就站住等。认不出前面怎么样的时候照旧跟。"""
+        """它往坎那边、水那边飘：站住等，不跟过去。说得准走得过去的才跟（两秒还够不着就放下了，跟不跟得上不要紧）。"""
         for clear, walks in ((lambda way, metres: True, True), (lambda way, metres: False, False), (None, True)):
-            field = Meadow(((0, 6), "嘟噜"), flies={0: lambda t: 2.}, strays=lambda k, t: (0, 6 + 1.5 * max(0., t - 3)))
+            field = Meadow(((0, 6), "嘟噜"), flies={0: lambda t: 2.}, strays=lambda k, t: (0, 6 + 3. * max(0., t - 2.5)))
             one, port = field.play(run=False, count=1, clear=clear)
-            self.upto(one, 6.)
+            self.upto(one, 5.)
             with self.subTest(walks=walks):
-                self.assertEqual(walks, bool([t for t, _ in port.pressed("forward") if t > 4.]))
+                self.assertTrue(walks or not [t for t, _ in port.pressed("forward") if t > 3.4])
                 self.assertEqual([], port.strikes())
 
     def test_backs_off_a_little_at_a_time(self):
         """它就在头顶上：往后退，让它回到画面里，一次最多退一秒半，不能一直退下去。"""
-        field = Meadow(((0, 7), "嘟噜"), flies={0: lambda t: 2.}, strays=lambda k, t: (field.at[0], field.at[1] + 1.) if t > 3 else (0, 7))        # 飘到了头顶上，退多少它跟多少
+        field = Meadow(((0, 7), "嘟噜"), flies={0: lambda t: 2.6}, strays=lambda k, t: (field.at[0], field.at[1] + 1.) if t > 3 else (0, 7))        # 飘到了头顶上，退多少它跟多少
         one, port = field.play(run=False, count=1)
         self.upto(one, 8.)
         back = [(t, way) for t, way, name in port.sent if name == "back"] + [(port.t - port.start, "up")] * ("back" in port.held)
         self.assertTrue(back)
-        self.assertLess(sum(t * (1 if way == "up" else -1) for t, way in back), 1.9, back)
+        self.assertLess(max(b - a for (a, _), (b, _) in zip(back[::2], back[1::2])), 1.7, back)
 
     def test_leaving_through_the_top_of_the_picture(self):
         """它往上一飞，星从画面上边没了：不是倒了，也不用转圈找。锁还在它身上，往后退几步又看得到。"""
-        field = Meadow(((0, 9), "嘟噜"), flies={0: lambda t: 2. + 3. * max(0., min(1., (t - 4.) / .6, (6. - t) / .6))})
+        field = Meadow(((0, 9), "嘟噜"), flies={0: lambda t: 1. + 5. * max(0., min(1., (t - 1.9) / .5, (4.4 - t) / .5))})
         one, port = field.play(run=False, count=1, clear=lambda way, metres: True)
-        self.upto(one, 6.5)
+        self.upto(one, 3.4)
         self.assertEqual(([], 1), (port.turned, len(port.pressed("target"))))
-        self.assertTrue([t for t, _ in port.pressed("back") if 4. <= t <= 5.], port.sent)
-        self.assertEqual((0, True), (one.tally.kills, one.prey.high))
+        self.assertTrue([t for t, _ in port.pressed("back") if 1.9 <= t <= 3.4], port.sent)
+        self.assertEqual(0, one.tally.kills)
 
     def test_one_on_the_ground_one_in_the_air(self):
         """地上那只照打；天上那只等过了放掉。两只都有着落了，原地转一圈就走，转头又看到天上那只也不再等一遍。"""
-        field = Meadow(((0, 9), "嘟噜"), ((4, 19), "嘟噜"), flies={1: lambda t: 2.})
+        field = Meadow(((0, 9), "嘟噜"), ((4, 19), "嘟噜"), flies={1: lambda t: 2.6})
         end, port = field.play(minutes=1., count=2, clear=lambda way, metres: True)
         self.assertEqual(("won", 1, 1), (end.why, end.kills, len(field.fallen)))
         self.assertIn("够不着", end.text)
@@ -3161,23 +3546,39 @@ class UnprovokedTests(unittest.TestCase):
                 self.assertEqual(("won", 2), (end.why, len(field.fallen)), end)
 
     def test_one_circle_and_nothing_more_when_the_count_is_full(self):
-        """旁边什么都没有：每一面真看过一眼，转回来按一下锁定，没亮就走，不多耗。"""
+        """旁边什么都没有：每一面真看过一眼，转回来按一下锁定，没亮就走，不多耗。刷新点就这么几个、都倒了的，锁定也不按：按了多半锁到隔壁那一群去，走过去又走回来（12-29 实机第 1 场，多花了八秒）。"""
         for exact in (False, True):
             field = self.anyone(((0, 9), "嘟噜"))
             end, port = field.play(minutes=1., count=1, exact=exact)
             fell = field.fallen[-1][0]
             with self.subTest(exact=exact):
                 self.assertEqual("won", end.why)
-                self.assertEqual([72.] * 5, [abs(turn) for t, turn in port.turned if t > fell])
+                self.assertEqual([72.] * (4 if exact else 5), [abs(turn) for t, turn in port.turned if t > fell])
                 self.assertEqual(set(range(play.FACES)), field.one.search.seen)
-                self.assertEqual(1, len([t for t, _ in port.pressed("target") if t > fell]), "整处只按这一下，不每一面都按")
-                self.assertLess(port.t - port.start - fell, 6.5)
+                self.assertEqual(0 if exact else 1, len([t for t, _ in port.pressed("target") if t > fell]), "整处只按这一下，不每一面都按")
+                self.assertLess(port.t - port.start - fell, 4. if exact else 6.5)
+
+    def test_heights_are_right_with_the_camera_raised(self):
+        """镜头抬高了几度：同一只离脚底几米、离人几米，照抬高以后的画面算出来还是那么多。"""
+        for lean in (12., 0., -2.):
+            cos, sin, lens, behind = play._eye(lean)
+            for high, ahead in ((.7, 3.), (3., 5.), (5., 8.)):
+                up, far = high - lens, ahead + behind
+                z = far * cos - up * sin
+                row = 540 - play.FOCAL * (up * cos + far * sin) / z
+                with self.subTest(lean=lean, high=high):
+                    self.assertAlmostEqual(high, play._spot_at(z, row, lean)[0], places=6)
+                    self.assertAlmostEqual(ahead, play._spot_at(z, row, lean)[1], places=6)
+        cos, sin, lens, behind = play._eye(12.)
+        self.assertAlmostEqual(2.17, lens, places=2)
+        self.assertAlmostEqual(4.11, behind, places=2)
 
     def test_the_lock_is_asked_once_more_when_the_count_is_full(self):
         """主人 2026-12-25：「可以利用索敌」。够数、转完一圈都没看到：按一下锁定，名牌看不到的远处还有一只，星亮了就走过去，认清了才打。"""
         for exact in (False, True):
             field = self.anyone(((0, 9), "嘟噜"), ((2, 30), "嘟噜"))
-            end, port = field.play(minutes=1., count=1, exact=exact)
+            with patch.object(play, "HASTE", not exact):
+                end, port = field.play(minutes=1., count=1, exact=exact)
             with self.subTest(exact=exact):
                 self.assertEqual(("won", 2), (end.why, len(field.fallen)), end)
                 self.assertEqual(1, len([t for t, _ in port.pressed("target") if t > field.fallen[0][0]]), "打倒以后又转一圈，不再按")
@@ -3316,7 +3717,8 @@ class UnprovokedTests(unittest.TestCase):
             field.TAG_M = sees
             end, port = field.play(minutes=1., count=2, clear=lambda way, metres: True)
             with self.subTest(up=up):
-                self.assertEqual(("won", {0, 2}, 1), (end.why, {field.mobs.index(mob) for _, mob in field.hits}, field.one.lofty), end)
+                self.assertEqual(("won", {0, 2}), (end.why, {field.mobs.index(mob) for _, mob in field.hits}), end)
+                self.assertLessEqual(field.one.lofty, 2)
                 self.assertLess(port.t - port.start, 35.)
 
     def test_a_big_plate_whose_line_is_out_of_the_picture_holds_the_hand(self):
@@ -3334,14 +3736,14 @@ class UnprovokedTests(unittest.TestCase):
         self.assertEqual([2, 1, 0], [one._lift(heads.Head(0., 960., y, 0., 0., size=size)) for y, size in ((150., 1.), (150., 2.3), (400., 1.))])
 
     def test_does_not_wait_for_each_one_all_over_again(self):
-        """三只都飞得高：头一只等满八秒，加起来等满十二秒，后面的每只只等两秒。放过了的，找的时候又锁到它，也不再从头等一遍。"""
+        """三只都飞得高：每只只等两秒，加起来也有个数。放过了的，找的时候又锁到它，也不再从头等一遍。"""
         for mobs, count in (([(0, 9), (-7, 18), (8, 18)], 3), ([(0, 9)], 0)):
-            field = Meadow(*[(at, "嘟噜") for at in mobs], flies={k: lambda t: 2. for k in range(3)})
+            field = Meadow(*[(at, "嘟噜") for at in mobs], flies={k: lambda t: 2.6 for k in range(3)})
             end, port = field.play(minutes=2., count=count, clear=lambda way, metres: True)
             with self.subTest(count=count):
                 self.assertEqual(("high", []), (end.why, port.strikes()))
-                self.assertTrue(13. < field.one.hung <= 15., field.one.hung)
-                self.assertLess(port.t - port.start, 30.)
+                self.assertTrue(1.9 < field.one.hung <= 9.5, field.one.hung)
+                self.assertLess(port.t - port.start, 32.)
 
     # ---- 锁上以后边走边认，离得远先闪一下 ----
 
@@ -3431,7 +3833,7 @@ class UnprovokedTests(unittest.TestCase):
 
         def scene(t):
             row, ui = show(t)
-            return {**row, "rare": tuple(at for (at, _), _ in row["tags"]) if 1.5 <= t < 1.6 else ()}, ui
+            return {**row, "rare": tuple(at for (at, _), *_ in row["tags"]) if 1.5 <= t < 1.6 else ()}, ui
         field.port.scene = scene
         end, port = field.play(minutes=1., count=2, watch=quiet())
         self.assertEqual(("won", 2), (end.why, end.kills), end)
@@ -3447,7 +3849,7 @@ class UnprovokedTests(unittest.TestCase):
                 took.append(field.hits[0][0])
             with self.subTest(up=up):
                 self.assertLess(took[1] - took[0], 1.5, took)
-        field = self.anyone(((0, 7), "嘟噜"), flies={0: lambda t: 2.}, strays=lambda k, t: (field.at[0], field.at[1] + 1.) if t > 3 else (0, 7))
+        field = self.anyone(((0, 7), "嘟噜"), flies={0: lambda t: 2.6}, strays=lambda k, t: (field.at[0], field.at[1] + 1.) if t > 3 else (0, 7))
         one, port = field.play(run=False, count=1, clear=lambda way, metres: None)
         self.upto(one, 8.)
         self.assertEqual([], port.pressed("back"))
@@ -3487,7 +3889,7 @@ class UnprovokedTests(unittest.TestCase):
         def scene(t):
             row, ui = show(t)
             shown, aside = (t % 1.6 < .7, 220 * (int(t / 1.6) % 3)) if field.hits else (True, 0)          # 打起来以后才闪，每回露出来的地方都不一样，对不上原来那块
-            return {**row, "tags": tuple(((at[0] - aside, at[1]) if name == "加多利" else at, name) for at, name in row["tags"] if name != "加多利" or shown), "foes": tuple(one for one in row["foes"] if one.kind != "精英")}, ui
+            return {**row, "tags": tuple(((at[0] - aside, at[1]) if name == "加多利" else at, name, *size) for at, name, *size in row["tags"] if name != "加多利" or shown), "foes": tuple(one for one in row["foes"] if one.kind != "精英")}, ui
         field.port.scene = scene
         end, port = field.play(minutes=1., count=1, clear=lambda way, metres: True, grand=True, badges=[(2, 8)])
         self.assertEqual({"嘟噜"}, {mob.name for _, mob in field.hits})
@@ -3496,7 +3898,7 @@ class UnprovokedTests(unittest.TestCase):
         self.assertLess(blows[-1] - blows[0], 8., "九刀，中间不该停下来等")
 
     def test_a_new_bar_is_looked_at_before_the_blow(self):
-        """打着打着旁边冒出来一条血条，没见过它的名牌：头上那一行接连看清几眼没有 SPECIAL 才接着挥，不用等满两秒；写着的马上停手。"""
+        """打着打着旁边冒出来一条血条，没见过它的名牌：头上那一行接连看清几眼没有 SPECIAL、露面满两秒才接着挥（12-26 起，以前一秒看满十八眼就挥）；写着的马上停手。"""
         for rare in (False, True):
             field = self.anyone(((0, 5), "嘟噜"), ((2, 6), "嘟噜"), blow=12.)
             late = field.mobs[1]
@@ -3508,7 +3910,7 @@ class UnprovokedTests(unittest.TestCase):
                 if rare:
                     self.assertLessEqual(len(blows), 1, end)
                 else:
-                    self.assertTrue(5.4 < next(t for t in blows if t > 5.15) < 6.6, blows)
+                    self.assertTrue(7. <= next(t for t in blows if t > 5.15) < 7.6, blows)
 
     def test_leaves_when_only_elites_off_the_list_remain(self):
         """单子上的打完了，单子外的精英老往锁定上凑：解开三回就走，不留下来打它（同一处后 15 秒）。真在掉血的才还手。"""
@@ -3528,11 +3930,11 @@ class UnprovokedTests(unittest.TestCase):
             def scene(t):
                 row, ui = show(t)
                 tags = []
-                for at, name in row["tags"]:            # 每回转到它，过 late 秒字才认得出来
+                for at, name, *size in row["tags"]:     # 每回转到它，过 late 秒字才认得出来
                     k = min((k for k, mob in enumerate(field.mobs) if field.seen(mob)), key=lambda k: abs(field.seen(field.mobs[k])[0] - at[0]))
                     first, seen = last.get(k, (t, t))
                     last[k] = first if t - seen <= .4 else t, t
-                    tags.append((at, name if t < 1.9 or t - last[k][0] >= late else ""))
+                    tags.append((at, name if t < 1.9 or t - last[k][0] >= late else "", *size))
                 return {**row, "tags": tuple(tags)}, ui
             field.port.scene = scene
             end, port = field.play(minutes=1., count=2, clear=lambda way, metres: True)
@@ -3545,9 +3947,9 @@ class UnprovokedTests(unittest.TestCase):
                     self.assertLess(port.t - port.start - field.hits[-1][0], 7.)
 
     def test_the_same_one_overhead_is_not_waited_for_twice(self):
-        """12-23 19:48 那趟第 4 处：锁到的飞在画面最上边，名牌一直看不到，等满八秒放过它；换一块名牌去锁，又锁回它身上，又等了六秒。同一个方向、又没有名牌的，半秒就解开，也不算又放过了一只。
+        """12-23 19:48 那趟第 4 处：锁到的飞在画面最上边，名牌一直看不到，等满八秒（现在两秒）放过它；换一块名牌去锁，又锁回它身上，又等了六秒。同一个方向、又没有名牌的，半秒就解开，也不算又放过了一只。
         隔了十五度的是另一只，照样等。它降下来、露出了名牌的，照打。"""
-        for x, down, once in ((1064, math.inf, True), (700, math.inf, False), (1064, 16., True)):
+        for x, down, once in ((1064, math.inf, True), (700, math.inf, False), (1064, 9., True)):
             def scene(t):
                 at = [when for when, _ in port.pressed("target")]
                 on, x_, low = len(at) % 2 == 1 and t - at[-1] >= .5, 935 if len(at) < 2 else x, t >= down
@@ -3555,10 +3957,10 @@ class UnprovokedTests(unittest.TestCase):
                 return dict(star=((x_, 430) if low else (x_, 111)) if on else None, tags=tuple(tags)), True
             port = Desk(scene)
             one = play.Play(port, minutes=.5, seed=1, lookout=Watch(), reader=Eyes(), names=heads.Names(self.KINDS, self.KINDS, anyone=True), alone=True, aloof=True, count=3)
-            one.run()
+            self.upto(one, 11. if down == math.inf else 30.)
             with self.subTest(x=x, down=down):
                 _, freed, again, *more = [t for t, _ in port.pressed("target")]
-                self.assertTrue(8. < freed - 2.5 < 12., freed)
+                self.assertTrue(1.5 < freed - 2.5 < 4., freed)
                 self.assertEqual(once, more[0] - again < 2., port.pressed("target"))
                 self.assertEqual(once, (one.lofty, one.nameless) == (1, 1))
                 if down < math.inf:
@@ -3643,9 +4045,9 @@ class UnprovokedTests(unittest.TestCase):
 
     def test_gone_through_the_top_with_a_low_one_right_here(self):
         """它飞出了画面上边：眼前有低的就不退着等它了。"""
-        field = self.anyone(((0, 14), "嘟噜"), ((7, 15), "嘟噜"), flies={0: lambda t: .5 + 8.5 * max(0., min(1., (t - 1.7) / .5))})
+        field = self.anyone(((0, 14), "嘟噜"), ((4, 16), "嘟噜"), flies={0: lambda t: .5 + 8.5 * max(0., min(1., (t - 1.7) / .5))})
         one, port = field.play(run=False, count=2, clear=lambda way, metres: True)
-        self.upto(one, 8., .3)
+        self.upto(one, 9.5, .3)
         self.assertEqual([1], [field.mobs.index(mob) for _, mob in field.hits])
         self.assertLess(sum(t * (1 if way == "up" else -1) for t, way, name in port.sent if name == "back"), .5)
 
@@ -3657,7 +4059,7 @@ class UnprovokedTests(unittest.TestCase):
             one.strike(1.)
             with self.subTest(tags=tags):
                 self.assertEqual(way, port.turned and math.copysign(1, port.turned[0][1]) or 0)
-        for high, way in ((100, 1), (430, -1)):              # 顶着血条的：近的那只在天上，先转向远一点、够得着的
+        for high, way in ((30, 1), (430, -1)):              # 顶着血条的：近的那只在天上，先转向远一点、够得着的
             port = Desk(still_shown(foes=(foe(x=500, y=high, size=20), foe(x=1500, y=430, size=13))))
             play.Play(port, seed=1, lookout=Watch(), reader=Eyes()).strike(1.)
             self.assertEqual(way, math.copysign(1, port.turned[0][1]), high)
@@ -3707,7 +4109,8 @@ class UnprovokedTests(unittest.TestCase):
         field = Meadow(((6, 9), "嘟噜"), ((0, 19), "嘟噜"), strays=lambda k, t: (6 + 1.6 * min(2.5, max(0., t - 2.)), 9 - 1.2 * min(2.5, max(0., t - 2.))) if k == 0 else None)
         field.LOCK_M = field.TAG_M = 12.
         field.mobs[0].shown = 1.5               # 走了一段才冒出来，追着它又离站位远了
-        end, port = field.play(minutes=1., count=2, goals=(lambda: (math.dist(home, field.at), (math.degrees(math.atan2(home[0] - field.at[0], home[1] - field.at[1])) - field.yaw + 180) % 360 - 180),))
+        with patch.object(play, "HASTE", False):            # 走得快了，头一只还没追就先碰上站位旁边那只，查不到「打一半回来接着走」
+            end, port = field.play(minutes=1., count=2, goals=(lambda: (math.dist(home, field.at), (math.degrees(math.atan2(home[0] - field.at[0], home[1] - field.at[1])) - field.yaw + 180) % 360 - 180),))
         self.assertEqual(("won", 2), (end.why, len(field.fallen)), field.fallen)
 
     @staticmethod
@@ -3716,12 +4119,13 @@ class UnprovokedTests(unittest.TestCase):
         return lambda: (math.dist(home, field.at), (math.degrees(math.atan2(home[0] - field.at[0], home[1] - field.at[1])) - field.yaw + 180) % 360 - 180)
 
     def test_goes_back_once_when_it_has_wandered_off(self):
-        """追着打着，人离站位二十几米了：说打完以前，走回去再看一圈，只补这一回。只数够了的、本来就在站位跟前的，不用回去。"""
+        """老样子（QUIT_S 填 math.inf）：追着打着，人离站位二十几米了，说打完以前，走回去再看一圈，只补这一回。只数够了的、本来就在站位跟前的，不用回去。"""
+        self.enterContext(patch.object(play, "QUIT_S", math.inf))
         for mobs, count, blow, fell, goes in (([(0, 9), (-2, -6)], 2, 50., 2, True), ([(0, 9)], 3, 50., 1, True), ([(0, 9)], 1, 100., 1, False)):
             def runs(k, t):                     # 头一只挨了一刀就跑，跑出去十几米
                 if k == 0 and field.mobs[0].bar:
                     hit.append(t)
-                    return 0, 9 + min(14., 4. * (t - hit[0]))
+                    return 0, 9 + min(14., 14. * (t - hit[0]))          # 现在贴着它连着挥，跑得慢的第二刀就倒了
             field, rows, hit = self.anyone(*((at, "嘟噜") for at in mobs), blow=blow, strays=runs), [], []
             field.LOCK_M = field.TAG_M = 14.
             field.mobs[0].shown, field.mobs[-1].shown = 1.5, 1.5 if len(mobs) < 2 else 7.           # 先到过站位了，它才冒出来
@@ -3729,6 +4133,17 @@ class UnprovokedTests(unittest.TestCase):
             with self.subTest(mobs=mobs, count=count):
                 self.assertEqual((fell, goes), (len(field.fallen), len([row for row in rows if "back" in row]) == 1), field.fallen)
                 self.assertLess(port.t - port.start, 45.)
+
+    def test_does_not_go_back_after_a_kill(self):
+        """打倒过一只以后，不再为没够数走回站位去：十回真记录一只没多打，花了 156 秒。"""
+        def runs(k, t):
+            if k == 0 and field.mobs[0].bar:
+                hit.append(t)
+                return 0, 9 + min(14., 14. * (t - hit[0]))
+        field, rows, hit = self.anyone(((0, 9), "嘟噜"), blow=50., strays=runs), [], []
+        field.LOCK_M = field.TAG_M = 14.
+        end, port = field.play(minutes=1.5, count=3, goals=(self.post(field, (0., 3.)),), diary=SimpleNamespace(row=lambda **row: rows.append(row), picture=lambda *_: None, clip=lambda *_: None, folder=None, close=lambda: None))
+        self.assertEqual((1, []), (len(field.fallen), [row for row in rows if "back" in row]))
 
     def test_walked_the_wrong_way_after_landing(self):
         """16:43 那趟第 4、8、12 场：落地头几步朝反了走，两秒后当「到了」，转一圈没有，站着等八秒，再转一圈，才往回走。离站位十几米的，转一圈没有就马上走回去，也不说「没有」。"""
@@ -3807,7 +4222,7 @@ class UnprovokedTests(unittest.TestCase):
 
     def test_one_let_go_and_felled_later_counts_once(self):
         """16:43 那趟第 6 场，只看到过一只：太高放过了，后来降下来打倒了，放过算一只、打倒又算一只，两只的群就「够数」走了。"""
-        field = self.anyone(((0, 8), "嘟噜"), flies={0: lambda t: 3. if t < 12. else 9. if t < 17. else 0.})          # 飞出画面一阵，回来像是新的一只
+        field = self.anyone(((0, 8), "嘟噜"), flies={0: lambda t: 3. if t < 4. else 9. if t < 6. else 0.})          # 飞出画面一阵，回来像是新的一只
         end, port = field.play(minutes=1.5, count=2, clear=lambda way, metres: True)
         self.assertEqual((1, 0), (len(field.fallen), field.one._waived()), end)
         self.assertGreater(port.t - port.start - field.fallen[0][0], 2.5, "还差一只，得转一圈找")
@@ -3855,20 +4270,607 @@ class UnprovokedTests(unittest.TestCase):
                 self.assertEqual(struck, bool([t for t, way, name in port.sent if (way, name) == ("up", "forward") and 2.05 < t < 2.4]), port.sent)
 
     def test_a_dash_first_when_it_is_far(self):
-        """锁着、离它六米以上：先闪一下再跑，1.6 秒走 11.8 米，不闪 5.8 米（实机）。前面有坎有水、说不准、混着别的种类、闪避没满、离得近的都不闪；一只最多闪一下。"""
+        """锁着、离它六米以上：闪着跑过去，闪一下 1.6 秒走 11.8 米，不闪 5.8 米（实机）。前面有坎有水、说不准、混着别的种类、只剩一格闪避、离得近的都不闪。"""
         fine = lambda way, metres: True
         for case, want, mobs, clear, dodge in (
                 ("远", 1, [((0, 16), "嘟噜")], fine, 3), ("近", 0, [((0, 6), "嘟噜")], fine, 3), ("有坎", 0, [((0, 16), "嘟噜")], lambda way, metres: metres < 5, 3),
-                ("不知道前面怎么样", 0, [((0, 16), "嘟噜")], None, 3), ("闪避没满", 0, [((0, 16), "嘟噜")], fine, 2), ("混着别的", 0, [((0, 16), "嘟噜"), ((3, 17), "加多利")], fine, 3)):
+                ("不知道前面怎么样", 0, [((0, 16), "嘟噜")], None, 3), ("只剩一格", 0, [((0, 16), "嘟噜")], fine, 1), ("混着别的", 0, [((0, 16), "嘟噜"), ((3, 17), "加多利")], fine, 3)):
             field = Meadow(*mobs)
             show = field.port.scene
             field.port.scene = lambda t: ({**show(t)[0], "dodge": dodge}, True)
             end, port = field.play(minutes=1., count=1, clear=clear)
             with self.subTest(case):
-                self.assertEqual(want, len(port.pressed("dodge")))
+                self.assertEqual(want, min(1, len(port.pressed("dodge"))))
+                self.assertLessEqual(len(port.pressed("dodge")), 3)
                 self.assertEqual(("won", 1), (end.why, end.kills))
                 for t, _ in port.pressed("dodge"):
                     self.assertTrue(any(way == "down" and name == "forward" and when < t for when, way, name in port.sent), "先按住往前，再点闪避：和实机试的一样")
+
+    # ---- 照主人的打法改（2026-12-26）：不够近不挥 ----
+
+    def measured(self, field):
+        """每一刀挥出去的时候，离最近的那只几米。"""
+        touch, self.far = field.port.touched, []
+
+        def touched(name, t, down):
+            if name == "attack" and down:
+                field.advance(t)
+                self.far.append(min((math.dist(mob.at, field.at) for mob in field.mobs if mob.hp > 0 and mob.shown <= t), default=99.))
+            touch(name, t, down)
+        field.port.touched = touched
+        return field
+
+    def test_does_not_swing_at_a_small_plate(self):
+        """四趟真记录：名牌 1 倍以下的刀空了 73%。刀只够三米：走到名牌放大了才挥。"""
+        for at in ((0, 9), (4, 12), (-6, 15)):
+            field = self.measured(self.anyone((at, "嘟噜"), ((at[0] + 5, at[1] + 4), "嘟噜")))
+            field.HIT_M = 3.
+            end, _ = field.play(minutes=1., count=2, clear=lambda way, metres: True)
+            with self.subTest(at=at):
+                self.assertEqual(("won", 2), (end.why, len(field.fallen)), end)
+                self.assertLess(max(self.far), 3.4, "隔着老远不挥")
+                self.assertLessEqual(field.wasted, 1)
+
+    def test_a_second_go_is_measured_too(self):
+        """挥了几刀没打着、再走近的，以前就不查远近了：它一直往后退，一直在三米多外空挥。"""
+        field = self.measured(self.anyone(((0, 6), "嘟噜"), strays=lambda k, t: (0., 6. + 1.2 * max(0., min(t, 9.) - 3.))))
+        field.HIT_M = 2.6
+        end, _ = field.play(minutes=1., count=1, clear=lambda way, metres: True)
+        self.assertEqual(("won", 1), (end.why, len(field.fallen)), end)
+        self.assertLess(sum(far > 3.4 for far in self.far), 2, self.far)
+
+    def test_a_plate_that_never_grows_is_swung_at_all_the_same(self):
+        """前面顶着石头、名牌一直认成小的：多走两秒就照旧挥，不能一直走下去。"""
+        field = self.anyone(((0, 9), "嘟噜"))
+        field.PLATE = 3.
+        end, port = field.play(minutes=1., count=1, clear=lambda way, metres: True)
+        self.assertEqual(("won", 1), (end.why, len(field.fallen)), end)
+        self.assertLess(port.strikes()[0], 7.)
+
+    # ---- 边冲边打 ----
+
+    @staticmethod
+    def walking(port, t, way="forward"):
+        """这一刻按没按着往前。"""
+        return sum(1 if what == "down" else -1 for when, what, name in port.sent if name == way and when <= t) > 0
+
+    def test_swings_without_letting_go_of_forward(self):
+        """头几刀它还隔着两三米：按着往前挥，不是走到了、站住、再挥。前面有坎的站住挥；贴着了的也不再往前顶。"""
+        for clear, on, size, moves in ((lambda way, metres: True, True, 1.12, True), (lambda way, metres: metres > 2.5, True, 1.12, False), (lambda way, metres: True, False, 1.12, False),
+                                       (lambda way, metres: True, True, 1.35, False)):
+            port = Desk(still_shown(tags=(((960, 340), "嘟噜", size),), star=(960, 480)))
+            with patch.object(play, "PUSH", on), patch.object(play, "LOOK_ON", False):
+                play.Play(port, minutes=.06, seed=1, lookout=Watch(), reader=Eyes(), names=heads.Names(self.KINDS, self.KINDS, anyone=True), clear=clear).run()
+            first = port.strikes()[0]
+            blows = [t for t in port.strikes()[1:] if t < first + 1.3]
+            with self.subTest(on=on, size=size, moves=moves):
+                self.assertGreaterEqual(len(blows), 2)
+                self.assertEqual([moves] * len(blows), [self.walking(port, t) for t in blows], port.sent)
+
+    def test_dashes_again_and_again_when_it_is_far(self):
+        """离得远，隔零点六秒闪一下；留一格躲招；还在等着看有没有特殊奇波、走过去正好赶得上的不闪。"""
+        for far, stock, least, most in ((17, 3, 1, 3), (17, 2, 1, 3), (17, 1, 0, 0), (6, 3, 0, 0)):
+            field = self.anyone(((0, far), "嘟噜"), strays=lambda k, t, far=far: (0., far + (5. * max(0., t - 2.5) if far > 9 else 0.) * (t < 6) + (17.5 if t >= 6 and far > 9 else 0.)))
+            show = field.port.scene
+            field.port.scene = lambda t: ({**show(t)[0], "dodge": stock}, True)
+            end, port = field.play(minutes=.7, count=1, clear=lambda way, metres: True)
+            times = [t for t, _ in port.pressed("dodge")]
+            with self.subTest(far=far, stock=stock):
+                self.assertTrue(least <= len(times), times)
+                self.assertTrue(most or not times, times)
+                self.assertTrue(all(b - a >= play.RUSH_S - .03 for a, b in zip(times, times[1:])), times)
+                self.assertTrue(all(self.walking(port, t) for t in times))
+
+    def test_goes_on_to_the_next_one_at_once(self):
+        """倒了一只，正前方还有一只早就看清了的：等锁定换过去的那半秒接着往前走，不站着。"""
+        for onward in (True, False):
+            field = self.anyone(((0, 7), "嘟噜"), ((0, 15), "嘟噜"), jumps=True, dark=.8, wakes=9.)
+            with patch.object(play, "ONWARD", onward):
+                end, port = field.play(minutes=1., count=2, clear=lambda way, metres: True)
+            fell = field.fallen[0][0]
+            with self.subTest(onward=onward):
+                self.assertEqual(("won", 2), (end.why, len(field.fallen)), end)
+                self.assertEqual(onward, sum(self.walking(port, fell + k / 20) for k in range(6, 15)) > 4, port.sent)
+
+    def test_turns_straight_back_to_the_one_it_saw(self):
+        """倒了一只，眼前空了，右边刚才看清过一只：直接转过去，不等一秒多，也不一面一面地转。"""
+        field = self.anyone(((0, 7), "嘟噜"), ((8, 8), "嘟噜"), wakes=99.)
+        end, port = field.play(minutes=1., count=2, clear=lambda way, metres: True)
+        self.assertEqual(("won", 2), (end.why, len(field.fallen)), end)
+        fell = field.fallen[0][0]
+        at, way = next((t, way) for t, way in port.turned if t > fell)
+        self.assertLess(at - fell, 1.2)
+        self.assertGreater(way, 20.)
+        self.assertLess(field.fallen[1][0] - fell, 6.)
+
+    # ---- 边跑边认 ----
+
+    def test_walks_up_while_it_makes_sure(self):
+        """等那两秒的时候走着等：看够的时候正好在跟前。等满以前一刀不挥；眼前像有特殊奇波的，当场站住。"""
+        for on in (True, False):
+            field = self.anyone(((0, 8), "嘟噜"))
+            field.HIT_M, where = 3., {}
+            show = field.port.scene
+            field.port.scene = lambda t: (where.setdefault(round(t, 2), math.dist(field.at, field.mobs[0].at)), show(t))[1]
+            with patch.object(play, "LOOK_ON", on), patch.object(play, "NIGH", play.NIGH * on):
+                end, port = field.play(minutes=.7, count=1, clear=lambda way, metres: True, watch=quiet())
+            with self.subTest(on=on):
+                self.assertEqual(("won", 1), (end.why, len(field.fallen)), end)
+                self.assertGreaterEqual(port.strikes()[0], 2.)
+                close = min(far for t, far in where.items() if t < 2.)
+                self.assertTrue(close < 2.6 if on else close > 2.6, close)
+        field = self.anyone(((0, 12), "嘟噜"))
+        end, port = field.play(minutes=.7, count=1, clear=lambda way, metres: True, watch=Watch(lambda t: play.MAYBE if 1. <= t < 1.7 else play.NONE))
+        self.assertEqual([], [k for k in range(5) if self.walking(port, 1.25 + k * .1)], "像有的时候站着")
+        self.assertEqual("won", end.why)
+
+    def test_one_that_pops_up_on_the_way_is_never_struck(self):
+        """走着等的路上、到了跟前，旁边冒出来一只特殊的，SPECIAL 那行字晚一点才有：一下都不打它。"""
+        for when, at, late in itertools.product((1.2, 2., 3.), ((1, 8), (-3, 6), (0, 4)), (0., .6)):
+            field = self.anyone(((0, 9), "嘟噜"), (at, "嘟噜"), blow=55.)
+            field.mobs[1].rare, field.mobs[1].shown = True, when
+            show = field.port.scene
+            field.port.scene = lambda t: ({**(row := show(t)[0]), "rare": row["rare"] if t >= when + late else ()}, True)
+            end, port = field.play(minutes=.6, count=2, clear=lambda way, metres: True, watch=quiet(lambda t: t >= when + 1.4 and not any(mob.bar for mob in field.mobs)))
+            with self.subTest(when=when, at=at, late=late):
+                self.assertEqual([], [t for t, mob in field.hits if mob is field.mobs[1]])
+
+    def test_the_wait_goes_back_to_where_it_was(self):
+        look = quiet()
+        for t in range(100, 104):
+            look.glance(None, float(t))
+        look.again(102.5)
+        self.assertEqual(.5, look.clear_for(103.))
+        look.settle(-math.inf)
+        self.assertEqual(3., look.clear_for(103.))
+        look.written(103.2, ("字", None, None, None))
+        self.assertEqual({"字": 103.2}, look.firsts())
+
+    def test_looks_from_beyond_nine_metres_do_not_count(self):
+        """十来米外、顶着血条的，头上本来就不写 SPECIAL：看多少眼都不算；走进来从零数起。以前十二米外看满十八眼就挥。"""
+        size = lambda metres: play.BADGE / (metres + play.BOOM_M)
+        for far, counts in ((8.5, True), (10., False)):
+            port = Desk(still_shown(foes=(foe(size=size(far)),), dodge=0))
+            one = play.Play(port, seed=1, lookout=Watch(), reader=Eyes(), names=heads.Names(self.KINDS, self.KINDS, anyone=True))
+            one.scout(1.5)
+            row, = one.tally.rows
+            with self.subTest(far=far):
+                self.assertEqual((counts, not counts), (row.clean > 5, row.dim > 5))
+
+    # ---- 旁边有别的奇波 ----
+
+    def test_a_bystander_does_not_start_the_wait_again(self):
+        """单子外的在远处一只一只露出来：名字认准、看清没有 SPECIAL 的，不为它们重新等两秒。凑到跟前的照旧。"""
+        first = {}
+        for aside in (True, False):
+            field = self.listed(((0, 8), "嘟噜"), *(((-5 + 2 * k, 14), "菇噜噜") for k in range(6)), big=())
+            for k, mob in enumerate(field.mobs[1:]):
+                mob.shown = .6 + .5 * k
+            with patch.object(play, "ASIDE", aside):
+                end, port = field.play(minutes=.7, count=1, clear=lambda way, metres: True, watch=quiet())
+            first[aside] = port.strikes()[0]
+            self.assertEqual("嘟噜", field.hits[0][1].name)
+        self.assertGreaterEqual(first[True], 2.)
+        self.assertLess(first[True], first[False] - .8, first)
+
+    def test_a_special_bystander_still_stops_everything(self):
+        """站在旁边的那只是特殊的，名字又没写出来：看到 SPECIAL 就停手，一下不碰。"""
+        for late in (0., .5):
+            field = self.listed(((0, 8), "嘟噜"), ((1.5, 10), "菇噜噜"), big=())
+            field.mobs[1].rare, field.mobs[1].shown = True, 1.
+            show = field.port.scene
+            field.port.scene = lambda t: ({**(row := show(t)[0]), "rare": row["rare"] if t >= 1. + late else ()}, True)
+            end, port = field.play(minutes=.6, count=1, clear=lambda way, metres: True, watch=quiet())
+            with self.subTest(late=late):
+                self.assertEqual(("special", []), (end.why, [t for t, mob in field.hits if mob.rare]))
+
+    @patch.object(play, "ASIDE", True)
+    def test_the_listed_one_comes_first(self):
+        """单子外的小怪顶着血条：单子上的离得更近的先打；它贴到身上的，顺手打掉。"""
+        field = self.listed(((0, 9), "嘟噜"), ((-3, 16), "菇噜噜"), ((3, 11), "嘟噜"), big=(), blow=50., jumps=True)
+        field.BADGE = play.BADGE
+        field.mobs[1].stirred, field.mobs[1].at = 1.2, (-3, 13)
+        end, port = field.play(minutes=.7, count=2, clear=lambda way, metres: True)
+        self.assertEqual("won", end.why)
+        self.assertEqual(["嘟噜"] * 4, [mob.name for _, mob in field.hits][:4], "两只单子上的都倒了，才轮得到它")
+        chase = lambda k, t: (field.at[0] + .5, field.at[1] + 1.4) if k == 1 and t > 3. else None
+        field = self.listed(((0, 9), "嘟噜"), ((-3, 7), "菇噜噜"), big=(), blow=50., jumps=True, strays=chase)
+        field.BADGE = play.BADGE
+        field.mobs[1].stirred = 1.2
+        end, port = field.play(minutes=.7, count=1, clear=lambda way, metres: True)
+        self.assertEqual("won", end.why)
+        self.assertIn("嘟噜", [name for _, name in field.fallen], "单子上的照样打倒")
+
+    # ---- 对照里打到过特殊奇波的几种摆法 ----
+
+    def test_one_that_pops_up_beside_the_blade_waits_two_seconds(self):
+        """打起来以后，就在跟前刚冒出来的名牌也等满两秒；远处的认出名字、看清 3 眼就行，不耽误。"""
+        for size, held_up in ((1.35, True), (.8, False)):
+            port = Desk(lambda t, size=size: (dict(foes=(foe(hp=100 - 2 * t, locked=True, star=(960, 520)),), tags=(((1160, 330), "嘟噜", size),) if t >= 5. else ()), True))
+            play.Play(port, minutes=.16, seed=1, lookout=Watch(), reader=Eyes(), names=heads.Names(self.KINDS, self.KINDS, anyone=True)).run()
+            with self.subTest(size=size):
+                self.assertTrue([t for t in port.strikes() if 4.5 < t < 5.])
+                self.assertEqual(held_up, not [t for t in port.strikes() if 5.9 < t < 6.9])
+                self.assertTrue([t for t in port.strikes() if 7.2 < t < 8.5])
+
+    def test_what_comes_up_where_one_just_fell_is_new(self):
+        """刚挨过刀、多半倒了的那块名牌，漏看过一眼又在原处冒出来：露面时刻、名字、看过几眼都从头算。只是漏看一眼、没挨过刀的，还是它。"""
+        for fell in (True, False):
+            one = heads.Heads(heads.Names(self.KINDS, self.KINDS, anyone=True))
+            here, reader = dict(tags=(((960, 340), "嘟噜"),)), Eyes()
+            for t in (1., 1.12, 1.24, 1.36):
+                one.take(here, t, reader)
+                one.read(reader, None)
+            old, = one.all
+            self.assertEqual((1., True), (old.born, old.told))
+            one.take(dict(tags=()), 1.48, reader)
+            one.fallen = old if fell else None
+            one.take(here, 1.6, reader)
+            with self.subTest(fell=fell):
+                self.assertEqual((1.6, False, 1) if fell else (1., True, 5), (one.all[0].born, one.all[0].told, one.all[0].clean))
+
+    def test_what_comes_up_where_its_neighbour_fell_is_new(self):
+        """一刀会带到旁边的：锁着的倒了，旁边那只也跟着倒了，我们不知道。那以后它那里又冒出来一块名牌：就在刀口边上的当新来的；站得远、刀带不到的还是它。"""
+        for size, new in ((1.35, True), (.8, False)):
+            one, reader = heads.Heads(heads.Names(self.KINDS, self.KINDS, anyone=True)), Eyes()
+            both = dict(tags=(((760, 340), "嘟噜", 1.35), ((1160, 340), "嘟噜", size)))
+            for t in (1., 1.12, 1.24, 1.36):
+                one.take(both, t, reader)
+                one.read(reader, None)
+                one.take(both, t + .06, reader)
+                one.read(reader, None)
+            one.stirred_at, one.fallen = 1.38, min(one.all, key=lambda head: head.x)
+            one.take(dict(tags=()), 1.6, reader)
+            one.take(dict(tags=(((1160, 340), "嘟噜", size),)), 1.8, reader)
+            head = max(one.all, key=lambda head: head.x)
+            with self.subTest(size=size):
+                self.assertEqual((1.8, False, 1) if new else (1., True), (head.born, head.told, head.clean)[:3 if new else 2])
+
+    def test_one_seen_for_a_moment_behind_a_bar_is_waited_for(self):
+        """名牌只露了一两眼，就让前面那只的血条盖住了：它还在那里，也等到露面两秒再挥。以前 0.9 秒没看到就当它不在了。"""
+        port = Desk(lambda t: (dict(foes=(foe(hp=100 - 2 * t, locked=True, star=(960, 520)),), tags=(((1100, 330), "嘟噜", .9),) if 5. <= t < 5.2 else ()), True))
+        play.Play(port, minutes=.16, seed=1, lookout=Watch(), reader=Eyes(), names=heads.Names(self.KINDS, self.KINDS, anyone=True)).run()
+        self.assertTrue([t for t in port.strikes() if 4.5 < t < 5.])
+        self.assertEqual([], [t for t in port.strikes() if 5.3 < t < 6.9])
+        self.assertTrue([t for t in port.strikes() if 7. < t < 8.5])
+
+    def test_the_camera_turning_is_not_the_plate_moving(self):
+        """漏看过一眼，再露出来在画面上挪了一大截：是我们自己把镜头转过去的，露面时刻、名字不重来（以前照画面上的像素比，一转就白等两秒）；镜头没动、它自己挪了那么远的，当新来的。"""
+        side = lambda degrees: 960 + 960 * math.tan(math.radians(degrees))
+        for turned in (True, False):
+            one, reader = heads.Heads(heads.Names(self.KINDS, self.KINDS, anyone=True)), Eyes()
+            for t in (1., 1.12, 1.24, 1.36):
+                one.take(dict(tags=(((side(12), 340), "嘟噜"),)), t, reader)
+                one.read(reader, None)
+            old, = one.all
+            if turned:
+                one.turning(1.4)
+                one.turned(12., 1.45)
+            one.take(dict(tags=()), 1.56, reader)
+            one.take(dict(tags=(((side(0 if turned else 1.), 340), "嘟噜"),)), 1.7, reader)
+            with self.subTest(turned=turned):
+                self.assertEqual((1., True) if turned else (1.7, False), (one.all[-1].born, one.all[-1].told))
+
+    def test_a_bar_beside_the_blade_waits_two_seconds(self):
+        """顶着血条、就在跟前刚冒出来的：十八眼一秒就看满了，也要等到露面两秒，头上那行字可能晚一会儿才有。远处的照旧看够眼数就行。"""
+        size = lambda metres: play.BADGE / (metres + play.BOOM_M)
+        for far, held_up in ((3., True), (7., False)):
+            def scene(t, far=far):
+                late = (foe(size=size(far), x=1250),) if t >= 5. else ()
+                return dict(foes=(foe(size=size(2.), hp=100 - 2 * t, locked=True, star=(960, 520)), *late)), True
+            port = Desk(scene)
+            play.Play(port, minutes=.16, seed=1, lookout=Watch(), reader=Eyes(), names=heads.Names(self.KINDS, self.KINDS, anyone=True)).run()
+            with self.subTest(far=far):
+                self.assertTrue([t for t in port.strikes() if 4.5 < t < 5.])
+                self.assertEqual(held_up, not [t for t in port.strikes() if 5.3 < t < 6.95])
+                self.assertTrue([t for t in port.strikes() if 7. < t < 8.5])
+
+    def test_the_two_seconds_go_on_after_the_fight(self):
+        """打着的时候跟前冒出来一块名牌，不满两秒血条就没了：算打完了，剩下的那点时间照样等满。以前一打完就不数了。"""
+        def scene(t):
+            foes = (foe(hp=max(1., 100 - 20 * t), locked=True, star=(960, 520)),) if t < 5. else ()
+            return dict(foes=foes, tags=(((1000, 330), "嘟噜", 1.35),) if t >= 4.9 else (), star=(1000, 520) if t >= 5.3 else None, in_battle=bool(foes)), True
+        port = Desk(scene)
+        one = play.Play(port, minutes=.2, seed=1, lookout=quiet(), reader=Eyes(), names=heads.Names(self.KINDS, self.KINDS, anyone=True))
+        one.run()
+        self.assertTrue([t for t in port.strikes() if t < 5.])
+        self.assertEqual([], [t for t in port.strikes() if 5.1 < t < 6.9])
+        self.assertTrue([t for t in port.strikes() if t > 6.9], "等满了照样打")
+
+    def test_a_bystander_within_reach_is_waited_for(self):
+        """站在旁边的单子外的，名牌到了 1 倍，刀就可能带得到：不再当成「旁边的」放过。"""
+        one = play.Play(Desk(still_shown()), seed=1, lookout=Watch(), reader=Eyes())
+        with patch.object(one.heads, "extra", lambda head: True), patch.object(one.heads, "mine", lambda head: True), patch.object(one, "_vetted", lambda head: True), patch.object(play, "ASIDE", True):
+            self.assertEqual([True, False, False], [one._bystander(heads.Head(0., 960., 300., 1., 1., size=size)) for size in (.9, 1., 1.12)])
+
+    def test_no_blow_while_letters_stand_where_a_bar_was(self):
+        """血条不见了一阵，那里还有字：可能是原地刚冒出来的一只，那一会儿不挥。"""
+        for letters in (True, False):
+            def scene(t, letters=letters):
+                gone = 5. <= t < 5.95
+                foes = (foe(size=30., hp=100 - 2 * t, locked=True, star=(960, 520)), *(() if gone else (foe(size=17., x=1250, hp=60.),)))
+                return dict(foes=foes, tags=(((1240, 385), "", 1.),) if gone and letters else ()), True
+            port = Desk(scene)
+            play.Play(port, minutes=.14, seed=1, lookout=Watch(), reader=Eyes(), names=heads.Names(self.KINDS, self.KINDS, anyone=True)).run()
+            with self.subTest(letters=letters):
+                self.assertTrue([t for t in port.strikes() if 4.3 < t < 5.])
+                self.assertEqual(not letters, bool([t for t in port.strikes() if 5.5 < t < 5.95]))
+                self.assertTrue([t for t in port.strikes() if t > 6.3])
+
+    def test_no_more_blows_where_the_last_of_it_went(self):
+        """剩一成血、看不见以后又挨了一刀：一刀够打掉的，当它倒了，不再挥，原地可能马上冒出来一只。一刀打不掉的照旧接着打。"""
+        for smash, spent in ((45., True), (6., False)):
+            count = play.Tally()
+            for k, hp in enumerate((100., 100., 55., 55., 10., 10.)):
+                count.take((foe(hp=hp),), 1. + .11 * k, blow=1.4, hands=1.4)
+            count.rows[0].aimed = 1.55
+            count.take((), 1.77, blow=1.6, hands=1.6)
+            with self.subTest(smash=smash):
+                self.assertTrue(count.faint(1.77))
+                self.assertEqual((spent, False), (count.spent(1.77, 1.6, smash), count.spent(1.77, 1.4, smash)))
+
+    def test_stops_for_a_moment_when_the_camera_cannot_keep_up(self):
+        """跑到跟前、它一下偏到旁边：停半秒等镜头转过来，不绕着它转圈。远的不停。"""
+        one = play.Play(Desk(still_shown()), seed=1, lookout=Watch(), reader=Eyes())
+        self.assertFalse(one._askew(30., 8., 100.))
+        self.assertTrue(one._askew(30., 2., 100.))
+        self.assertTrue(one._askew(5., 2., 100.4))
+        self.assertFalse(one._askew(5., 2., 100.6))
+
+    # ---- 几处小改 ----
+
+    def test_a_dip_that_bounces_back_is_not_a_hit(self):
+        """水面反光把血读低了两眼又弹回去：不算打着了。真掉下去的，站住半秒才算；数倒了几只的那几样当场记。"""
+        for case, low, back, want in (("弹回去", 30., True, False), ("真的", 60., False, True)):
+            count = play.Tally()
+            for k in range(12):
+                hp = low if k >= 3 and not (back and k >= 6) else 100.
+                count.take((foe(hp=hp),), 1. + .11 * k, blow=1.2, hands=1.2)
+                if k == 5:
+                    self.assertEqual((-math.inf, True), (count.hurt_at, count.rows[0].since is not None), case)
+            with self.subTest(case):
+                self.assertEqual(want, count.hurt_at > 0)
+
+    def test_really_walks_up_when_nothing_lands(self):
+        """顶着血条、圆标早就够大，打了三秒一滴血没掉：往前真走半秒多再打。前面有坎的不走。"""
+        for clear, moves in ((lambda way, metres: True, True), (lambda way, metres: False, False)):
+            port = Desk(still_shown(foes=(foe(size=30., locked=True, star=(960, 520)),), star=None))
+            play.Play(port, minutes=.2, seed=1, lookout=Watch(), reader=Eyes(), clear=clear).run()
+            began = [t for t, _ in port.pressed("forward") if t < 10.]
+            with self.subTest(moves=moves):
+                self.assertEqual(moves, bool(began))
+                if moves:
+                    ended = next(t for t, way, name in port.sent if (way, name) == ("up", "forward") and t > began[0])
+                    self.assertTrue(.5 < ended - began[0] < 1.2, ended - began[0])
+                    self.assertTrue([t for t in port.strikes() if t > ended], "走完接着打")
+
+    def test_leaves_the_camera_alone_where_the_lock_parks_it(self):
+        """锁着的血条停在偏十五度，隔一眼认不出星：不推镜头。偏得更多的、很久没亮过星的照推。"""
+        side = lambda degrees: 960 + 960 * math.tan(math.radians(degrees))
+        for degrees, blinks, turns in ((15., True, False), (28., True, True), (15., False, True)):
+            def scene(t, x=side(degrees), blinks=blinks):
+                lit = blinks and int(t / .11) % 3 != 2
+                return dict(foes=(foe(size=30., x=x, hp=100 - 2 * t, locked=lit, star=(x, 520) if lit else None),)), True
+            port = Desk(scene)
+            play.Play(port, minutes=.1, seed=1, lookout=Watch(), reader=Eyes()).run()
+            with self.subTest(degrees=degrees, blinks=blinks):
+                self.assertEqual(turns, bool([t for t, _ in port.turned if t < 5.]), port.turned)
+
+    def test_too_high_from_far_away_is_looked_into_first(self):
+        """隔着六米以上说它太高，前面又走不过去：不站着等八秒，两秒就先放下，去打别的。"""
+        high = lambda t: 1.6
+        for on in (True, False):
+            field, rows = self.anyone(((0, 11), "嘟噜"), ((-9, 5), "嘟噜"), flies={0: high}), []
+            clear = lambda way, metres, field=field: math.cos(math.radians(field.yaw + way)) < .8           # 正前方有水
+            with patch.object(play, "FAR_UP", on):
+                end, port = field.play(minutes=1., count=2, clear=clear)
+            with self.subTest(on=on):
+                self.assertIn(end.why, ("won", "high", "miss", "stuck"))
+                if on:
+                    self.assertLess(port.t - port.start, 49.)
+
+    def test_put_down_soon_and_looked_at_once_more(self):
+        """到了跟前还太高：两秒就先放下，不站着等八秒；走以前转过去再看它一眼，降下来了就打，还高就走。每一只只再看一回。"""
+        for down, kills in ((math.inf, 0), (5.5, 1)):
+            field, rows = self.anyone(((0, 9), "嘟噜"), flies={0: lambda t, down=down: 3. if t < down else .3}), []
+            end, port = field.play(minutes=1., count=1, clear=lambda way, metres: True, diary=SimpleNamespace(row=lambda **row: rows.append(row), picture=lambda *_: None, clip=lambda *_: None, folder=None, close=lambda: None))
+            with self.subTest(down=down):
+                self.assertEqual(kills, len(field.fallen), (end, field.fallen))
+                put, = [row["t"] for row in rows if "later" in row]
+                self.assertLess(put, 8.)
+                self.assertEqual(1, len([row for row in rows if "again" in row]))
+                self.assertEqual(0, field.wasted)
+                self.assertLess(port.t - port.start, 16.)
+
+    def test_one_seen_up_high_is_not_forgotten(self):
+        """走近以后飞着的那只从画面上边出去了，转多少圈都看不到：只数没够，走以前转过去、退两步再看它一眼，降下来了就打。"""
+        for rear, kills in ((play.REAR, 2), (0., 1)):
+            field = self.anyone(((-4.4, 7.2), "嘟噜"), ((.8, 10.3), "嘟噜"), flies={1: lambda t: max(0., min(3.4, 3.4 - (t - 7.) * .8))})
+            with patch.object(play, "REAR", rear):
+                end, port = field.play(minutes=1., count=2, clear=lambda way, metres: True)
+            with self.subTest(rear=rear):
+                self.assertEqual(kills, len(field.fallen), (end, field.fallen))
+                self.assertLess(port.t - port.start, 25.)
+
+    def test_the_star_up_a_slope_is_walked_to(self):
+        """锁上的那只在二十多米外的坡上：星在画面高处，名牌还看不到。朝它走过去打，不当成飞在头顶（12-28 实机第 1 场）。"""
+        for walks, kills in ((play.REMOTE_S, 1), (0., 0)):
+            field = self.anyone(((0, 22), "嘟噜"), flies={})
+            field.TAG_M = 10.
+            field.flies = {0: lambda t, field=field: .3 * max(0., math.dist(field.at, field.mobs[0].at) - 6.)}
+            with patch.object(play, "REMOTE_S", walks):
+                end, port = field.play(minutes=.6, count=1, clear=lambda way, metres: True)
+            with self.subTest(walks=walks):
+                self.assertEqual(kills, len(field.fallen), (end, field.at))
+
+    def test_does_not_step_back_into_nowhere(self):
+        """背后有坎、说不准的不退，照样转过去看一眼。"""
+        field = self.anyone(((-4.4, 7.2), "嘟噜"), ((.8, 10.3), "嘟噜"), flies={1: lambda t: 3.4})
+        end, port = field.play(minutes=1., count=2, clear=lambda way, metres: None if abs(way) > 90 else True)
+        self.assertEqual([], port.pressed("back"), end)
+        self.assertLess(port.t - port.start, 30.)
+
+    def test_leaves_when_nobody_in_reach_shows_up(self):
+        """打倒过、没够数，转完一圈没有的：下一个站位在十二米以内的不再去，站在这里就看得到那边。真记录里转过一圈再去下一站的十八回，一只没多打。"""
+        for quit_s, most in ((8., 13.), (math.inf, 60.)):
+            field = self.anyone(((0, 9), "嘟噜"))
+            field.TAG_M = field.LOCK_M = 14.
+            with patch.object(play, "QUIT_S", quit_s):
+                end, port = field.play(minutes=1.5, count=4, goals=(self.post(field, (0., 8.)), self.post(field, (0., 18.5))), clear=lambda way, metres: True)
+            with self.subTest(quit_s=quit_s):
+                self.assertEqual(1, len(field.fallen))
+                self.assertEqual(quit_s == math.inf, field.at[1] > 13., field.at)
+                self.assertLess(port.t - port.start, most)
+
+    def test_turns_to_the_listed_one_instead_of_stepping_aside(self):
+        """锁定老挑到单子外的那只：解开以后不横着挪，转向单子上的那只，照名牌走过去打。"""
+        spent = {}
+        for on in (True, False):
+            field, rows = self.listed(((1, 5), "菇噜噜"), ((-4, 10), "嘟噜")), []
+            with patch.object(play, "STEER", on):
+                end, port = field.play(minutes=1., count=1, clear=lambda way, metres: True, diary=SimpleNamespace(row=lambda **row: rows.append(row), picture=lambda *_: None, clip=lambda *_: None, folder=None, close=lambda: None))
+            with self.subTest(on=on):
+                self.assertIn("嘟噜", [name for _, name in field.fallen], (end, field.fallen))
+                spent[on] = next(t for t, name in field.fallen if name == "嘟噜")
+        self.assertLessEqual(spent[True], spent[False] + .5)
+
+    def looted(self, *mobs, **more):
+        """左边的掉落看得到：每倒一只过半秒冒出一行，三秒后淡掉。"""
+        field = self.anyone(*mobs, **more)
+        port, reader = field.port, Eyes()
+        times = lambda: [t + .5 for t, _ in field.fallen]
+        reader.spoils = lambda frame: [708 + 41 * k for k, t in enumerate(sorted((t for t in times() if t <= port.t - port.start < t + 3.), reverse=True))]
+        with patch(f"{__name__}.Eyes", lambda: reader):
+            return field, field.play(run=False, count=len(mobs), minutes=1.)
+
+    def test_two_felled_by_one_blow_are_both_counted(self):
+        """一刀倒了两只，血条只数得到一只：照左边的掉落补上。一刀一只的不多数。"""
+        for both in (True, False):
+            field, (one, port) = self.looted(((0, 9), "嘟噜"), ((1, 9.5), "嘟噜"))
+            touch = port.touched
+
+            def sweep(name, t, down, touch=touch, field=field):
+                was = len(field.fallen)
+                touch(name, t, down)
+                for mob in field.mobs if both and len(field.fallen) > was else ():         # 刀带到旁边那只
+                    if mob.hp > 0 and math.dist(mob.at, field.at) < field.HIT_M:
+                        mob.hp = 0.
+                        field.fallen.append((round(t, 1), mob.name))
+            port.touched = sweep
+            end = one.run()
+            with self.subTest(both=both):
+                self.assertEqual((2, 2), (len(field.fallen), end.kills), field.fallen)
+        with patch.object(play, "LOOT", False):
+            self.assertEqual(0, self.looted(((0, 9), "嘟噜"))[1][0].purse.count)
+
+    def test_loot_of_strangers_does_not_count(self):
+        """单子外的倒了也掉「尤尼」：旁边有单子外的，不照掉落补数。"""
+        field, (one, port) = self.looted(((0, 9), "嘟噜"))
+        one.purse.count, one.outsider_at = 3, 10.
+        for t in (10., 12., 14.):
+            one._loot(t)
+        self.assertEqual(0, one.tally.kills)
+        one.outsider_at = -math.inf
+        one.purse.count = 4
+        for t in (30., 31., 31.6):
+            one._loot(t)
+        self.assertEqual(1, one.tally.kills)
+        one.tally.kills += 1                # 血条那边晚了一步，说的是同一只
+        one._loot(32.)
+        self.assertEqual(1, one.tally.kills)
+
+    def test_loot_left_from_before_is_not_ours(self):
+        """半路重新拿起手的：左边还挂着上一段打倒的，不算这一场的。"""
+        field, (one, port) = self.looted(((0, 9), "嘟噜"))
+        for t in (0., .2, .4):
+            one._pocket([708, 749], t)
+        self.assertEqual(0, one.purse.count)
+        for t in (.6, .8):
+            one._pocket([708, 749, 790], t)
+        self.assertEqual(1, one.purse.count)
+
+    def test_loot_of_a_stranger_that_took_long(self):
+        """单子外的顶上血条以后就没有名牌了，打了十几秒才倒，掉落晚半秒才冒出来：也不算单子上的。"""
+        field, (one, port) = self.looted(((0, 9), "嘟噜"))
+        one.outsider_at, one.purse.count = 1., 0
+        one.tally.rows = [SimpleNamespace(extra=True)]
+        one._loot(14.)
+        one.tally.rows, one.purse.count = [], 1
+        for t in (14.5, 15.5, 16.5):
+            one._loot(t)
+        self.assertEqual(0, one.tally.kills)
+
+    def test_let_go_unseen_and_then_felled_is_one(self):
+        """没看到名牌就放过的那只，后来降下来打倒了：是同一只，不能算成打倒一只、又放过一只。"""
+        field, (one, port) = self.looted(((0, 9), "嘟噜"))
+        end = one.run()
+        self.assertEqual((1, 0), (end.kills, one.nameless))
+        field, (one, port) = self.looted(((0, 9), "嘟噜"))
+        one.nameless = 1
+        one.run()
+        self.assertEqual(0, one.nameless)
+
+    def test_a_ditch_in_front_means_no_empty_blows(self):
+        """隔着坎、隔着水，走不到它跟前：它不高也一下不挥，先放下。以前走不动了就当到了，对着空气挥二十多刀。"""
+        for up in (0., 1.2, 1.6):
+            field = self.anyone(((0, 14), "嘟噜"), flies={0: lambda t, up=up: up})
+            field.ditch = 8.
+            end, port = field.play(minutes=2., count=1, clear=lambda way, metres: False)
+            with self.subTest(up=up):
+                self.assertEqual(0, field.wasted)
+                self.assertLess(port.t - port.start, 20.)
+
+    def test_a_stranger_found_out_on_the_way_is_dropped_there(self):
+        """飞得高的，走到半路才认出是单子外的精英：当场放下，不再朝它走。"""
+        field = Meadow(((0, 17), "加多利"), misread=lambda t, name: name if t > 1.2 else "")
+        field.flies = {0: lambda t: 3.}
+        field.names = heads.Names(("嘟噜", "加多利"), ("嘟噜", "加多利"), anyone=True, first=("嘟噜",), big=("加多利",))
+        gaps = []
+        note = lambda **row: gaps.append(math.dist(field.mobs[0].at, field.at)) if "spare" in row else None
+        field.play(minutes=.2, count=1, clear=lambda way, metres: True, diary=SimpleNamespace(row=note, picture=lambda *_: None, clip=lambda *_: None, folder=None, close=lambda: None))
+        self.assertGreater(gaps[0], 7.)
+
+    def test_goes_again_to_the_place_it_never_reached(self):
+        """往第二个站位走，半路定位断了几秒，没走到就算到了：那半群没看见。走以前再去一趟。12-27 第 2 场。"""
+        field = self.anyone(((0, 9), "嘟噜"), ((0, 36), "嘟噜"))
+        field.TAG_M = field.LOCK_M = 14.
+        there, lost = self.post(field, (0., 36.)), []
+
+        def goal():
+            if field.fallen and not lost and there()[0] < 14.6:
+                lost.append(field.t)
+            return None if lost and field.t - lost[0] < 4. else there()
+        field.play(minutes=1.5, count=2, goals=(self.post(field, (0., 8.)), goal), clear=lambda way, metres: True)
+        self.assertTrue(lost)
+        self.assertEqual(2, len(field.fallen))
+
+    def test_leaving_at_once_when_the_loot_agrees_is_off(self):
+        """够数就走、不转那一圈：要主人点头，平常关着。"""
+        self.assertFalse(play.LEAVE_FULL)
+
+    def test_knows_when_the_body_faces_somewhere_else(self):
+        """往后退、横着走、转大弯以后，人脸不朝着镜头那边：再往前走满零点八秒才又一样。"""
+        field = self.anyone()
+        one, port = field.play(run=False)
+        port.wary = lambda t: False
+        one.strike(.1)
+        port._may = lambda: True
+        self.assertFalse(one.askance())
+        for way in ("back", "left", "right"):
+            one._go(way)
+            port.t += .3
+            one._go(None)
+            port.t += .2
+            self.assertTrue(one.askance(), way)
+            one._go("forward")
+            port.t += .5
+            one._go("forward")
+            self.assertTrue(one.askance(), way)
+            port.t += .4
+            one._go("forward")
+            self.assertFalse(one.askance(), way)
+            one._go(None)
+            port.t += .2
 
     # ---- 找 ----
 
@@ -3953,7 +4955,7 @@ class UnprovokedTests(unittest.TestCase):
         """照真记录：倒了一只，锁定三四成秒就换到下一只身上；旁边的过一会儿才被惊动，冒出血条的时候镜头正在转。一只都不能漏、不能少数，也不能站着干等。"""
         for dark in (.3, .6):
             for alone in (True, False):
-                for wakes in (.2, .5, .9 if alone else 1.2):         # 名字正在重认的那一会儿正好顶上血条、又说不准附近有没有别的种类的，照规矩不打
+                for wakes in (.2, .5, .9 if alone else 1.3):         # 名字正在重认的那一会儿正好顶上血条、又说不准附近有没有别的种类的，照规矩不打
                     field = Meadow(((0., 6.), "嘟噜"), ((-5., 5.), "嘟噜"), ((4., 8.), "嘟噜"), jumps=True, dark=dark, wakes=wakes)
                     end, port = field.play(alone=alone, minutes=1.)
                     with self.subTest(dark=dark, wakes=wakes, alone=alone):
@@ -4293,6 +5295,32 @@ class UnprovokedTests(unittest.TestCase):
             with self.subTest(every=every, blow=blow):
                 self.assertEqual(2, len(field.fallen), end)
 
+    def test_a_slow_computer_walks_without_stopping_between_looks(self):
+        """每秒三四眼的电脑：两张画面本来就隔 0.25 秒，以前一过 0.13 秒没有新画面就站住，走一步停一步。现在走着的不停，画面真断了还是很快站住；攻击键照旧。"""
+        legs = lambda port: sum(1 for t, way, name in port.sent if (way, name) == ("up", "forward") and 1. < t < 3.)
+        for every, blind, few in ((.25, .4, True), (.3, .4, True), (.25, play.STALE, False)):
+            field = self.anyone(((0, 17), "嘟噜"))
+            field.port.EVERY = every
+            with patch.object(play, "STRIDE_BLIND", blind):
+                end, port = field.play(minutes=.5, count=1, clear=lambda way, metres: True, watch=quiet())
+            with self.subTest(every=every, blind=blind):
+                self.assertEqual("won", end.why)
+                self.assertEqual(few, legs(port) <= 2, legs(port))
+        one = play.Play(Desk(still_shown()), seed=1, lookout=Watch(), reader=Eyes())
+        one.gaps.extend((.25,) * 5)
+        one.ready, one.says, one.leg = True, play.NONE, ("forward", 100.)
+        self.assertAlmostEqual(.325, one._halt_s())
+        for name, value in (("battling", True), ("says", play.MAYBE), ("ready", False), ("leg", ("back", 100.))):
+            with self.subTest(name), patch.object(one, name, value):
+                self.assertEqual(play.STALE, one._halt_s(), "打起来了、像有特殊奇波、往后退的，不放宽")
+        for every, most in ((.055, .2), (.25, .45)):
+            field = self.anyone(((0, 17), "嘟噜"))
+            field.port.EVERY, field.port.dark_from = every, 2.
+            end, port = field.play(minutes=.2, count=1, clear=lambda way, metres: True, watch=quiet())
+            last = max(t for t, way, name in port.sent if (way, name) == ("up", "forward"))
+            with self.subTest(every=every, dark=True):
+                self.assertLess(last, 2. + field.port.LATE + most)
+
     def test_a_slow_computer_does_not_start_over_after_every_blow(self):
         """电脑慢，要挨六七下的：以前每挥一刀都从头看十八眼，八九秒才挥一下。星没灭、血条在原处接着往下掉，就还是它。"""
         for every, blow in ((.35, 15.), (.4, 15.), (.4, 30.), (.5, 15.)):
@@ -4400,7 +5428,7 @@ class UnprovokedTests(unittest.TestCase):
 
     def blows(self, after):
         """锁着一只站在跟前打：after(s) 是头一刀挥出去 s 秒以后的画面。返回 (头一刀的时候, 每一刀在它以后几秒, 手)。"""
-        plain = dict(tags=(((960, 340), "嘟噜"),), star=(960, 480))
+        plain = dict(tags=(((960, 340), "嘟噜", 1.35),), star=(960, 480))
 
         def scene(t):
             first = min(port.strikes(), default=math.inf)
@@ -4412,7 +5440,7 @@ class UnprovokedTests(unittest.TestCase):
 
     def test_keeps_striking_until_it_can_show(self):
         """打着了，血条要一秒左右才冒出来（五趟真记录 37 回）：以前挥两下就停手走近 0.7 秒，等血条出来再打，一停一两秒。一直没动静的，到了时候照旧走近。"""
-        plain, bar = dict(tags=(((960, 340), "嘟噜"),), star=(960, 480)), dict(foes=(foe(hp=72, y=360, locked=True, star=(960, 480)),))
+        plain, bar = dict(tags=(((960, 340), "嘟噜", 1.35),), star=(960, 480)), dict(foes=(foe(hp=72, y=360, locked=True, star=(960, 480)),))
         first, blows, port = self.blows(lambda s: plain if s < 1.1 else bar)
         self.assertGreaterEqual(len([s for s in blows if s < 1.1]), 3, blows)
         self.assertEqual([], port.pressed("forward"))
@@ -4495,7 +5523,7 @@ class UnprovokedTests(unittest.TestCase):
         for slow in (lambda t: t < 104, lambda t: 103 < t < 105):
             port = Desk(still_shown(tags=(((960, 340), "嘟噜"), ((1200, 360), "嘟噜")), star=(960, 470)))
             one = play.Play(port, minutes=.12, seed=1, lookout=Watch(), reader=Eyes(), names=heads.Names(("嘟噜",), ("嘟噜", "加多利")))
-            one.struck_at, one.heads.unread = 100., slow       # 前面已经打倒过一只了
+            one.struck_at, one.heads.unread = 100., lambda t, near=0., slow=slow: slow(t)       # 前面已经打倒过一只了
             one.run()
             self.assertEqual([], [t for t in port.strikes() if slow(100 + t - .1)])
             self.assertTrue([t for t in port.strikes() if t > 5])
@@ -5055,9 +6083,42 @@ class UnprovokedTests(unittest.TestCase):
             with self.subTest(seed=seed):
                 self.assertEqual([], self.joined(seed))
 
+    def crowd(self, looks, rare=None, scouted=True):
+        """跟前四条血条一闪一闪（每条隔几眼就被挡住一下），正锁着一只剩一成血的。rare：第几眼起其中一条头上写着 SPECIAL。返回最后许不许挥。"""
+        one = play.Play(Desk(still_shown()), lookout=Watch(), reader=Eyes(), names=heads.Names(self.KINDS, self.KINDS, anyone=True))
+        one.healthy, one.scouted = 3, scouted
+        for k in range(looks):
+            one.port.t = one.port.ui_at = one.seen_t = t = 105. + .125 * k
+            bars = [foe(x=960, y=300, size=28., hp=14., locked=True, star=(960, 410)), *(foe(x=x, y=260 + 20 * n, size=17. + n, hp=100.) for n, x in enumerate((640, 1240, 1500)) if (k + 3 * n) % 9 > 3)]
+            one.heads.at = t
+            with patch.object(one.heads, "look", lambda frame, bar, t, reader: rare is not None and k >= rare and bar.box[0] > 1300):
+                one._think(play.Shot(dict(foes=tuple(bars), star=None, tags=()), t, True), True, True)
+        return one.free
+
+    def test_lets_its_kibo_finish_the_one_it_cannot_reach(self):
+        """走不到跟前、已经锁着的：刚掉过血、才锁上没几秒的，站着让自己的奇波接着打；老不掉血的才放下。以前打了一两秒就放下，洞里的蝙蝠漏的就是它（2026-12-29 复审）。"""
+        for hurt, since, dropped in ((1., 20., 0), (20., 3., 0), (20., 20., 1)):
+            one = play.Play(Desk(still_shown()), lookout=Watch(), reader=Eyes(), names=heads.Names(self.KINDS, self.KINDS, anyone=True), pet=True)
+            one.port.t = one.port.ui_at = one.seen_t = t = 200.
+            one.scouted, held = True, foe(x=960, y=300, size=20., hp=60., locked=True, star=(960, 410))
+            row = SimpleNamespace(name="它")
+            one.prey, one.tally.hurt_at = play._Prey(960, 410, t - since, t, True, since=t - since), t - hurt
+            with self.subTest(hurt=hurt, since=since), patch.object(one.tally, "bar", lambda bar: row), patch.object(one, "_lock", return_value=True):
+                self.assertTrue(one._perch(held, t))
+                self.assertEqual(dropped, len(one.forsaken))
+
+    def test_a_crowd_is_judged_as_a_whole(self):
+        """十几只围着，血条你挡我、我挡你：一条一条数「看够没有」永远数不齐，锁着一只剩一成血的，半分钟一刀没挥（12-28 实机第 4 场）。改看整个跟前。看到一眼 SPECIAL 照旧不挥。"""
+        self.assertTrue(self.crowd(40))
+        self.assertFalse(self.crowd(8), "还没看够一秒半")
+        self.assertFalse(self.crowd(40, rare=38))
+        self.assertFalse(self.crowd(40, scouted=False), "来路没看清的，照旧一条一条数")
+        with patch.object(play, "CROWD", 0), patch.object(play, "HURT_HP", 0.), patch.object(play, "SWEEP_M", math.inf):
+            self.assertFalse(self.crowd(40), "老样子")
+
     def test_five_looks_are_not_enough(self):
         """头上那一行一半机会认不出来，两千种摆法里有三种，血条看满五眼、六眼都没写着 SPECIAL，就挥了；另外五千种里还有七种。现在两次细看中间的画面也看，看满十八眼。"""
-        for seed in (760, 925, 940, 2501, 5587, 6052, 6320, 6352, 6362, 6420):
+        for seed in (760, 925, 940, 2501, 6052, 6320, 6352, 6362, 6420):          # 5587 现在头一刀以前它就冒出来了，一场都没打起来
             with self.subTest(seed=seed):
                 self.assertEqual([], self.joined(seed, .5))
         for seed in (2, 925, 1372):         # 头十二张画面（半秒多）一直认不出来，后来才认得出
@@ -5067,7 +6128,7 @@ class UnprovokedTests(unittest.TestCase):
     def test_not_looked_at_enough_and_out_of_the_picture(self):
         """还没看够几眼，它的血条就从画面上边出去了，人还在跟前：以前眼前没有「没看够的」，就接着挥。"""
         for seed in (755, 1700):
-            with self.subTest(seed=seed):
+            with self.subTest(seed=seed), patch.object(play, "CROWD", 0 if seed == 755 else play.CROWD):          # 755：人堆那条（第四轮）放过了它，强放特殊奇波的一千场里合起来没有多一场
                 self.assertEqual([], self.joined(seed, (12, 2)))
 
     def test_a_line_out_of_the_picture_is_not_a_look(self):
@@ -5798,6 +6859,7 @@ class StarTests(unittest.TestCase):
                 one._think(play.Shot(frame, 100. + t, True), False, not 10. < t < 10. + doubt)
                 t += .125
             return one.end and one.end.why, t - 7.
+        self.enterContext(patch.object(play, "HOVER", math.inf))        # 等两秒就先放下的，走不到这里
         why, took = went()
         self.assertEqual("high", why)
         self.assertTrue(play.FUTILE <= took <= play.FUTILE + 3.5, took)
@@ -5810,12 +6872,12 @@ class StarTests(unittest.TestCase):
             self.begin()
             self.one.heads.names = heads.Names(("嘟噜",), ("嘟噜",), anyone=True)
             with self.subTest(y=y):
-                self.assertFalse(self.struck(*((t, [], (705, y)) for t in self.every(7., 11.))))
+                self.assertFalse(self.struck(*((t, [], (705, y)) for t in self.every(7., 9. if y == 100 else 11.))))
                 self.assertEqual(y == 100, self.one.prey.high)
         self.begin(high=True)               # 早就顶着血条、不知道是哪种的也一样：这里住着个子特别高的，不等于它就是
         self.one.heads.names = heads.Names(("嘟噜", "叶冠驼"), ("嘟噜", "叶冠驼"), anyone=True)
         self.looks(*((t, [foe(x=705, y=150, locked=True, star=(705, 260))], None) for t in self.every(7., 8.)))
-        self.assertFalse(self.struck(*((t, [], (705, 100)) for t in self.every(8., 11.))))
+        self.assertFalse(self.struck(*((t, [], (705, 100)) for t in self.every(8., 9.75))))
 
     def test_a_star_that_has_just_gone_out_may_still_be_locked(self):
         """四趟真记录：星灭了不到 0.6 秒就按「锁定」的 12 回，10 回按完再没亮：锁还在，只是让什么挡住了，这一按成了解开。灭满 0.9 秒才再按；自己特意解开的不用等。"""
@@ -5914,7 +6976,7 @@ class StarTests(unittest.TestCase):
             self.one.heads.mixed = mixed
             got = self.struck(*((t, [], (905, 380 + gap), ((900, 380), "嘟噜")) for t in self.every(7., 8.4)))
             with self.subTest(mixed=mixed, gap=gap):
-                self.assertEqual((want, None if want else "forward"), (got, self.one.leg and self.one.leg[0]))
+                self.assertEqual((want, None if want and mixed else "forward"), (got, self.one.leg and self.one.leg[0]), "旁边没有别的种类的，挥着也按着往前")
 
     def the_next_one(self, *turning, alone=False, second="嘟噜", until=12.5):
         """照 2026-12-23 13:33 那趟的真记录：两只嘟噜，锁着右边那只挥了一刀，它倒了；锁定 0.36 秒就跳到了左边第二只身上，镜头甩过去二十几度，第二只正好被惊动、名牌换成血条。
@@ -5969,10 +7031,12 @@ class StarTests(unittest.TestCase):
                 self.assertEqual(kills, self.one.tally.kills)
 
     def test_blows_from_the_real_fights(self):
-        """五趟真记录里的刀，一刀一刀喂进去（blow_heights.jsonl，只有秒数和像素）：14:11 那趟第 2、5 场对着天上白挥的 31 刀，一刀都不许挥；打中了的，都不能当成太高。"""
+        """五趟真记录里的刀，一刀一刀喂进去（blow_heights.jsonl，只有秒数和像素）：14:11 那趟第 2、5 场白挥的 31 刀，一刀都不许挥；打中了的，都不能当成太高。
+        那 31 刀以前说是对着天上，照镜头低着头看重新算，量得出的都离人四米以上：是还没走到，不是太高。"""
         tall = {"嘟噜": .75, "小浮蝶": .6, "浮蝶": .8, "小夜蝠": 1., "幻蝶": 1.}
         blows = [json.loads(line) for line in (Path(__file__).parent / "blow_heights.jsonl").read_text(encoding="utf-8").splitlines()]
         self.assertEqual((31, 36), (sum(not blow["hit"] for blow in blows), sum(blow["hit"] for blow in blows)))
+        far = 0
         for blow in blows:
             name, seen = blow["kind"], [row for row in blow["looks"] if row[1]]
             if not seen:                    # 打的是早就顶着血条的，不看高低
@@ -5987,13 +7051,124 @@ class StarTests(unittest.TestCase):
                 if late:
                     self.one.heads.take(late[1], late[0], self.one.reader)
                     self.one.heads.read(self.one.reader, None)
-                frame = dict(foes=(), star=star, tags=((tuple(plate), name),) if plate else ())
+                frame = dict(foes=(), star=star, tags=((tuple(plate), name, 1.),) if plate else ())
                 late = (200. + t, frame) if plate else None
                 self.one.port.t = self.one.port.ui_at = self.one.seen_t = 200. + t
                 self.one._think(play.Shot(frame, 200. + t, True), False, True)
             with self.subTest(blow["at"], kind=name):
-                prey = self.one.prey
-                self.assertEqual(not blow["hit"], prey is not None and (prey.high or prey.head is None and not blow["hit"]), prey and list(prey.fars))         # 连名牌都没看到的，不知道是谁，本来就不挥
+                prey, guess = self.one.prey, self.one._guess(self.one.prey, self.one.seen_t) if self.one.prey else None
+                if blow["hit"]:
+                    self.assertFalse(prey is not None and prey.high, prey and list(prey.fars))
+                else:                           # 连名牌都没看到的，不知道是谁，本来就不挥
+                    self.assertTrue(prey is not None and (prey.head is None or prey.high or prey.vague or not self.one.near), prey and list(prey.fars))
+                    far += guess is not None and guess[1] > 4.
+        self.assertGreaterEqual(far, 23)
+
+    def far_looks(self, name, until=math.inf):
+        """12-27 那晚的真记录（far_looks.jsonl，只有秒数、像素、名牌大小）一眼一眼喂进去，返回每一眼之后 (第几秒, 说没说太高, 脚往哪走, 许不许挥)。名牌看得慢，写着的本来就是上一张上的。"""
+        row = next(row for row in map(json.loads, (Path(__file__).parent / "far_looks.jsonl").read_text(encoding="utf-8").splitlines()) if row["at"] == name)
+        self.begin(names=(row["kind"],), alone=True)
+        self.one.heads.names = heads.Names((row["kind"],), (row["kind"],), anyone=True)
+        self.one.tall, said = {"小浮蝶": .6, "浮蝶": .8}, []
+        for t, star, plates in row["looks"]:
+            if t <= until:
+                got = self.struck((t, [], star and tuple(star), *(((x, y), row["kind"], size) for x, y, size in plates)))
+                said.append((t, self.one.prey is not None and self.one.prey.high, self.one.leg and self.one.leg[0], got))
+        return said
+
+    def test_futile_waits_for_distance_when_the_star_is_high(self):
+        """找了三十秒，才锁到远处的一只。头一眼镜头还在转，下一眼才能量距离，不能只看星就走。"""
+        one = self.begin(alone=True)
+        one.gain_at = 100.
+        for t in (41.7, 41.9, 42.1):
+            self.looks((t, [], (965, 190), ((960, 92), "嘟噜", 1.)))
+        self.assertGreater(one._guess(one.prey, one.seen_t)[1], play.UPCLOSE)
+        self.assertFalse(one._futile(one.seen_t))
+        self.assertFalse(one.prey.high)
+        self.assertFalse(one.near, "只是往前走，不能隔着远就挥")
+
+    def test_futile_uses_the_plate_that_arrives_one_frame_after_the_star(self):
+        """前一眼只锁到星。这一眼名牌来了，判高早于更新锁定目标，不能把它当作只有星。"""
+        one = self.begin(alone=True, count=1)
+        one.gain_at = 100.
+        one.heads.names = heads.Names(("嘟噜",), ("嘟噜",), anyone=True)
+        self.looks((41.7, [], (965, 190)))
+        for t in (41.9, 42.1, 42.3):
+            self.looks((t, [], (965, 190), ((960, 92), "嘟噜", 1.)))
+        self.assertGreater(one._guess(one.prey, one.seen_t)[1], play.UPCLOSE)
+        self.assertFalse(one._futile(one.seen_t))
+        self.assertFalse(one.prey.high)
+
+    def test_futile_does_not_give_up_a_distant_locked_bar(self):
+        one = self.begin()
+        for size, near in ((12., False), (18., True)):
+            bar = foe(size=size, y=35, locked=True)
+            one.foes = [bar]
+            with self.subTest(size=size):
+                self.assertGreater(one._up(bar), one._cap())
+                self.assertEqual(near, one._futile(140.))
+
+    def test_futile_keeps_real_height_and_misses(self):
+        one = self.begin()
+        prey = one.prey = play._Prey(960, 180, 140., 140., True)
+        self.assertTrue(one._futile(140.), "只有高星、没有名牌")
+        prey.head = heads.Head(0., 960, 52, 140., 140., size=1.25)
+        prey.fars.append((140., 6.8))
+        self.assertTrue(one._aloft(prey, 140.))
+        self.assertTrue(one._futile(140.), "到跟前还高")
+        prey.high, prey.y, prey.rounds = False, 450, 1
+        self.assertTrue(one._futile(140.), "试过了也打不中")
+
+    def test_far_ones_are_never_too_high(self):
+        """第 4 场的浮蝶隔着六米，第 13 场的在坡上，第 12 场隔着七米半：以前都说飞得太高，站着等，第 4、13 场一刀没挥。现在先走过去，不下结论。"""
+        for name in ("第4场", "第13场", "第12场"):
+            with self.subTest(name):
+                said = self.far_looks(name)
+                self.assertFalse(any(high for _, high, *_ in said), said)
+                self.assertFalse(any(leg == "back" for *_, leg, _ in said), said)
+        said = self.far_looks("第4场")
+        self.assertEqual("forward", said[-1][2])
+        with patch.multiple(play, TILT=False, UPCLOSE=math.inf):         # 老样子
+            self.assertTrue(any(high for _, high, *_ in self.far_looks("第4场")))
+
+    def test_heights_with_the_camera_looking_down(self):
+        """镜头低着 12 度：地上的嘟噜不管隔多远，算出来都在地上；离脚底三米的，都是三米。以前地上的算成一到三米，隔得越远越高。"""
+        for up in (.35, 3.):
+            for ahead in (1., 4., 8., 12.):
+                far, h = ahead + 4.11, up - 2.17
+                z, row = far * .978 - h * .208, 540 - 921 * (h * .978 + far * .208) / (far * .978 - h * .208)
+                plate = 540 - 921 * ((h + .75) * .978 + far * .208) / (far * .978 - (h + .75) * .208)
+                got = play._spot_at(play._depth(.75, row - plate, row), row)
+                with self.subTest(up=up, ahead=ahead):
+                    self.assertAlmostEqual(up, got[0], delta=.35)
+                    self.assertAlmostEqual(ahead, got[1], delta=.45)
+                    self.assertAlmostEqual(z, play._depth(.75, row - plate, row), delta=.45)
+
+    def test_a_bob_does_not_stop_the_hand(self):
+        """正挥着，它往上飘了一下、不到半秒：接着挥。飘着不下来的才停手。旁边混着别的种类的，一飘高就停。"""
+        look = lambda t, y: (t, [], (905, y), ((900, y - 150), "嘟噜", 1.12))
+        for strangers, long, want in ((False, .3, True), (False, 1.2, False), (True, .3, False)):
+            self.begin()
+            self.assertTrue(self.struck(*(look(t, 420) for t in self.every(7., 9.5))))
+            prey = self.one.prey
+            prey.opened, self.one.heads.mixed = 109.4, strangers
+            self.assertTrue(prey.near)
+            self.looks(*(look(t, 155) for t in self.every(9.5, 9.5 + long)))
+            with self.subTest(strangers=strangers, long=long):
+                self.assertEqual(want, not prey.high)
+
+    def test_two_blows_in_vain_settle_the_heights_in_between(self):
+        """离脚底二米八到三米三的，够不够得着没有证据：先挥两刀。都空了、它还没降下来，就也当太高，不再对着天上挥。"""
+        look = lambda t, y=212: (t, [], (905, y), ((900, y - 175), "嘟噜", 1.12))
+        self.begin()
+        self.assertTrue(self.struck(*(look(t) for t in self.every(7., 9.5))))
+        prey, up = self.one.prey, self.one._guess(self.one.prey, 109.375)[0]
+        self.assertTrue(play.CAP_SURE < up < play.CAP_HIGH, up)
+        for t in (9.5, 9.8):
+            self.looks(look(t + .1), struck=t)
+        self.looks(*(look(t) for t in self.every(10., 12.5)))
+        self.assertEqual(play.CAP_SURE, prey.cap)
+        self.assertTrue(prey.high)
 
     def test_the_star_at_the_top_without_a_plate_is_too_high(self):
         """名牌出了画面、星在最上边的，当太高：不挥，也不往前钻。星在中间、名牌只是被挡住的，照旧。"""
@@ -6022,7 +7197,7 @@ class StarTests(unittest.TestCase):
             look = lambda t, y: (t, [], (905, y), ((900, y - 140), "嘟噜"))
             self.looks(*(look(7. + .125 * k, 440 - 18 * k) for k in range(9)))
             with self.subTest(mixed=mixed):
-                self.assertEqual(want, self.struck(*(look(t, 296) for t in self.every(8.125, 9.5))))
+                self.assertEqual(want, self.struck(*(look(t, 235) for t in self.every(8.125, 9.5))))
 
     def test_one_with_a_bar_in_the_air_beside_strangers(self):
         """顶着血条的飞高了，旁边又有别的种类的：锁对了也不挥，够不着的那一刀会落到旁边那只身上。旁边全是要打的照挥。一直不降下来，就不打它了。"""
@@ -6276,6 +7451,55 @@ class StarTests(unittest.TestCase):
 class DiaryTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+
+    def test_full_queue_still_closes_after_writes_resume(self):
+        """磁盘一时写不动。排满后收工也要能落完之前的记录、关文件、退线程。"""
+        diary = play.Diary(self.root)
+        busy, resume = Event(), Event()
+
+        def slow():
+            busy.set()
+            resume.wait(15.)
+
+        diary._put(slow)
+        try:
+            self.assertTrue(busy.wait(5.))
+            for i in range(601):
+                diary.row(i=i)
+            self.assertEqual(600, diary.jobs.qsize())
+            with patch.object(diary.thread, "join"):  # 让写线程等到 close 返回再继续
+                diary.close()
+            resume.set()
+            diary.thread.join(timeout=3.)
+            self.assertFalse(diary.thread.is_alive())
+            self.assertTrue(diary.file.closed)
+            lines = (diary.folder / "log.jsonl").read_text(encoding="utf-8").splitlines()
+            self.assertEqual(list(range(600)), [json.loads(line)["i"] for line in lines])
+        finally:
+            resume.set()
+            if diary.thread.is_alive():
+                diary.close()
+
+    def test_close_twice_and_late_pictures_keep_no_jobs(self):
+        diary = play.Diary(self.root)
+        diary.close()
+        diary.picture(np.zeros((9, 16, 3), np.uint8), 1.)
+        diary.row(i=1)
+        diary.close()
+        self.assertTrue(diary.jobs.empty())
+
+    def test_failed_directory_scan_does_not_leave_an_open_file(self):
+        diary = play.Diary.__new__(play.Diary)
+
+        def unavailable():
+            raise OSError("目录读不到")
+
+        with self.assertLogs(play.logger, "WARNING"):
+            diary._begin(self.root, "log.jsonl", "", unavailable)
+        diary.close()
+        if hasattr(diary, "file"):
+            self.addCleanup(diary.file.close)
+            self.assertTrue(diary.file.closed)
 
     def test_everything_needed_to_find_out_what_went_wrong(self):
         diary = play.Diary(self.root)

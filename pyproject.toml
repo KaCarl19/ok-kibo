@@ -12,6 +12,8 @@ qt = [
     "pyappify[standalone]>=1.0.24",
     "openvino",
     "opencv-python",
+    # 立体地图用显卡画（带上 glcontext，合计 0.4 MB，MIT）。没有它们就退回原来那套。
+    "moderngl",
 ]
 # Compatibility alias: the web frontend was removed in ok-script 3.
 web = ["ok-script-app[qt]"]

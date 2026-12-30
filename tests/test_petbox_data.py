@@ -1,8 +1,10 @@
 """奇波资料的读取层（petbox.data）和整理工具（tools/build_petbox_data.py）：都用编的小样本，不碰真资料。"""
 import copy
 import json
+import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 
 from src.kibo.petbox import data
@@ -63,6 +65,23 @@ class ReadingTests(Folder):
         self.assertFalse(data.grows_into(book, 11, 21))
         looped = data.Book(raw([{"id": 41, "name": "转圈甲", "next": 42}, {"id": 42, "name": "转圈乙", "next": 41}]))
         self.assertFalse(data.grows_into(looped, 41, 11))         # 资料写错了也不能死循环
+
+    def test_what_can_be_caught_in_the_wild(self):
+        """野外有石一，就养得出石二、石三；只在任务里露面的、做完任务就换掉的，都不算。没有资料库、坏了、是空的，就说不知道。"""
+        folder = self.put(f"{VERSION}/petbox.json", raw()).parent
+        self.assertEqual({None}, {one.wild for one in data.load(self.root).everyone()})
+        (folder / data.LIBRARY).write_text("这不是资料库" * 200, encoding="utf-8")
+        self.assertEqual({None}, {one.wild for one in data.load(self.root).everyone()})
+        (folder / data.LIBRARY).unlink()
+        with closing(sqlite3.connect(folder / data.LIBRARY)) as file, file:
+            file.execute("CREATE TABLE habitat(pet INTEGER, phase INTEGER, hidden INTEGER)")
+        self.assertIsNone(data.load(self.root).species(11).wild)
+        with closing(sqlite3.connect(folder / data.LIBRARY)) as file, file:
+            file.executemany("INSERT INTO habitat VALUES(?, ?, ?)", [(11, 0, 0), (21, 0, 1), (22, 1, 0), (100, 2, 0)])
+        book = data.load(self.root)
+        self.assertEqual({11: True, 12: True, 13: True, 21: False, 22: False, 100: True, 101: False}, {sid: book.species(sid).wild for sid in (11, 12, 13, 21, 22, 100, 101)})
+        self.assertTrue(data.Book(raw(), [12]).species(13).wild)
+        self.assertFalse(data.Book(raw(), [12]).species(11).wild)            # 只抓得到大的，小的还是要孵
 
     def test_no_data_says_so(self):
         """没有资料：什么都答不知道，不猜。"""

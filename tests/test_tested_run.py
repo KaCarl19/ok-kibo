@@ -12,7 +12,7 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 
-from src.kibo import catch_skips, chest_book, flight_motion, flight_rates, game_settings as gs, mounts, pc_look, run_index, tested as td
+from src.kibo import catch_skips, chest_book, flight_motion, flight_rates, game_settings as gs, mounts, pc_look, run_index, servers, tested as td
 from src.kibo.channel import work
 from src.kibo.game_launcher import ENTER, LaunchPaused, SignedOut
 from src.kibo.route import MOUNT_DENIED, Route, Waypoint
@@ -546,13 +546,14 @@ class SheetTests(Start):
         self.assertTrue(self.go(**{"仅校准转向": True})[0])
 
     def test_eggs_hear_the_real_reason_first(self):
-        """外服捡不了蛋：别先叫他去改设置，改完了再说做不了。"""
+        """哪个服还不能捡蛋（现在两个服都放开先试一个，这里假装关着）：别先叫他去改设置，改完了再说做不了。"""
         self.lang = "ja"
-        with patch("src.kibo.consent.given", return_value=True):
+        shut = {**servers.CAN, "ja": {**servers.CAN["ja"], servers.EGG: servers.SHUT}}
+        with patch("src.kibo.consent.given", return_value=True), patch.object(servers, "CAN", shut):
             for self.back in (True, False):
                 on, task = self.go(**{SOURCE: EGGS})
                 self.assertFalse(on)
-                self.assertIn("只能跑图", self.why(task))
+                self.assertIn("还不能捡蛋", self.why(task))
 
     def test_the_warning_that_says_press_stop(self):
         """对过单子的，不再弹「请先点停止，改好再开始」。地形没核对过那半句照说。"""

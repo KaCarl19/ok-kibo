@@ -273,6 +273,16 @@ class TableTests(unittest.TestCase):
         self.assertEqual({}, side_way.sides("xysg", "0"))
         self.assertEqual({}, side_way.sides("xll", version))
 
+    def test_another_server_does_not_go_in(self):
+        """外服关着：那几处蛋、宝箱照旧算去不了，换回国服马上又去得了。"""
+        from src.kibo import game_version
+        version = json.loads(side_way.SHIPPED.read_text(encoding="utf-8"))["data"]
+        ways = lambda: (side_way.sides("xysg", version), [spot for spot in chest_book.spots("xysg") if spot.side])
+        for lang in (None, "zh-TW", "ja", "zh-CN"):
+            with self.subTest(lang=lang), patch.object(game_version, "server", return_value=lang):
+                self.assertEqual([lang in (None, "zh-CN")] * 2, [bool(one) for one in ways()])
+                self.assertTrue(all(spot.side or spot.closed for spot in chest_book.spots("xysg") if spot.id == 100702))
+
     def test_goes_with_the_other_tables(self):
         """只收从上面下不去的；起点头上空着，离得够远；停的地方就在目标旁边、比它高。"""
         table = json.loads(side_way.SHIPPED.read_text(encoding="utf-8"))

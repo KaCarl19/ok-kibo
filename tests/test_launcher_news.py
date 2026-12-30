@@ -7,11 +7,19 @@ from unittest.mock import Mock, patch
 import numpy as np
 
 from src.kibo import game_launcher as launch
+from src.kibo.servers import Proof
 from src.tasks.KiboRouteTask import KiboRouteTask
 
 
 FRAME = SimpleNamespace(shape=(772, 1280, 3))
 WINDOW = dict(exists=True, foreground=True, session=4, hwnd=7, width=1280, height=772)
+
+
+def setUpModule():
+    """假的游戏路径上没有文件，认不出是哪个服。这里只看认成国服以后怎么走，认服的用例在 test_game_launcher.AbroadTests。"""
+    known = patch.object(launch, "of_game", return_value=Proof("zh-CN", "", False))
+    known.start()
+    unittest.addModuleCleanup(known.stop)
 
 
 def label(name, x=.5, y=.5):

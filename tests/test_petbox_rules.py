@@ -3,15 +3,15 @@ import inspect
 import time
 import unittest
 
-from src.kibo.petbox import rules
+from src.kibo.petbox import data, rules
 from src.kibo.petbox.data import NOTHING
 from src.kibo.petbox.rules import CHECK, HOME, KEEP, RELEASE, Needs
 from src.kibo.petbox.store import DUTIES
 
 try:
-    from .test_petbox_kit import GRID, NOW, PLAIN, anyone, facts, pet, rng, snapshot, species
+    from .test_petbox_kit import GRID, NOW, PLAIN, anyone, facts, pet, raw, rng, snapshot, species
 except ImportError:
-    from test_petbox_kit import GRID, NOW, PLAIN, anyone, facts, pet, rng, snapshot, species
+    from test_petbox_kit import GRID, NOW, PLAIN, anyone, facts, pet, raw, rng, snapshot, species
 
 BOOK = facts()
 OFF = {name: {"on": False} for name in rules.RULES}
@@ -57,6 +57,22 @@ class NeverReleased(unittest.TestCase):
     def test_cared_for(self):
         self.refuse(pet(1, trained=True), KEEP, "养过")
         self.refuse(pet(1, nickname="团团"), KEEP, "名字")
+
+    def test_one_letter_of_the_six_is_enough(self):
+        """六维里有一项 S、SS、SSS 就留，总评再低也一样。"""
+        for letter, word in ((7, "六维里有 S"), (8, "六维里有 SS"), (9, "六维里有 SSS")):
+            for place in range(6):
+                six = [1] * 6
+                six[place] = letter
+                self.refuse(pet(1, grade=1, potentials=six), KEEP, word)
+        self.assertEqual(RELEASE, sort(pet(1, potentials=[6] * 6), settings=OFF)[1].group)
+        self.refuse(pet(1, potentials=[1] * 6, mine={"potentials": [7, 1, 1, 1, 1, 1]}), KEEP, "六维里有 S")
+
+    def test_only_from_an_egg(self):
+        self.refuse(pet(1), KEEP, "只能孵蛋", book=facts(wild=[21]))
+        self.refuse(pet(1, species=13), KEEP, "只能孵蛋", book=facts(wild=[21]))
+        self.refuse(pet(1), KEEP, "看不出是不是只能孵蛋得到", book=data.Book(raw()))             # 没有资料库，当成要留
+        self.assertEqual(RELEASE, sort(pet(1, species=13), settings=OFF, book=facts(wild=[11]))[1].group)      # 野外抓得到小的，养得出来
 
     def test_the_game_does_not_allow_it(self):
         self.refuse(pet(1, species=32), KEEP, "不让放")
@@ -178,7 +194,7 @@ class KeepRules(unittest.TestCase):
         result = sort(pet(1, labour=[[1, 50, 60]]), pet(2, labour=[[1, 10, 20]]), pet(3), settings=only("home", keep=1), needs=needs)
         self.assertEqual([KEEP, HOME, RELEASE], [result[n].group for n in (1, 2, 3)])
         self.assertIn("去看炉子", result[2].reasons)
-        self.assertEqual(RELEASE, sort(pet(2), settings=OFF, needs=needs)[2].group)       # 这条规则关了就不管方案
+        self.assertEqual(HOME, sort(pet(2), settings=OFF, needs=needs)[2].group)          # 方案点了名的，关了这条规则也留
 
     def test_team_covers_every_element_and_role(self):
         """评分字母要换成分数才能跨物种比：1 号字母低一档，可它阶别高，分数反而高。"""

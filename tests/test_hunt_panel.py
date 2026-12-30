@@ -272,7 +272,7 @@ class Sums(unittest.TestCase):
     def test_what_is_handed_over(self):
         """一种一种地交过去，各自写着带不带进化形态；这张图上去不了的那几种不带。"""
         got = self.order(land(), BABY, (CHICK, False), (HEN, False), hours=4, after="continue", tiers=False)
-        self.assertEqual(dict(kinds=[(BABY, True), (CHICK, False)], region="xysg", hours=4., after="continue", tiers=False, who=0, raise_first=True, most=24, anyway=True), got,
+        self.assertEqual(dict(kinds=[(BABY, True), (CHICK, False)], region="xysg", hours=4., after="continue", tiers=False, who=0, raise_first=True, dress=True, most=24, anyway=True), got,
                          "该问的这一页都问过了，进了游戏不再问一遍，那时候人可能走开了")
 
     def test_goes_on_unless_he_said_stop(self):
@@ -287,10 +287,10 @@ class Sums(unittest.TestCase):
     def test_remembered_and_mended(self):
         """存盘的样子读回来还是它；哪一项坏了只丢那一项。"""
         from src.ui.panels.p_hunt import Draft
-        mine = self.draft(BABY, (RABBIT, False), region="fls", hours=8, after="continue", tiers=False, who=3, raise_first=False)
+        mine = self.draft(BABY, (RABBIT, False), region="fls", hours=8, after="continue", tiers=False, who=3, raise_first=False, dress=False)
         self.assertEqual(mine, Draft.of(mine.row()))
         self.assertEqual(-1, Draft.of({"who": -1}).who)
-        for bad in (None, [], "x", {"wants": 5}, {"wants": True}, {"hours": 2.0}, {"region": "别处", "hours": True, "after": 3, "tiers": "是", "who": 4, "raise_first": 1}, {"who": True}, {"who": "2"}):
+        for bad in (None, [], "x", {"wants": 5}, {"wants": True}, {"hours": 2.0}, {"region": "别处", "hours": True, "after": 3, "tiers": "是", "who": 4, "raise_first": 1, "dress": 0}, {"who": True}, {"who": "2"}):
             self.assertEqual(Draft(), Draft.of(bad))
         got = Draft.of({"wants": [["没有这种", True], ["500297", True], [BABY], [RABBIT, "是"], [CHICK, True], [CHICK, False]], "hours": 7, "region": "fls"})
         self.assertEqual((1, CHICK, "fls", 2), (len(got.wants), got.wants[0].code, got.region, got.hours))
@@ -379,6 +379,7 @@ class Adding(Page):
         self.assertEqual(("先加一种想打的奇波。", False), (panel.why.text(), panel.back.isVisible()))
         self.assertEqual(("", False), self.p.barred("xysg", facts(where="desk"), {}))
         self.assertIn("没有新芽山谷的地形", self.p.barred("xysg", facts(where="desk"), {"xysg": "none"})[0])
+        self.assertEqual(("繁中服现在还不能反复打奇波。不是繁中服的，到「设置」里「是哪个服」选。", False), self.p.barred("xysg", facts(server="繁中服"), {}))
 
     def test_where_not_picked_is_said_before_anything_else(self):
         """还没选在哪里跑的：一种都还没加，头一眼就知道要先去选，旁边就能去。不替他选。"""
@@ -401,7 +402,7 @@ class Adding(Page):
         self.assertRegex(panel.within.text(), r"^打 2 小时，出一只的机会大约 \d+%。$")
         self.assertRegex(panel.why.text(), r"^平均 .+出一只特殊的，每小时大约打 \d+ 只。会自己打开游戏", "窗口小的时候，不用往下翻也看得到")
         self.assertEqual(2, len(panel.each.text().splitlines()), "先写总的，再一种一种分开")
-        self.assertEqual({"region": "xysg", "wants": [[BABY, True], [RABBIT, True]], "hours": 2, "then": "continue", "tiers": True, "who": 0, "raise_first": True}, self.prefs.data["hunt"])
+        self.assertEqual({"region": "xysg", "wants": [[BABY, True], [RABBIT, True]], "hours": 2, "then": "continue", "tiers": True, "who": 0, "raise_first": True, "dress": True}, self.prefs.data["hunt"])
 
     def test_who_fights(self):
         """没进游戏就能选，下次打开还在，跟着单子交过去。没选过的是「自动」，以前存着 0 的也是；谁在场谁打另有一项。"""
@@ -743,10 +744,30 @@ class Going(Page):
         button.clicked.emit()
         settle()
 
+    def test_after_pick_reaches_prefs_reopened_panel_and_task(self):
+        panel = self.ordered()
+        for choice in ("stop", "continue"):
+            with self.subTest(choice=choice):
+                panel.after.set_current(choice)
+                self.ready(panel)
+                self.assertEqual(choice, panel.draft.after)
+                self.assertEqual(choice, self.prefs.data["hunt"]["then"])
+                self.assertEqual(choice, self.p.order_of(panel.draft, panel.told)["after"])
+                panel = self.page()
+                self.assertEqual(choice, panel.after.current_key())
+                self.press(panel.go)
+                self.assertEqual(choice, self.did()[-1][1]["after"])
+
+    def test_manual_capture_note_does_not_promise_card_use(self):
+        panel = self.ordered()
+        self.assertTrue(panel.catch_row.isHidden())
+        self.assertIn("手动", self.p.t("hunt.raise_note"))
+        self.assertNotIn("软件自己抓", self.p.t("hunt.raise_note"))
+
     def test_straight_on(self):
         panel = self.ordered()
         self.press(panel.go)
-        self.assertEqual([("start_hunt", dict(kinds=[(RABBIT, True)], region="xysg", hours=2., after="continue", tiers=True, who=0, raise_first=True, most=24, anyway=True))], self.did())
+        self.assertEqual([("start_hunt", dict(kinds=[(RABBIT, True)], region="xysg", hours=2., after="continue", tiers=True, who=0, raise_first=True, dress=True, most=24, anyway=True))], self.did())
         panel.refuse("单子上哪里不对。")
         self.assertEqual(("单子上哪里不对。", "bad"), (panel.why.text(), panel.why.property("ink")))
         panel.hours.set_current("4")
@@ -757,6 +778,7 @@ class Going(Page):
         from src.tasks.hunt_hands import FIRST
         self.given = False
         panel = self.ordered()
+        panel._set(dress=False)                                                  # 换编队那一句另外问，见下一条
         with patch.object(self.p.consent, "agree", return_value=True) as agree:
             self.press(panel.go)
             self.assertEqual((FIRST, "知道了，开始打"), (panel.question.text.text(), panel.question.yes.text()))
@@ -779,6 +801,91 @@ class Going(Page):
             self.press(panel.question.yes)
         self.assertEqual(["start_hunt"], [do for do, _arg in self.did()])
         self.assertNotIn("没存下来", panel.why.text(), "这回成了，那句红字不能一直挂着")
+
+    def test_dressing_is_asked_about_on_its_own(self):
+        """换编队另外问一句，只问一回。不让换的照样开始，开关替他关上；点了「谁在场谁打」、自己关了的不问。"""
+        given = {self.a.HUNTING}
+        self.enterContext(patch.object(self.p.consent, "given", lambda *who: who in given))
+        self.enterContext(patch.object(self.p.consent, "agree", lambda *who: given.add(who) or True))
+        panel = self.ordered()
+        self.assertTrue(panel.dress_row.isVisibleTo(panel))
+        self.press(panel.go)
+        for word in ("星云伊欧", "换回去", "不卸装备"):
+            self.assertIn(word, panel.question.text.text())
+        self.assertEqual([], self.did())
+        self.press(panel.question.no)
+        self.assertEqual([("start_hunt", False)], [(do, order["dress"]) for do, order in self.did()])
+        self.assertEqual((False, {self.a.HUNTING}), (self.prefs.data["hunt"]["dress"], given))
+        self.asked.clear()
+        self.press(panel.go)                                                     # 关着的：不问，直接去
+        self.assertEqual([("start_hunt", False)], [(do, order["dress"]) for do, order in self.did()])
+        self.asked.clear()
+        panel._set(dress=True, who=-1)
+        self.assertFalse(panel.dress_row.isVisibleTo(panel))
+        self.press(panel.go)
+        self.assertEqual(["start_hunt"], [do for do, _arg in self.did()])
+        self.asked.clear()
+        panel._set(who=0)
+        self.press(panel.go)
+        self.press(panel.question.yes)
+        self.assertEqual([("start_hunt", True)], [(do, order["dress"]) for do, order in self.did()])
+        self.assertIn(self.a.DRESSING, given)
+        self.asked.clear()
+        self.press(panel.go)
+        self.assertEqual(["start_hunt"], [do for do, _arg in self.did()])
+
+    def test_switching_it_on_again_starts_afresh(self):
+        """上回换不回去、一直拦着的那份账：他把开关关掉再打开，就从头来。关掉的时候不动它。"""
+        panel = self.ordered()
+        with patch.object(self.p.outfit, "forget") as forget:
+            panel._set_dress(False)
+            forget.assert_not_called()
+            panel._set_dress(True)
+            forget.assert_called_once_with()
+        self.assertTrue(self.prefs.data["hunt"]["dress"])
+
+    def test_abroad_dressing_is_not_offered(self):
+        """外服那几页的字没核对过：没有这一行，也不问。"""
+        from src.kibo import servers
+        panel = self.ordered()
+        self.assertTrue(panel._can_dress())
+        with patch.object(self.p, "lang_of", return_value=next(iter(servers.NAMES))):
+            self.assertFalse(panel._can_dress())
+
+    def test_the_very_first_run_asks_both(self):
+        """头一回：先问打不打，再问换不换编队，两句都答了才走。"""
+        given = set()
+        self.enterContext(patch.object(self.p.consent, "given", lambda *who: who in given))
+        self.enterContext(patch.object(self.p.consent, "agree", lambda *who: given.add(who) or True))
+        panel = self.ordered()
+        self.press(panel.go)
+        self.press(panel.question.yes)
+        self.assertEqual(([], {self.a.HUNTING}), (self.did(), given))
+        self.assertEqual("好，帮我换", panel.question.yes.text())
+        self.press(panel.question.yes)
+        self.assertEqual((["start_hunt"], {self.a.HUNTING, self.a.DRESSING}), ([do for do, _arg in self.did()], given))
+
+    def test_the_first_to_try_it_on_another_server_is_asked(self):
+        """外服还没人试过的：先问这一句，再问第一次用的那一句。哪一句没点头都不开始。"""
+        from src.kibo import game_version, servers
+        given = set()
+        self.enterContext(patch.object(game_version, "server", return_value="ja"))
+        self.enterContext(patch.dict(servers.CAN["ja"], hunt=servers.TRY))
+        self.enterContext(patch.object(self.p.consent, "given", lambda *who: who in given))
+        self.enterContext(patch.object(self.p.consent, "agree", lambda *who: given.add(who) or True))
+        panel = self.ordered()
+        panel._set(dress=False)
+        self.press(panel.go)
+        for word in ("日服打群落还没有人试过", "只打 1 圈"):
+            self.assertIn(word, panel.question.text.text())
+        self.press(panel.question.no)
+        self.assertEqual(([], set()), (self.did(), given))
+        self.press(panel.go)
+        self.press(panel.question.yes)
+        self.assertEqual(([], {("new_server", "ja:hunt")}), (self.did(), given))
+        self.assertEqual("知道了，开始打", panel.question.yes.text())
+        self.press(panel.question.yes)
+        self.assertEqual(["start_hunt"], [do for do, _arg in self.did()])
 
     def test_maps_not_swept_today(self):
         """今天还没扫过图：先说凌晨那一批划算得多，再让他选。"""

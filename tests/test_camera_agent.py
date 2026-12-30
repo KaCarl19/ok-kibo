@@ -26,6 +26,9 @@ class FakeBackend:
     def click(self, nx, ny, expires=None):
         self.events.append(("click", nx, ny, *(() if expires is None else (expires,))))
 
+    def hover(self, nx, ny):
+        self.events.append(("hover", nx, ny))
+
     def drag(self, x1, y1, x2, y2, seconds):
         self.events.append(("drag", x1, y1, x2, y2, seconds))
 
@@ -454,6 +457,10 @@ class ServerTests(unittest.TestCase):
     def test_click_only_inside_window(self):
         self.assertTrue(self.server.handle({"cmd": "click", "x": .5, "y": .5})["ok"])
         self.assertIn("error", self.server.handle({"cmd": "click", "x": 1.2, "y": .5}))
+        self.assertTrue(self.server.handle({"cmd": "hover", "x": .4, "y": .6})["ok"])
+        for bad in ({"x": 1.2, "y": .5}, {"x": "a", "y": .5}, {"x": .5}):
+            self.assertIn("error", self.server.handle({"cmd": "hover", **bad}))
+        self.assertEqual([("hover", .4, .6)], [e for e in self.backend.events if e[0] == "hover"], "停过去，不点")
         self.assertIn("error", self.server.handle({"cmd": "click", "x": "a", "y": .5}))
         self.assertEqual([e for e in self.backend.events if e[0] == "click"], [("click", .5, .5)])
 
@@ -1242,7 +1249,8 @@ class OwnInputTests(unittest.TestCase):
 
     def test_the_helper_still_finds_the_window_itself(self):
         """自己桌面上的改动没带到后台桌面的助手里。版本号跟着命令走，加了命令才动。"""
-        self.assertEqual((14, "子会话里没找到游戏窗口"), (ca.VERSION, ca.SendInputBackend.MISSING))
+        self.assertEqual((15, "子会话里没找到游戏窗口"), (ca.VERSION, ca.SendInputBackend.MISSING))
+        self.assertLessEqual({"hover", "launcher_off"}, ca.COMMANDS)
 
 
 if __name__ == "__main__":

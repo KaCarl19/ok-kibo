@@ -60,7 +60,7 @@ def ground(data):
 def judge(region, data, rows):
     """每一行后面添上为什么去不了、有没有路跑。首领圈按没去过的算：在这台电脑上学到的半径不进随包的文件。"""
     land = ground(data)
-    shut = no_go.zones(region, land.scale)
+    shut = no_go.zones(region, land.scale, True)
     bosses = [((p.x, p.y), boss_territory.DEFAULT_M / land.scale) for p in region_index(susu.load(), region).points if p.category == "地区首领"]
     told = []
     for id, group, x, high, z, kind in rows:

@@ -492,6 +492,12 @@ class ResumeTests(Running):
         self.index.append(Run(**{**dict(id="a", day=day_of(now), start=now.strftime(TIME), end=now.strftime(TIME), choice="两图都跑", regions=("xysg",),
                                         seg=2, total=3, ended="stopped"), **more}))
 
+    def test_an_old_number_on_the_button_starts_at_the_top(self):
+        """换新线以前停下的，索引说从第 1 段；按钮上还留着老段号的，也从头。"""
+        self.last(seg=1)
+        self.assertEqual("", actions.resume_run(5))
+        self.assertEqual(1, self.used[actions.FIRST])
+
     def test_from_the_part_it_stopped_at(self):
         self.last()
         self.assertEqual("", actions.resume_run(2))
@@ -690,6 +696,75 @@ class LineTests(Running):
         self.assertEqual((actions.EGGS, "弗利斯城邦", True, True, 0),
                          tuple(self.used[key] for key in (actions.SOURCE, actions.MAP, actions.FOLLOW, actions.CLIMB, actions.REFILL)))
         self.assertEqual("去捡蛋", actions.EGGS)
+
+    def test_another_server_never_hits_back(self):
+        """外服捡东西的时候不还手：打架在那边还没做好，先试的那段话里也没有鼠标左键。国服照他自己选的。"""
+        from src.kibo import consent, game_version, servers
+        self.task.config[actions.CLEAR] = True
+        self.enterContext(patch.object(consent, "given", return_value=True))
+        self.enterContext(patch.dict(servers.CAN["ja"], egg=servers.TRY))
+        for lang, hits in ((None, True), ("zh-CN", True), ("ja", False)):
+            with self.subTest(lang=lang), patch.object(game_version, "server", return_value=lang), patch.object(actions, "just_started", return_value=False):
+                self.assertEqual(("", hits, hits), (actions.fetch_eggs("弗利斯城邦"), self.used[actions.CLEAR], actions.fights()))
+                self.task.enabled = self.task.running = False
+                actions.restore_map()
+                self.assertIs(True, self.task.config[actions.CLEAR], "只借这一趟")
+
+    def test_the_open_home_game_is_not_taken_for_the_last_one(self):
+        """上回留着外服，现在开着国服：打群落、捡蛋照国服来，不问「没人试过」，被缠上照样还手。"""
+        from src.kibo import consent, game_version, servers
+        from src.tasks import hunt_hands
+        from src.ui.panels import p_hunt
+        self.task.config[actions.CLEAR] = True
+        self.enterContext(patch.object(consent, "given", lambda *who: who[0] != "new_server"))
+        self.enterContext(patch.object(game_version, "server", return_value="zh-TW"))
+        self.enterContext(patch.object(hunt_hands, "write_order"))
+        self.enterContext(patch.object(actions, "just_started", return_value=False))
+        for proof, home in ((servers.Proof("zh-CN", "", False), True), (None, False)):
+            with self.subTest(proof=proof), patch.multiple("src.kibo.game_launcher", here=lambda: proof, _heard=(float("-inf"), None)):
+                self.assertEqual((home, not home, not home), (actions.fights(), actions.shut("hunt"), bool(actions.newcomer("egg"))))
+                self.assertEqual("" if home else "first", actions.fetch_eggs("弗利斯城邦"))
+                if home:
+                    self.assertIs(True, self.used[actions.CLEAR])
+                    self.task.enabled = self.task.running = False
+                    actions.restore_map()
+                    self.assertEqual("", actions.hunt(kinds=[("500002", True)], region="新芽山谷", hours=1.))
+                    self.task.enabled = self.task.running = False
+                    actions.restore_map()
+        self.assertEqual("", p_hunt.barred("xysg", SimpleNamespace(server="", where="back"), {})[0])
+        self.assertIn("韩服", p_hunt.barred("xysg", SimpleNamespace(server="韩服", where="back"), {})[0])
+
+    def test_where_it_is_not_ready_nothing_starts(self):
+        """这个服还没做好的：首页「再去一趟」、AI 叫的也不开始，不白开一趟游戏。"""
+        from src.kibo import consent, game_version, servers
+        from src.tasks import hunt_hands
+        self.enterContext(patch.object(consent, "given", return_value=True))
+        for lang in servers.MADE:
+            self.enterContext(patch.dict(servers.CAN[lang], egg=servers.SHUT))
+        write = self.enterContext(patch.object(hunt_hands, "write_order"))
+        for lang, name in (("ja", "日服"), ("zh-TW", "繁中服")):
+            with self.subTest(lang=lang), patch.object(game_version, "server", return_value=lang):
+                self.assertEqual("abroad", actions.fetch_eggs("弗利斯城邦"))
+                with self.assertRaisesRegex(ValueError, f"{name}现在还不能反复打奇波"):
+                    actions.hunt(kinds=[("500002", True)], region="新芽山谷", hours=1.)
+        write.assert_not_called()
+        self.start_task.assert_not_called()
+
+    def test_the_first_hunt_on_another_server_needs_a_yes(self):
+        """AI 叫的、「再打一次」都从这里过：国服点过头不算，那个服还没人试过要另外点。"""
+        from src.kibo import consent, game_version, servers
+        from src.tasks import hunt_hands
+        given = {actions.HUNTING}
+        self.enterContext(patch.object(game_version, "server", return_value="ja"))
+        self.enterContext(patch.dict(servers.CAN["ja"], hunt=servers.TRY))
+        self.enterContext(patch.object(consent, "given", lambda *who: who in given))
+        write = self.enterContext(patch.object(hunt_hands, "write_order"))
+        order = dict(kinds=[("500002", True)], region="新芽山谷", hours=1.)
+        self.assertEqual("first", actions.hunt(**order))
+        write.assert_not_called()
+        self.start_task.assert_not_called()
+        given.add(("new_server", "ja:hunt"))
+        self.assertEqual("", actions.hunt(**order))
 
     def test_the_big_button_can_go_on_picking(self):
         """停下来以后首页那颗「接着捡剩下的」走的是同一条路。"""

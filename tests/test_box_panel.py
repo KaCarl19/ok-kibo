@@ -14,7 +14,7 @@ import unittest
 from unittest.mock import patch
 
 from tests import _floating_env as env
-from tests.test_petbox_kit import GRID, NOW, PLAIN, raw, sight
+from tests.test_petbox_kit import GRID, NOW, PLAIN, library, raw, ready, sight
 
 load_tests = env.own_process(__name__)
 RISK = "我已了解键鼠模拟的封号风险"
@@ -25,6 +25,7 @@ def facts_in(folder, extra=(), icons=True):
     place = Path(folder) / "90000001"
     place.mkdir(parents=True, exist_ok=True)
     (place / "petbox.json").write_text(json.dumps(raw(extra), ensure_ascii=False), "utf-8")
+    library(place, extra)
     if icons:
         (place / "petbox_icons.npz").write_bytes(b"x")
     return Path(folder)
@@ -55,6 +56,7 @@ class Data(unittest.TestCase):
         self.p, self.data, self.rules, self.store = p_box, data, rules, store
         self.folder = Path(self.enterContext(TemporaryDirectory()))
         self.root, self.path = facts_in(self.folder / "packs"), self.folder / "petbox" / "petbox.sqlite"
+        self.first = self.enterContext(patch("src.kibo.petbox.plan.home_first", return_value=rules.Needs(first="")))          # 家园当作已经换好了，没换好的另有测试
 
     def keep(self, *sights, total=None, at=NOW, boxes=()):
         """当作软件看过一遍。boxes 是空着的几间。"""
@@ -95,7 +97,7 @@ class Warehouse(Data):
         self.assertEqual(("石一", "10 级，评分 E，第1档"), (rows["第 3 间第 6 格"].name, rows["第 3 间第 6 格"].about))
         self.assertEqual(["闪光", ""], [rows[f"第 3 间第 {n} 格"].special for n in (5, 4)])
         self.assertIn("上了锁", rows["第 3 间第 4 格"].why)
-        self.assertEqual(("自己起的名字", "潜能", "因子"), rows["第 3 间第 9 格"].dim, "爱好、工分这几样不拦着放，不算在里面")
+        self.assertEqual(("自己起的名字", "六维", "因子"), rows["第 3 间第 9 格"].dim, "爱好、工分这几样不拦着放，不算在里面")
         self.assertTrue(all(one.why for one in box.rows), "每一只都要说得出为什么")
 
     def test_says_room_the_same_way_everywhere(self):
@@ -203,7 +205,7 @@ class Warehouse(Data):
     def test_what_nobody_can_see_yet(self):
         """有几样一只都没看清过，「可以放生」就一直是 0 只，要说得出是哪几样。"""
         self.keep(sight(1, 1, only=GRID), sight(1, 2, only=(*GRID, "factors")))
-        self.assertEqual(("自己起的名字", "潜能"), self.look().blind)
+        self.assertEqual(("自己起的名字", "六维"), self.look().blind)
 
     def test_what_was_not_looked_at_goes_with_it(self):
         """爱好、工分这几样没看过也能放：单子开头、那一只身上都要写着。"""
@@ -227,12 +229,29 @@ class Warehouse(Data):
     def test_sheets(self):
         self.keep(*(sight(1, n) for n in range(1, 26)), sight(2, 1, grade=8, species=21), total=26)
         box = self.look(("save_settings", (self.OFF | {"good": {"on": True, "grade": 7, "aptitude": 0, "factors": 0}},)))
-        self.assertEqual((20, 5, 0), (len(box.sheets["release"]), box.left, box.today), "一天最多 20 只")
+        self.assertEqual((12, 13, 0), (len(box.sheets["release"]), box.left, box.today), "一张最多 12 只")
         self.assertEqual(["第 2 间第 1 格"], [one.place for one in box.rows if one.pet in box.sheets["lock"]], "好的、没上锁的，劝他锁上")
         self.keep(*(sight(1, n) for n in range(1, 26)), total=30)
         box = self.look()
         self.assertEqual((), box.sheets["release"])
         self.assertIn("30", box.note)
+
+    def test_the_home_comes_first(self):
+        """家园还没换好，放生的单子就是空的，说得出为什么。家园看旁边那个文件夹里的那一份。"""
+        self.keep(sight(1, 1), sight(1, 2))
+        self.first.return_value = self.rules.Needs(first="家园还有 2 只换上去更好")
+        box = self.look(("save_settings", (self.OFF,)))
+        self.assertEqual(((), "家园还有 2 只换上去更好"), (box.sheets["release"], box.note))
+        asked = lambda: (self.first.call_args.args[0], *self.first.call_args.args[2:])
+        self.assertEqual((None, self.root, NOW + 60), asked())
+        home = self.folder / "home" / "now.json"
+        home.parent.mkdir()
+        home.write_text(json.dumps({"at": "2026-12-20 20:00:00", "home": {"level": 1}, "missing": []}), "utf-8")
+        self.look()
+        self.assertEqual(({"level": 1, "at": "2026-12-20 20:00:00", "missing": [], "crew": None, "hole": ""}, self.root, NOW + 60), asked())
+        home.write_text("写坏了", "utf-8")
+        self.look()
+        self.assertEqual((None, self.root, NOW + 60), asked())
 
     def test_done_by_hand_counts_for_the_day(self):
         """照单子自己放掉的也算今天的。还在仓库里的不算，单子不会一边勾一边变短。"""
@@ -244,7 +263,7 @@ class Warehouse(Data):
         gone = {one.spot for one in first.rows if one.pet in ticked}
         self.keep(*(sight(1, n) for n in range(1, 26) if (1, n) not in gone), at=NOW + 600)
         after = self.look(ticked=ticked, now=NOW + 660)
-        self.assertEqual((6, 14), (after.today, len(after.sheets["release"])))
+        self.assertEqual((6, 12, 7), (after.today, len(after.sheets["release"]), after.left))
         self.assertEqual(0, self.look(ticked=ticked, now=NOW + 86400).today, "过了凌晨 4 点重新算")
 
     def test_lost_ones(self):
@@ -318,6 +337,19 @@ def seen_home(**change):
     return {"level": 3, "workers": 2, "techs": [], "wild": [], "pets": HUB + AWAY,
             "buildings": [{"id": "砍树点（第 1 座）", "name": 2, "pets": "中枢第 1 只"}, {"id": "水晶台（第 2 座）", "name": 3, "pets": "中枢第 2 只"},
                           {"id": "木工房（第 3 座）", "name": 1, "pets": None}]} | change
+
+
+def seen_hub(path, new=(70, 60)):
+    """两座要砍树的，中枢里两只都不行，名单上有好的。存成看过的一份。"""
+    from dataclasses import asdict
+    from src.kibo.home import crew
+    from src.kibo.records import BEIJING
+    one = lambda n, score, busy="": crew.Kibo(1, "毛团", False, ((3, score, ""),), f"{'中枢' if busy else '筛「砍树」以后'}第 {n} 只", busy)
+    at = datetime.fromtimestamp(time.time() - 60, BEIJING)
+    saved = crew.Saved(f"{at:%Y-%m-%d %H:%M:%S}", 2, 2, [[2, "采集", True]] * 2, hub=[one(1, 10, crew.IN_HUB), one(2, 20, crew.IN_HUB)],
+                       lists={3: [one(n, score) for n, score in enumerate(new, 1)]}, notes=["浇花：名单没看清。"])
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(json.dumps(asdict(saved), ensure_ascii=False), "utf-8")
 
 
 class Homework(unittest.TestCase):
@@ -546,6 +578,7 @@ class Board(unittest.TestCase):
         consent.reload()
         self.addCleanup(consent.reload)
         self.root = home_in(facts_in(folder / "packs"))
+        self.enterContext(patch("src.kibo.petbox.plan.home_first", return_value=ready()))
         self.box, self.home = folder / "petbox" / "petbox.sqlite", folder / "home" / "now.json"
         self.task, self.route = Task(), env.make_task("KiboRouteTask", "自动跑图")
         tasks = {"AIControlTask": self.task, "KiboRouteTask": self.route}
@@ -970,7 +1003,7 @@ class Boxes(Board):
         self.settings(self.LOOSE)
         panel = self.open()
         self.tap(panel.tiles["release"])
-        self.says("自己起的名字、潜能、因子，这 3 样一只都还没看清过，所以现在是 0 只")
+        self.says("自己起的名字、六维、因子，这 3 样一只都还没看清过，所以现在是 0 只")
         self.silent("要去家园看一遍")                      # GRID 里有「在做什么」，知道谁在忙
         self.tap(panel.tiles["check"])
         self.tap(panel.open_all)
@@ -1052,7 +1085,7 @@ class Boxes(Board):
         view.clicked.emit(view.rows.index(row, 0))
         self.beat()
         self.assertGreater(view.visualRect(view.rows.index(row, 0)).height(), low + 20)
-        self.assertIn("没看清：自己起的名字、潜能", view.rows.said(view.rows.rows[row]))
+        self.assertIn("没看清：自己起的名字、六维", view.rows.said(view.rows.rows[row]))
         view.clicked.emit(view.rows.index(row, 0))
         self.beat()
         self.assertEqual(low, view.visualRect(view.rows.index(row, 0)).height(), "再点一下收起来")
@@ -1140,12 +1173,12 @@ class Boxes(Board):
         for row in (0, 1):
             panel.list.clicked.emit(panel.list.rows.index(row, 0))
         self.beat()
-        self.says("还剩 18 只。今天还能放 18 只，上限 20 只。")
+        self.says("还剩 10 只。今天还能放 18 只，上限 20 只。")
         self.keep(*(sight(1, slot) for slot in range(2, 24)), at=time.time() + 1)      # 第 1 格的放掉了，第 2 格的其实还在
         self.beat()
         self.beat()
         self.assertEqual(1, len(panel.ticks["release"]))
-        self.says("还剩 19 只。今天还能放 19 只，上限 20 只。")
+        self.says("还剩 12 只。今天还能放 19 只，上限 20 只。")
 
     def test_find_and_sort(self):
         self.some()
@@ -1223,8 +1256,8 @@ class Boxes(Board):
         self.settings(self.LOOSE)
         panel = self.open()
         self.tap(panel.tiles["release"])
-        self.assertEqual("照着自己放生（20 只）", panel.release.text())
-        self.says("今天先放 20 只，另外 3 只过了凌晨 4 点再放。")
+        self.assertEqual("照着自己放生（12 只）", panel.release.text())
+        self.says("这张单子先放 12 只。放完看一遍仓库，今天还能再放 8 只。3 只今天放不下了，过了凌晨 4 点再放。")
         self.silent("只数不全")                                # 总数对得上，别的几间就是空的
         self.fits("放不完")
         self.keep(*many, total=30)
@@ -1234,6 +1267,15 @@ class Boxes(Board):
         self.says("现在还出不了放生的单子：数量对不上：游戏里显示 30 只")
         self.fits("对不上")
 
+    def test_the_second_sheet_of_the_day(self):
+        """今天放过 12 只了，还剩 13 只能放：单子只有 8 只，剩下的要等明天，不能叫他白看一遍仓库。"""
+        self.keep(*(sight(1, slot) for slot in range(1, 14)))
+        self.settings(self.LOOSE)
+        with closing(self.store.Store(self.box, self.data.load(self.root))) as book:
+            self.assertTrue(book.book("上一张", "", range(101, 113), 20))
+        self.tap(self.open().tiles["release"])
+        self.says("这张单子先放 8 只。5 只今天放不下了，过了凌晨 4 点再放。")
+
     def test_follow_the_list_by_hand(self):
         """照着自己放：上限写在上面，一只一只勾，关了再开还在；勾过的不会让单子变短。"""
         self.keep(*(sight(1, n) for n in range(1, 24)))
@@ -1242,17 +1284,17 @@ class Boxes(Board):
         self.tap(panel.release)
         self.says("今天还能放 20 只，上限 20 只。")
         self.says("放生以后找不回来")
-        self.assertEqual(20, len(self.shown()))
+        self.assertEqual(12, len(self.shown()))
         self.assertFalse(any(tile.isVisible() for tile in panel.tiles.values()), "放在游戏旁边看的时候，只留单子")
         panel.list.clicked.emit(panel.list.rows.index(3, 0))
         self.beat()
-        self.says("还剩 19 只")
+        self.says("还剩 11 只")
         self.says("今天还能放 19 只，上限 20 只。")
         panel.hide()
         again = self.open()
         self.tap(again.release)
-        self.says("还剩 19 只")
-        self.assertEqual(20, len(self.shown()))
+        self.says("还剩 11 只")
+        self.assertEqual(12, len(self.shown()))
         self.tap(again.shut)
         self.assertEqual("", again.view)
 
@@ -2489,6 +2531,264 @@ class Sending(Board):
         self.assertTrue(panel.shut.isVisible())
 
 
+class InTheHub(Board):
+    """家园分工，现在用的那一块：只换家园中枢里的，一条一条写着撤谁、换谁、为什么。"""
+    PANEL, SIZE = "CrewPanel", (420, 560)
+
+    def setUp(self):
+        from src.kibo.petbox import plan
+        self.home_first = plan.home_first              # super() 里把它换成「换好了」，这里留一份真的
+        super().setUp()
+        from src.kibo import consent
+        from src.kibo.home import crew, dispatch
+        self.crew, self.dispatch, self.home = crew, dispatch, self.home.with_name("crew.json")
+        self.see()
+        consent.agree(*self.actions.SENDING)
+
+    def see(self, new=(70, 60)):
+        seen_hub(self.home, new)
+
+    def shown(self):
+        return [(one.on, one.title) for one in self.panel.list.rows.rows]
+
+    def test_the_files_are_its_own(self):
+        from src.kibo.channel import work
+        from src.ui.panels import registry
+        self.assertEqual(work.CREW_FILE, self.p.CrewPanel.PATH)
+        self.assertEqual(self.crew.MOVES, self.p.CrewPanel.PATH.with_name(self.crew.MOVES.name))
+        self.assertIn(self.p.CrewPanel, [getattr(spec, "make", None) for part in registry.BOX for spec in (part if isinstance(part, (tuple, list)) else (part,))])
+        self.assertEqual((("whole",), ("ticket",)), (work.KINDS["home_crew"].options, work.KINDS["home_swap"].options))
+
+    def test_the_list_says_why_and_can_be_crossed_out(self):
+        panel = self.open()
+        self.assertEqual([(True, "砍树：撤下毛团，换上毛团")] * 2, self.shown())
+        self.assertIn("换上的 70 分，没有天赋；撤下的 10 分", panel.list.rows.rows[0].lines[0][0])
+        self.fits("平时")
+        panel.list.pressed_row.emit(panel.list.rows.rows[0])
+        self.beat()
+        self.assertEqual([True, False], sorted((on for on, _title in self.shown()), reverse=True))
+        self.assertEqual(1, len(panel.data.ways["small"].card.moves))
+        self.tap(panel.tick_all)
+        self.assertEqual([(True, "砍树：撤下毛团，换上毛团")] * 2, self.shown())
+        self.see(new=())
+        self.beat()
+        self.says("不用换")
+
+    def test_crossing_out_the_one_that_took_its_place(self):
+        """名单上只有一只好的：勾掉撤第一只，变成撤第二只；再勾掉，两条都还在，都能勾回来。"""
+        self.see(new=(70,))
+        panel = self.open()
+        first, = panel.list.rows.rows
+        panel.list.pressed_row.emit(first)
+        self.beat()
+        second = next(one for one in panel.list.rows.rows if one.on)
+        self.assertNotEqual(first.id, second.id)
+        panel.list.pressed_row.emit(second)
+        self.beat()
+        self.assertEqual({(first.id, False), (second.id, False)}, {(one.id, one.on) for one in panel.list.rows.rows})
+        panel.list.pressed_row.emit(next(one for one in panel.list.rows.rows if one.id == second.id))
+        self.beat()
+        self.assertEqual({(first.id, False), (second.id, True)}, {(one.id, one.on) for one in panel.list.rows.rows})
+
+    def pets(self, pin=False):
+        """仓库里一只闲着的，和要换上去的是同一种。"""
+        self.keep(sight(1, 1, species=1))
+        with closing(self.store.Store(self.box, self.data.load(self.root))) as book:
+            book.lend("duty", {(1, 1): ("idle", .95)}, time.time() - 30)
+            if pin:
+                book.pin(book.pets()[0].id)
+
+    def duty(self):
+        with closing(self.store.Store(self.box, self.data.load(self.root))) as book:
+            return book.pets()[0].known("duty")
+
+    def test_by_hand_they_are_no_longer_idle(self):
+        """照着自己换的，软件看不到换没换：单子一摊开，仓库里就不再记着那一种闲着，不然刚换上去的会进放生的单子。"""
+        self.pets()
+        panel = self.open()
+        self.assertEqual("idle", self.duty())
+        self.tap(panel.hand)
+        self.wait(lambda: not panel.beside.busy)
+        self.assertIsNone(self.duty())
+        self.silent("没能在仓库的清单里记下")
+
+    def test_marked_after_the_look(self):
+        """看完家园以后才标「别动」的，也不撤、不换上。"""
+        self.pets(pin=True)
+        panel = self.open()
+        self.assertEqual(0, panel.data.ways["small"].count)
+        self.assertIn("别动", "".join(panel.data.missing))
+
+    def test_release_waits_for_exactly_what_this_page_asks(self):
+        """这一页劝换谁，放生的单子就等换了谁，话也一样；这一页说不用换、标了「别动」的，放生就不拦。空着一个位置的先补上。"""
+        def first():
+            with closing(self.store.Store(self.box, self.data.load(self.root))) as book, patch("src.kibo.petbox.plan.home_first", self.home_first):
+                return self.p._home_first(self.box, self.root, book.snapshot(), time.time()).first
+        self.home.with_name("now.json").write_text(json.dumps({"at": json.loads(self.home.read_text("utf-8"))["at"], "missing": [], "home": {
+            "level": 1, "buildings": [], "pets": [{"id": "第 1 间小屋第 1 行第 1 只", "species": 1, "labors": {"3": 70}}]}}, ensure_ascii=False), "utf-8")
+        self.pets()
+        moves = self.p.line_up(self.home, self.root).ways["small"].card.moves
+        self.assertEqual(2, len(moves))
+        said = first()
+        self.assertIn("家园还有 2 只换上去更好", said)
+        for move in moves:
+            self.assertIn(move.building, said)
+        book = self.dispatch.Book(self.p.line_up(self.home, self.root).ways["small"].card, self.home.with_name(self.crew.MOVES.name))
+        book.mark(0, self.dispatch.HOT, "撤下了毛团，毛团还没补上，中枢里少一只")
+        self.assertEqual(self.p.line_up(self.home, self.root).hole.rstrip("。"), first())
+        self.home.with_name(self.crew.MOVES.name).unlink()
+        self.see(new=())
+        self.assertEqual((0, ""), (self.p.line_up(self.home, self.root).ways["small"].count, first()))
+        self.see()
+        with closing(self.store.Store(self.box, self.data.load(self.root))) as box:
+            box.pin(box.pets()[0].id)
+        self.assertEqual((0, ""), (self.p.line_up(self.home, self.root).ways["small"].count, first()))
+        self.home.write_text("{坏的", "utf-8")
+        self.assertIn("还不知道家园中枢里该换谁", first())
+
+    def test_marking_one_changes_the_list_at_once(self):
+        """在仓库里标了「别动」，这一页自己重排，不用再看一遍家园；摊着的单子换了，勾过的重来。只是记了别的，勾着的不动。"""
+        self.pets()
+        panel = self.open()
+        self.tap(panel.hand)
+        self.wait(lambda: not panel.beside.busy)
+        self.beat()
+        panel.list.pressed_row.emit(panel.list.rows.rows[0])
+        self.wait(lambda: not panel.beside.busy)
+        self.beat()
+        self.beat()
+        self.assertEqual((1, 4), (len(panel.done), len(self.shown())))
+        with closing(self.store.Store(self.box, self.data.load(self.root))) as book:
+            book.pin(book.pets()[0].id)
+        self.beat()
+        self.assertEqual((0, set()), (panel.data.ways["small"].count, panel.done))
+        near, stamp = panel.near, panel.stamp
+        self.beat()
+        self.assertEqual((near, stamp), (panel._near(), panel.stamp), "看一眼不能动清单的时间，不然会一直重读")
+
+    def test_the_empty_place_is_said_up_front(self):
+        """上一回撤了一只就断了：不用点进去，一打开就写着空着谁的位置，没有要换的时候也写。"""
+        from src.kibo.home import crew
+        book = self.dispatch.Book(self.p.line_up(self.home, self.root).ways["small"].card, self.home.with_name(crew.MOVES.name))
+        book.mark(0, self.dispatch.HOT, "撤下了毛团，毛团还没补上，中枢里少一只")
+        self.see(new=())
+        panel = self.open()
+        self.says("右上角不到 2 只的话，在左边点一下毛团")
+        self.fits("空着一个")
+
+    def test_by_hand(self):
+        panel = self.open()
+        self.tap(panel.hand)
+        self.assertEqual(4, len(self.shown()))
+        self.says("奇波管理")
+        self.assertEqual(["撤下 毛团", "换上 毛团"], [title for _on, title in self.shown()][:2])
+        self.fits("照着自己摆")
+        self.assertTrue(self.home.with_name("crew_hand.json").exists())
+
+    def test_looking_can_take_the_boxes_along(self):
+        panel = self.open()
+        self.tap(panel.again)
+        self.says("把 20 间小屋和每座建筑也翻一遍")
+        short = panel.minutes()
+        panel.whole.setChecked(True)
+        self.assertGreater(panel.minutes(), short)
+        self.tap(panel.go)
+        self.assertEqual([("home_crew", {"whole": True})], self.task.asked)
+
+    def test_stays_out_of_sight_until_tried(self):
+        self.p.SEND_ON = False
+        self.assertFalse(self.open().trial.isVisible())
+
+    def test_sent_and_told(self):
+        panel = self.open()
+        self.tap(panel.trial)
+        self.says("软件换 2 处")
+        self.fits("单子")
+        self.tap(panel.send)
+        (name, options), = self.task.asked
+        self.assertEqual("home_swap", name)
+        card = self.dispatch.redeem(options["ticket"])
+        self.assertEqual(2, len(card.moves))
+        book = self.dispatch.Book(card, self.home.with_name(self.crew.MOVES.name))
+        for i, (state, why) in enumerate(((self.dispatch.DONE, ""), (self.dispatch.KEPT, "多半它正在干活，游戏不让撤"))):
+            book.mark(i, self.dispatch.HOT)
+            book.mark(i, state, why)
+        self.task.done(rows=book.rows)
+        self.beat()
+        self.says("已经换好 1 只")
+        self.assertEqual(["换好了", "没换：多半它正在干活，游戏不让撤"], [one.lines[-1][0] for one in panel.list.rows.rows])
+        self.fits("做完")
+        self.tap(panel.undo)
+        self.assertEqual(1, len(panel.list.rows.rows))
+
+    def test_the_first_time_says_what_it_does(self):
+        from src.kibo import consent
+        consent.withdraw(*self.actions.SENDING)
+        panel = self.open()
+        self.tap(panel.trial)
+        self.tap(panel.send)
+        self.assertEqual(("nod", []), (panel.view, self.task.asked))
+        self.says("补不上就把撤下来的放回去")
+        self.says("会空出一个位置")
+        self.fits("第一次")
+
+
+class ReleaseHearsTheHome(Board):
+    """放生拦不拦照家园那边的说法：家园那几份变了，「整理仓库」自己换成新话，不等仓库再变一次。"""
+    PANEL, SIZE = "BoxesPanel", (620, 700)
+
+    def setUp(self):
+        from src.kibo.petbox import plan
+        real = plan.home_first
+        super().setUp()
+        self.enterContext(patch("src.kibo.petbox.plan.home_first", real))
+
+    def test_the_files_it_listens_to(self):
+        from src.kibo.channel import work
+        from src.kibo.home import crew
+        at = lambda kind: [kind.PATH.parents[1] / name for name in kind.NEAR]
+        self.assertEqual([work.HOME_FILE, work.CREW_FILE, work.CREW_FILE.with_name(crew.MOVES.name)], at(self.p.BoxesPanel))
+        self.assertEqual([self.store.PATH], at(self.p.CrewPanel))
+
+    def test_the_hub_comes_in_after_the_boxes(self):
+        self.live({"level": 1, "buildings": [], "pets": [{"id": "第 1 间小屋第 1 行第 1 只", "species": 1, "labors": {"3": 60}}]})
+        self.keep(sight(1, 1, species=1))
+        panel, crew = self.open(), self.home.with_name("crew.json")
+        self.assertIn("还不知道家园中枢里该换谁", panel.data.note)
+        seen_hub(crew)
+        saved = json.loads(crew.read_text("utf-8")) | {"at": json.loads(self.home.read_text("utf-8"))["at"]}
+        crew.write_text(json.dumps(saved), "utf-8")
+        self.beat()
+        self.assertIn("家园还有 2 只换上去更好", panel.data.note)
+        crew.write_text(json.dumps(saved | {"lists": {"3": []}}), "utf-8")
+        self.beat()
+        self.assertEqual("", panel.data.note)
+        with patch.object(panel, "load") as load:
+            self.beat()
+        load.assert_not_called()
+        self.home.unlink()
+        self.beat()
+        self.assertIn("还没看过家园", panel.data.note)
+
+
+class AskingHub(Asking):
+    PANEL, SIZE, ERRAND = "CrewPanel", (360, 240), "home_crew"
+
+    def setUp(self):
+        super().setUp()
+        self.home = self.home.with_name("crew.json")
+
+    def arrive(self):
+        InTheHub.see(self)
+
+    def test_smallest(self):
+        self.arrive()
+        panel = self.open()
+        self.fits("最窄")
+        self.tap(panel.trial if panel.trial.isVisible() else panel.hand)
+        self.fits("最窄的单子")
+
+
 class Alive(Board):
     """换主题、关掉、算到一半没了，都不能崩。"""
 
@@ -2569,7 +2869,8 @@ class InTheShell(env.Case):
             book.take({n: [sight(n, slot) for slot in range(1, 31)] for n in range(1, 11)}, 300, time.time() - 60)
         self.home.parent.mkdir()
         self.home.write_text(json.dumps({"at": "2026-12-20 20:00:00", "home": seen_home(), "missing": []}, ensure_ascii=False), "utf-8")
-        for kind, path in ((p_box.BoxesPanel, box), (p_box.HomeworkPanel, self.home)):
+        seen_hub(self.home.with_name("crew.json"))
+        for kind, path in ((p_box.BoxesPanel, box), (p_box.HomeworkPanel, self.home), (p_box.CrewPanel, self.home.with_name("crew.json"))):
             self.enterContext(patch.multiple(kind, PATH=path, ROOT=root))
         panels, page = row()
         self.enterContext(patch.dict(registry.PANELS, {one.id: one for one in panels}))

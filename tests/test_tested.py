@@ -7,7 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
-from src.kibo import game_locale, game_settings as gs, pc_look, tested as td
+from src.kibo import game_settings as gs, pc_look, servers, tested as td
 from src.kibo.plain_words import classify, pc_kind, plain
 from tests import test_game_settings as sheets          # 整个装进来：只拿那一组的话，它的测试会在这里再跑一遍
 from tests.test_game_settings import owner, stock
@@ -114,7 +114,7 @@ class ListTests(unittest.TestCase):
         self.assertIs(td.JOBS, gs.JOBS)
         self.assertIs(td.JAPANESE, gs.JAPANESE)
         self.assertNotIn(td.CATCH, td.JOBS)
-        self.assertEqual(game_locale.SERVERS, {lang: name for lang, name in td.SERVERS.items() if lang != "zh-CN"})
+        self.assertEqual({lang: servers.NAMES[lang] for lang in servers.MADE}, {lang: name for lang, name in td.SERVERS.items() if lang != "zh-CN"})
 
     def test_it_does_not_pull_in_anything_that_looks_at_pictures(self):
         """首页每一拍都要用它，不能为它把看图、认字、Qt 都装进来。"""
@@ -452,12 +452,28 @@ class SayTests(unittest.TestCase):
         self.assertEqual({want for name, want in td.JAPANESE.items() if name in ("空中骑乘快捷操作", "小地图锁定模式", "柔和镜头")}, {row[:3] for row in japan})
         self.assertEqual([("控制", "空中骑乘快捷操作", "长按跳跃"), ("其他", "小地图锁定模式", "锁定方向"), ("控制", "柔和镜头", "0")], [row[:3] for row in home])
         self.assertEqual(home, td.sheet(None))
-        self.assertEqual(home, td.sheet("zh-TW"))
+        self.assertEqual([("控制", "空中騎乘快捷操作", "長按跳躍"), ("其他", "小地圖鎖定模式", "鎖定方向"), ("控制", "柔和鏡頭", "0")], [row[:3] for row in td.sheet("zh-TW")])
+        self.assertEqual({tuple(book) for book in td.LOCAL.values()}, {tuple(td.JAPANESE)}, "两个服写的是同样几项")
         self.assertTrue(all(row[3].endswith("。") for row in japan))
         for row in japan:
             self.assertIn(row[1], td.stop_sheet("ja"))
         self.assertIn("日服", td.stop_sheet("ja"))
         self.assertNotIn("认出", td.stop_sheet(None))
+
+
+class AbroadTests(unittest.TestCase):
+    def test_each_server_reads_in_its_own_words(self):
+        """两个服开跑前说的都是它自己的写法。"""
+        for lang, name in (("ja", "飛行騎乗ショートカット操作"), ("zh-TW", "空中騎乘快捷操作")):
+            short, whole = gs.abroad(lang)
+            self.assertIn(name, short)
+            self.assertNotIn("空中骑乘快捷操作", short + whole)
+        self.assertEqual(("", ""), gs.abroad("zh-CN"))
+
+    def test_which_keys_a_job_presses(self):
+        self.assertEqual("W、S、A、D、F、空格、Z、T、Ctrl、Esc、M", gs.keys_of(td.EGGS))
+        self.assertTrue(gs.keys_of(td.HUNT).endswith("1、2、3"))
+        self.assertIn("鼠标左键", gs.keys_of(td.HUNT))
 
 
 class NotesTests(unittest.TestCase):

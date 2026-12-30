@@ -254,6 +254,20 @@ class LandedTakeoffTest(unittest.TestCase):
                 task._mount_failed.assert_not_called()
                 self.assertNotIn("_step_aside", vars(task))
 
+    def test_lets_go_early_when_no_mount_comes_out(self):
+        """空格还按着，到 .65 秒右下还写着步行的那几行：这里召不出来，不按满就松手、挪开再召（12-29 实机，一回白等六秒）。只看到一眼的、没处可挪的不提前松。"""
+        press = lambda key, seconds, meanwhile=None: (meanwhile and meanwhile(), seconds)[1]
+        for first, moved in (("步行 步行", True), ("步行 空中", False), ("空中", False)):
+            hints, step = iter(first.split()), Mock(return_value=True)
+            with self.subTest(first=first):
+                task, done = self.spring(_face_first=True, _step_aside=step, _wheel_hud=Mock(side_effect=lambda: next(hints, "空中")), _tap=Mock(side_effect=press))
+                self.assertTrue(done)
+                self.assertEqual(["w", "space"] * (2 if moved else 1), [one.args[0] for one in task._tap.call_args_list])
+                self.assertEqual(int(moved), step.call_count)
+        step = Mock(return_value=False)
+        task, done = self.spring(_face_first=True, _step_aside=step, _wheel_hud=Mock(return_value="步行"), _tap=Mock(side_effect=press))
+        task._mount_failed.assert_called_once()
+
     def test_waits_as_before_when_there_is_nowhere_to_step(self):
         """挪不开的、没给办法的（跑图、捡蛋）、提示不是步行的（坐骑正在出来）：照旧等，不多召一回。"""
         for hint, more in (("步行", dict(_step_aside=Mock(return_value=False))), ("步行", {}), (None, dict(_step_aside=Mock(return_value=True))), ("空中", dict(_step_aside=Mock(return_value=True)))):

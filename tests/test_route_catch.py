@@ -15,7 +15,7 @@ import numpy as np
 
 import tests.test_hunt_hands as port_tests           # 只借里面的假世界；测试类直接引进来会再跑一遍
 from ok.task.exceptions import CaptureException, TaskDisabledException
-from src.kibo import capture_plan, catch_cards, catch_skips, game_settings, hunt_loop, hunt_plan, run_index
+from src.kibo import capture_plan, catch_cards, catch_skips, game_settings, hunt_loop, hunt_plan, run_index, snap
 from src.kibo.capture_cards import KINDS as CARDS
 from src.kibo.catch_cards import Picks
 from src.kibo.catch_skips import Row, Skips
@@ -23,6 +23,7 @@ from src.kibo.channel.work import Halted, SignedOut
 from src.kibo.game_launcher import LaunchPaused
 from src.kibo.kibo_marks import KiboMarks, outcome
 from src.kibo.records import BEIJING
+from src.kibo.route import MotionDirection
 from src.kibo.run_summary import BackfillEnd
 from src.kibo.species_index import SPECIES
 from src.tasks import KiboRouteTask as module
@@ -44,6 +45,13 @@ NOON = datetime(2030, 1, 1, 12, tzinfo=BEIJING).timestamp()
 ALL = frozenset(catch_skips.KINDS)
 
 
+class Ends(list):
+    """一回一个结果，到用的时候才现算：要照那时候人在哪来编。"""
+
+    def pop(self, index=0):
+        return super().pop(index)()
+
+
 class World(port_tests.World):
     """群落循环测试里的那片平地，再加上记「怎么样了」的那本账。"""
 
@@ -62,7 +70,36 @@ class World(port_tests.World):
         for mate, first in self.joined.items():             # 并成一条的，跟着还看得到的那只走
             if (row := rows.pop(mate, None)) and row["last"] > rows.get(first, row)["last"]:
                 rows[first].update({key: row[key] for key in ("x", "y", "last", "snap")})
-        return list(rows.values())
+        return [{**row, "x": row["x"] + snap.ICON_PX[0], "y": row["y"] + snap.ICON_PX[1]} for row in rows.values()]          # 认图标的总是偏这么多，标记里存的是没扣过的
+
+
+class Wings(port_tests.Wings):
+    """朝向照真的算：飞行那边只知道自己转过的、飞出来的航迹。别人转了镜头（瞄准的快手），它不知道，照旧按前进就走错。镜头低着头往前是往下扎。"""
+
+    def __init__(self, world):
+        super().__init__(world)
+        self.low, self.levels, self.path = False, 0, []         # 镜头低着头没有；放平过几回；挪的时候一路上在哪
+        world.nav.direction = MotionDirection()
+
+    def yaw(self):
+        known = self.world.nav.direction.yaw
+        return self.world.face if known is None else known
+
+    def turn(self, degrees):
+        super().turn(degrees)
+        self.world.nav.direction.turn(degrees)
+
+    def level(self):
+        self.low, self.levels = False, self.levels + 1
+
+    def forward(self, seconds):
+        was = self.world.at
+        super().forward(seconds)
+        if dist(was, self.world.at) >= 1.5:
+            self.world.nav.direction.yaw = self.world.yaw % 360
+        if self.low:
+            self.world.z -= .35 * dist(was, self.world.at)
+        self.path += [(*(a + (b - a) * n / 9. for a, b in zip(was, self.world.at)), self.world.z) for n in range(10)]
 
 
 class Bench(unittest.TestCase):
@@ -79,7 +116,7 @@ class Bench(unittest.TestCase):
                               ("src.tasks.hunt_hands.STATE", self.file), ("src.tasks.route_catch._wall", lambda: self.now),
                               ("src.kibo.catch_skips.load", lambda path=None: self.skips), ("src.kibo.catch_skips.tell", lambda one: f"{one.how}：{one.name}{one.why}"),
                               ("src.kibo.snap.table_for", lambda region, root=None: None), ("src.kibo.hunt_plan.load", lambda region: self.book),
-                              ("src.kibo.susu.load", lambda: NS(points=[])), ("src.kibo.no_go.zones", lambda region, scale: self.zones),
+                              ("src.kibo.susu.load", lambda: NS(points=[])), ("src.kibo.no_go.zones", lambda region, scale, by_land=False: self.zones),
                               ("src.kibo.no_go.walled_off", lambda *a: False), ("src.kibo.boundary.inside", lambda *a: True),
                               ("src.kibo.boss_territory.load", lambda path: {}), ("src.kibo.kibo_marks.KiboMarks.shared", lambda: self.world),
                               ("src.kibo.boss_territory.radius", lambda *a: self.radius), ("src.kibo.goto._grounds", lambda region: [(at, self.radius) for at in self.bosses]),
@@ -88,6 +125,7 @@ class Bench(unittest.TestCase):
                               ("src.tasks.KiboRouteTask.KiboRouteTask._helpers_back", self.helpers),
                               ("src.tasks.capture_hands.for_route", self.for_route)):
             self.enterContext(patch(target, value))
+        self.enterContext(patch.object(route_catch, "WAYS", capture_hands.Ways()))        # 骑着投的在 RideTests；这里别的都看落地那一套
         self.enterContext(patch.dict("apmap.bsm.render.METERS_PER_PIXEL", xysg=World().data.scale))        # 假世界只有两百米宽
         self.enterContext(patch.object(hunt_hands.Record, "picture", lambda record, frame, t: None))       # 假画面是字典，存不成图
 
@@ -103,7 +141,7 @@ class Bench(unittest.TestCase):
         task.catches, task.catching, task.asks, task.steps = (), "", "", []
         task._boss_points = lambda region: self.bosses
         task.config["发现后"] = route_catch.GO
-        self.wings = port_tests.Wings(world)
+        self.wings, task._kibo_stowed = Wings(world), True          # 开头传送落地那一下就看到收好了
         self.hands = NS(quick=lambda: port_tests.Quick(world), look=Mock(return_value=None), picture=Mock(return_value=None), fresh=False, sleep=world.advance, read=lambda part: "", errand=NS(title=""), task=task)
         self.senses = port_tests.Senses(world)
         self.catcher = Catcher(task, world.nav, world.state, self.fly, self.aside, self.purse(**cards), ["xysg"], clock=world.clock,
@@ -118,8 +156,11 @@ class Bench(unittest.TestCase):
         self.assertTrue(self.asides and self.asides[-1] == "出去", "飞之前先把跑图的那些收起来")
         self.task.steps.append(self.task.catching)
         self.legs = point if isinstance(point, list) else [point]
+        if not self.world.mounted:                          # 召坐骑以前看一眼
+            self.task._kibo_stowed = "召出" in self.task._hint_text()
         for leg in self.legs:
             done = self.world.fly(region, leg, label, direct)
+        self.world.nav.direction.yaw, self.wings.low = self.world.yaw % 360, False           # 飞起来以前放平过，飞出来的航迹是准的
         return done
 
     @contextmanager
@@ -130,9 +171,9 @@ class Bench(unittest.TestCase):
         finally:
             self.asides.append("回来")
 
-    def for_route(self, hands, purse, mark, place, region, *, around=(), diary=None, halt=lambda: "", roam=None):
+    def for_route(self, hands, purse, mark, place, region, *, around=(), diary=None, halt=lambda: "", roam=None, facing=None, **more):
         end, one = self.ends.pop(0), min(self.world.specials(), key=lambda one: dist(one.at, place), default=self.special)
-        self.given.append(NS(mark=mark, place=place, region=region, around=list(around), far=dist(self.world.at, one.at), mounted=self.world.mounted, roam=roam, at=self.world.at,
+        self.given.append(NS(mark=mark, place=place, region=region, around=list(around), far=dist(self.world.at, one.at), mounted=self.world.mounted, roam=roam, at=self.world.at, facing=facing, more=more,
                              off=hunt_loop.is_off(self.file, region, place, self.now), catching=self.task.catching, keys=len(self.world.keys)))
         self.assertEqual("", halt())
         diary.row(t=1., press="mode")
@@ -221,7 +262,7 @@ class WholeTests(Bench):
         self.begin()
         return self.run_one(*ends)
 
-    def test_no_new_round_after_seven_minutes(self):
+    def test_no_new_round_after_too_long(self):
         self.begin()
         (one,), _ = self.run_one((lambda: self.world.advance(route_catch.MOST_S), SHOOK_OFF), CAUGHT)
         self.assertEqual(("left", 1), (one.how, len(self.given)))
@@ -323,6 +364,576 @@ class WholeTests(Bench):
             (one,), fine = self.run_one()
         self.assertEqual(("left", [], True), (one.how, self.given, fine))
         self.assertIn("这只先不抓", one.why)
+
+
+class RideTests(Bench):
+    """骑着停在它旁边半空就投（route_catch.WAYS）。"""
+
+    def start(self, ride=True, stowed=True, world=None):
+        self.enterContext(patch.object(route_catch, "WAYS", capture_hands.Ways(ride=ride)))
+        self.begin(world)
+        self.task._kibo_stowed, self.swing = stowed, 137.          # swing：每回瞄的时候快手把镜头转了几度
+        self.legs_by = []                                   # 每回动手之前一共飞过几程
+        self.perched = []                                   # 每回动手的时候：平着离它几米、比它高几米、从它那里看过来在哪边
+        real = self.for_route
+
+        def for_route(hands, purse, mark, place, region, **more):
+            one = min(self.world.specials(), key=lambda one: dist(one.at, self.world.at), default=self.special)
+            self.perched.append((dist(self.world.at, one.at), self.world.z - self.world.data.surface.at(*one.at), RoutePort._side(one.at, self.world.at)))
+            self.legs_by.append(len(self.world.flown))
+            hung = self.world.mounted
+            end = real(hands, purse, mark, place, region, **more)
+            if hung and hasattr(end, "turned"):
+                self.world.yaw, self.wings.low = self.world.yaw + self.swing, True
+                end = replace(end, turned=self.swing)
+            return end
+        self.enterContext(patch.object(capture_hands, "for_route", for_route))
+
+    def rows(self):
+        return [json.loads(line) for line in (self.folder / "catch.jsonl").read_text(encoding="utf-8").splitlines()]
+
+    def test_thrown_from_the_saddle(self):
+        self.start()
+        (one,), _ = self.run_one(CAUGHT)
+        got, = self.given
+        self.assertEqual(("caught", True), (one.how, got.mounted))
+        self.assertTrue(got.more["perch"] and got.more["riding"])
+        self.assertEqual(capture_hands.ROAM_M, got.roam, "一个站位往前最多挪几米，抓的那一段自己数")
+        (flat, up, _), = self.perched
+        self.assertTrue(11. <= flat <= 18. and 2. <= up <= 6.5, self.perched)
+        self.assertLessEqual(math.degrees(math.atan2(up, flat)), 27., "看下去不能太陡")
+        self.assertEqual(capture_hands.Ways(ride=True), got.more["ways"], "只有这一条路用快做法")
+        self.assertTrue(got.off, "动手之前那里已经封上了")
+        self.assertEqual([], self.world.landed, "没落过地")
+        self.assertEqual([], self.world.hands_up, "骑着的不用跑开")
+
+    def test_comes_down_when_it_did_not_work(self):
+        """骑着没投成的换个方向再来一回；还不成才落下去，站着的只来一回：四只都没成要多花十几分钟。"""
+        self.start()
+        (one,), _ = self.run_one(NOT_SEEN, NOT_SEEN, SHOOK_OFF, CAUGHT)
+        self.assertEqual([True, True, False], [got.mounted for got in self.given])
+        self.assertEqual("left", one.how)
+        first, second = (side for _, _, side in self.perched[:2])
+        self.assertGreater(abs((first - second + 180.) % 360. - 180.), 50., "换了个方向")
+        self.assertEqual([1, 1, 2], self.legs_by[:3], "换方向是升高了直接挪过去的，没有另起一程；落地才又飞一程")
+        self.assertTrue(any(way > 0 for way, _ in self.wings.lifts), "先升高再挪")
+
+    def test_told_what_was_tried(self):
+        self.start()
+        (one,), _ = self.run_one(*[replace(NOT_SEEN, why="离它还有 32 米，太远了，没有投。请先走到它二十米以内，再来一次。")] * 3)
+        self.assertEqual("停在半空试了 2 回、落地试了 1 回，都没抓成。离它还有 32 米，太远了，没有投。", one.why)
+
+    def test_a_way_blocked_by_a_wall_is_not_taken(self):
+        """人和它中间隔着墙、坡的方向不去；一处都没有就落地。"""
+        wall = lambda x, z: [(0., 40.)] if x > -44. and x < -41. or abs(z - 12.) < 1. or abs(z) < 1. else []
+        world = World()
+        world.data = replace(world.data, solids=NS(intervals=wall))
+        world.ground = port_tests.ExactGround(world.data, 15., None)
+        self.start(world=world)
+        self.run_one(CAUGHT)
+        self.assertLess(self.world.at[0], -56., "只剩西边那一片看得见它")
+        self.file.unlink()
+        self.given, self.asides = [], []
+        with patch.object(hunt_plan, "perches", return_value=[]):
+            self.start()
+            self.run_one(CAUGHT)
+        self.assertEqual([False], [got.mounted for got in self.given])
+
+    def test_one_place_that_cannot_be_reached_is_changed_for_another(self):
+        self.start()
+        real, tried = self.port._hover, []
+
+        def hover(spot, near=False):
+            tried.append(spot)
+            return "落点前面有东西挡着，过不去" if len(tried) == 1 else real(spot, near)
+        self.port._hover = hover
+        self.run_one(CAUGHT)
+        self.assertEqual((2, [True]), (len(set(tried)), [got.mounted for got in self.given]))
+
+    def test_no_solids_to_ask_uses_the_old_way(self):
+        """看不出中间挡没挡着：停在一块平地上空，远近高低还是那样。"""
+        self.start()
+        with patch.object(hunt_plan, "perches", return_value=None):
+            self.run_one(CAUGHT)
+        (flat, up, _), = self.perched
+        self.assertTrue(9. <= flat <= 19. and 2. <= up <= 6., self.perched)
+
+    def test_height_not_known_well_enough_comes_down(self):
+        self.start()
+        self.world.nav._exact_book = lambda: NS(value=self.world.z, sigma=9.)
+        self.run_one(CAUGHT)
+        self.assertEqual([False], [got.mounted for got in self.given])
+
+    def test_looks_at_our_own_kibo_first(self):
+        """一路骑着来的，没看到过「召出奇波」：找块清静的平地下来看一眼，收好了再骑上去；收不回来的不骑着投，也不站着投。"""
+        self.start(stowed=False)
+        self.run_one(CAUGHT)
+        self.assertEqual([True], [got.mounted for got in self.given])
+        (at, _), = self.world.landed
+        self.assertGreater(min(dist(at, mob.at) for mob in self.world.living() + [self.special]), 35., "离哪一只都远")
+        self.assertTrue(self.task._kibo_stowed)
+        self.file.unlink()
+        self.given, self.asides = [], []
+        self.start(stowed=False)
+        self.task._hint_text.return_value = "开启骑乘轮盘长按T唤回奇波Z"
+        (one,), _ = self.run_one()
+        self.assertEqual(("left", []), (one.how, self.given))
+        self.assertIn("收不回来", one.why)
+        self.assertEqual(1, len(self.world.landed), "在清静的地方就没收回来，不再落到它跟前去")
+
+    def test_paused_for_long_while_hanging(self):
+        """悬着的时候按了暂停、停了很久：继续以后还是骑着再来，先下来再看一眼自己的奇波（他可能召出来过）。"""
+        self.start()
+        (one,), _ = self.run_one((lambda: self.world.advance(900.), Outcome("left", "你按了暂停，已经停手。")), CAUGHT)
+        self.assertEqual(("caught", [True] * 2), (one.how, [got.mounted for got in self.given]))
+        self.assertEqual(1, len(self.world.landed))
+
+    def test_both_ends_are_shut_when_it_walked_away(self):
+        self.start()
+        self.port.seen = lambda mark, since=0., seconds=0.: (-50., 6.)
+        self.port.live = lambda mark: (20., 40.)
+        self.ends = [NOT_SEEN]
+        self.catcher._throw = Mock(side_effect=ValueError("到这里就行"))
+        self.catcher.look(self.world.state())
+        with patch.object(self.catcher, "_unseal"):
+            self.catcher.clear()
+        self.assertTrue(self.off() and self.off((20., 40.)))
+
+    def test_no_quiet_place_leaves_it_alone(self):
+        """不知道自己的奇波收没收好，又没有清静的地方看：不落到它跟前去，那一两秒就够自己的奇波冲上去。四十米的没有，二十五米的也行。"""
+        self.start(stowed=False)
+        with patch.object(route_catch, "QUIET_M", (900., 800.)):
+            (one,), _ = self.run_one()
+        self.assertEqual(("left", [], []), (one.how, self.given, self.world.landed))
+        self.assertIn("清静的平地", one.why)
+        self.asides = []
+        self.start(stowed=False)
+        with patch.object(route_catch, "QUIET_M", (900., 25.)):
+            self.run_one(CAUGHT)
+        self.assertEqual([True], [got.mounted for got in self.given])
+
+    def spoils(self, times, how):
+        """飞去它旁边的头几程，半路上出了什么事。"""
+        real, left = self.port._fly, [how] * times
+
+        def fly(place, label):
+            why = real(place, label)
+            if "特殊" in label and left:
+                left.pop()()
+            return why
+        self.port._fly = fly
+
+    def test_our_kibo_is_asked_about_again_when_we_get_there(self):
+        """飞的半路重新召过坐骑、没看清，或者他切走过：先前看到的不算数了。以前只在起飞前问一次，照样骑着投，自己的奇波在外面会冲上去打它。"""
+        for ride in (True, False):
+            for times, thrown in ((1, 1), (9, 0)):
+                self.file.unlink(missing_ok=True)
+                self.given, self.asides, self.ends = [], [], []
+                self.start(ride=ride)
+                self.spoils(times, lambda: setattr(self.task, "_kibo_stowed", False))
+                with self.subTest(ride=ride, times=times):
+                    (one,), _ = self.run_one(*[CAUGHT] * thrown)
+                    self.assertEqual(([ride] * thrown, "caught" if thrown else "left"), ([got.mounted for got in self.given], one.how), one.why)
+                    quiet = [at for at, _ in self.world.landed if dist(at, self.special.at) > 35.]
+                    self.assertEqual(len(self.world.landed), len(quiet) + (thrown and not ride), "没看清以前，不落到它跟前")
+                    self.assertTrue(quiet)
+
+    def test_a_pause_nobody_saw_on_the_way(self):
+        """按了暂停又马上接着：飞的那一头没看到，可是他可能自己把奇波召出来过。从头再来，先下去看一眼。"""
+        for ride in (True, False):
+            self.file.unlink(missing_ok=True)
+            self.given, self.asides = [], []
+            self.start(ride=ride)
+            self.spoils(1, lambda: setattr(self.task, "_pauses", 1))
+            with self.subTest(ride=ride):
+                (one,), _ = self.run_one(CAUGHT)
+                self.assertEqual(("caught", [ride]), (one.how, [got.mounted for got in self.given]))
+                self.assertGreater(dist(self.world.landed[0][0], self.special.at), 35.)
+
+    def test_changing_sides_does_not_fly_at_it(self):
+        """瞄准的快手把镜头转走、压低了，飞行那边不知道：以前照旧的朝向按前进，头几下朝它飞过去，还往下扎。"""
+        for swing in (137., -90., 200., 45.):
+            self.file.unlink(missing_ok=True)
+            self.given, self.asides = [], []
+            self.start()
+            self.swing = swing
+            self.run_one(NOT_SEEN, CAUGHT)
+            with self.subTest(swing=swing):
+                self.assertEqual([True, True], [got.mounted for got in self.given])
+                self.assertEqual([1, 1], self.legs_by, "直接挪过去的")
+                self.assertEqual(1, self.wings.levels, "往前按以前放平")
+                near = min(math.hypot(dist(at, self.special.at), at[2] - 10.) for at in self.wings.path)
+                self.assertGreater(near, 9.5)
+                self.assertLess(max(dist(at, self.special.at) for at in self.wings.path), 19., "没有先飞远再折回来")
+                (flat, up, _) = self.perched[1]
+                self.assertTrue(11. <= flat <= 18. and 2. <= up <= 6.5, self.perched)
+
+    def test_no_track_yet_goes_by_the_arrow(self):
+        """飞行那边还没有航迹：转镜头的时候小地图箭头不跟着动，转过的度数要加在进去那一刻的朝向上。"""
+        self.start()
+        self.port.look, self.world.nav.direction = 350., MotionDirection()
+        self.port.aimed(30.)
+        self.assertEqual(20., self.world.nav.direction.yaw)
+
+    def test_hanging_adds_up(self):
+        """悬着一共瞄够了 ALOFT_S，不再骑着开新的一回：坐骑的力气没量过。"""
+        self.start()
+        self.run_one((lambda: self.world.advance(route_catch.ALOFT_S), NOT_SEEN), CAUGHT)
+        self.assertEqual([True, False], [got.mounted for got in self.given])
+
+    def test_touching_something_once_is_not_the_end(self):
+        """降到站位的时候碰了一下，多半是高度推算差了几米，碰完已经校准：照新的高度再停一回，不另飞一程。连着两回才算停不住。"""
+        for times, legs in ((1, 1), (2, 2)):
+            self.file.unlink(missing_ok=True)
+            self.given, self.asides = [], []
+            self.start()
+            self.world.fly, real = (lambda *args, fly=self.world.fly: (fly(*args), setattr(self.world, "z", 30.))[0]), self.wings.lift
+            left = [1] * times
+
+            def lift(way, seconds):
+                hit = real(way, seconds)
+                if way < 0 and left:                        # 还在上面就碰着了
+                    left.pop()
+                    self.world.z = 18.
+                    return True
+                return hit
+            self.wings.lift = lift
+            with self.subTest(times=times):
+                self.run_one(CAUGHT)
+                self.assertEqual((legs, [True]), (len(self.world.flown), [got.mounted for got in self.given]))
+                self.assertLessEqual(self.perched[0][1], 6.5)
+
+    def test_goes_by_the_last_look_when_only_the_middle_is_known(self):
+        """2026-12-27 实机：标记只对到那一群正中，它其实站在离正中 13 米的另一处，落下去离它 32 米。最后一眼离开正中的，照最后一眼。"""
+        self.start(ride=False)
+        data = self.world.data
+        raw = lambda x, z: dict(zip("xy", (v + off for v, off in zip(data.pixel(x, z), snap.ICON_PX))))
+        home = {"id": 1, **dict(zip("xy", data.pixel(-50., 6.))), "ground": 10.}
+        mark = lambda *at, **more: dict(snap={**home, **more}, **raw(*at))
+        near = lambda want, got: self.assertTrue(dist(want, got) < .2, (want, got))
+        self.port.spots = tuple(replace(spot, stands=((-50., 0., 10.),)) for spot in self.port.spots)
+        near((-50., 6.), self.port.place(mark(-48.5, 7.)))                   # 图标就停在正中
+        near((-50., 19.), self.port.place(mark(-50., 19.)))
+        near((-50., 6.), self.port.place(mark(-50., 19., stand=[*data.pixel(-50., 6.), 10.])))         # 看得出站在哪的照站位
+        self.assertIsNone(self.port.place(mark(-50., 19.))[2], "那里没有站位，多高不知道，照地面算")
+        self.assertEqual(10., self.port.place(mark(-50., 3.))[2], "就在一个站位旁边")
+        high = self.port.too_high(mark(-50., 19., ground=40.))
+        self.assertIn("够不着", high, "飘多高还是照登记的")
+        self.world.marks = lambda region=None, real=self.world.marks: [{**row, "snap": home} for row in real()]
+        self.special.at = (-50., 19.)
+        self.world.advance(.1)
+        self.run_one(CAUGHT)
+        self.assertLessEqual(self.given[0].far, 21.)
+        near((-50., 6.), self.given[0].place)
+
+    def test_too_close_to_a_ring_from_this_side(self):
+        """停的这一处离首领的圈太近、不敢往前挪：换个方向，不是就此不抓。它自己走进圈里的照旧不去。"""
+        self.start()
+        asked = []
+        self.port.room = lambda at: (asked.append(at), (6., "它在首领的地盘边上，再走近会把首领惹过来，没有抓。") if len(asked) == 1 else (28., ""))[1]
+        (one,), _ = self.run_one(CAUGHT)
+        self.assertEqual(("caught", [True], 2), (one.how, [got.mounted for got in self.given], len(asked)))
+        self.file.unlink()
+        self.given, self.asides = [], []
+        self.start()
+        self.port.room, asked = (lambda at: (asked.append(at), (0., "它在首领的地盘边上。"))[1]), []
+        (one,), _ = self.run_one()
+        self.assertEqual(("left", 3), (one.how, len(asked)), "两个方向，落地再问一回")
+        self.assertIn("首领", one.why)
+
+    def test_the_last_heading_is_not_kept(self):
+        """算方向的时候出错：不留着上一回的朝向，不然再飞近会算错地方。"""
+        self.start()
+        self.port.look, self.port.hung = 90., True
+        self.port.state = Mock(side_effect=ValueError("认不出"))
+        with self.assertRaises(ValueError):
+            self.port.facing((0., 0.))
+        self.assertIsNone(self.port.look)
+
+    def lifted(self, high):
+        """登记的站位比地面高这么多：站在石台上、飞着的。"""
+        home = lambda mark, port=self.port: (*(at := port.data.world(*snap.where(mark["x"], mark["y"], mark["snap"]))), float(port.data.surface.at(*at)) + high)
+        self.enterContext(patch.object(self.port, "_home", home))
+
+    def test_one_up_in_the_air_is_thrown_at_from_the_saddle(self):
+        """2026-12-27 实机：飞着的那只离地 11 米，软件说够不着没去；首席停在离它 14 米、比它高几米的地方，一张就中。骑着投不用落地，照它的高度停。"""
+        for high in (11., 31.):
+            self.file.unlink(missing_ok=True)
+            self.given, self.asides = [], []
+            self.start()
+            self.lifted(high)
+            with self.subTest(high=high):
+                (one,), _ = self.run_one(CAUGHT)
+                self.assertEqual(("caught", [True], []), (one.how, [got.mounted for got in self.given], self.world.landed), one.why)
+                (flat, up, _), = self.perched
+                self.assertTrue(11. <= flat <= 18. and high + 2. <= up <= high + 6.5, self.perched)
+        self.file.unlink()
+        self.given, self.asides = [], []
+        self.start()
+        self.lifted(11.)
+        (one,), _ = self.run_one(NOT_SEEN, NOT_SEEN, CAUGHT)
+        self.assertEqual(("left", [True] * 2, []), (one.how, [got.mounted for got in self.given], self.world.landed), "落下去够不着：两个方向都不成就留给他，不落地")
+        self.assertEqual("停在半空试了 2 回，都没抓成。转了几圈都没看到它。", one.why)
+
+    def test_one_in_the_air_that_moved_is_still_in_the_air(self):
+        """飞着的挪了地方：再飞近的时候还照它离地那么高停，不停到它脚底下去。"""
+        self.start()
+        self.lifted(11.)
+        self.port.seen = lambda mark, since=0., seconds=0.: (-50., 6.)
+        self.port.facing = lambda at: setattr(self.port, "look", self.world.yaw)
+        ends = [lambda: replace(NOT_SEEN, away=(70. - self.world.yaw, 33.)), lambda: CAUGHT]
+        self.ends = Ends(ends)
+        self.catcher.look(self.world.state())
+        self.catcher.clear()
+        self.assertEqual([True, True], [got.mounted for got in self.given])
+        self.assertTrue(all(13. <= up <= 17.5 for _, up, _ in self.perched), self.perched)
+
+    def test_nowhere_to_hang_near_one_up_in_the_air(self):
+        self.start()
+        self.lifted(11.)
+        with patch.object(hunt_plan, "perches", return_value=[]):
+            self.assertIn("够不着", self.catcher._not_going(self.world.marks()[0]).why)
+        self.assertIsNone(self.catcher._not_going(self.world.marks()[0]))
+        with patch.object(hunt_plan, "perches", return_value=None):
+            self.run_one(CAUGHT)
+        self.assertTrue(13. <= self.perched[0][1] <= 17.5, "看不出中间挡没挡着的，也照它的高低停")
+        self.file.unlink()
+        self.asides = []
+        self.start(ride=False)
+        self.lifted(11.)
+        (one,), _ = self.run_one()
+        self.assertIn("够不着", one.why)
+
+    def test_one_by_the_edge_of_a_town(self):
+        """2026-12-27 实机：弗利斯城边那只，「去这里」会停到二十米外的城外，从那里抓到了；这里却说在城里、不去。
+        它站的地方不许落，旁边城外停得住、看得见它的，就骑着从那里投；一直不落下去。城里头、四周都不许去的照旧不去。"""
+        for far, goes in ((-58., True), (-64., True), (-69., True), (-75., False)):         # 城墙离它 8、14、19、25 米
+            self.file.unlink(missing_ok=True)
+            self.given, self.asides = [], []
+            self.zones = [NS(contains=lambda p, far=far: World().data.world(*p)[0] > far, town=True)]
+            self.start()
+            with self.subTest(far=far):
+                (one,), _ = self.run_one(*[NOT_SEEN, CAUGHT] * goes)
+                self.assertEqual([], self.world.landed)
+                self.assertTrue(all(got.roam == capture_hands.PERCH_M for got in self.given), "一共只往里挪这么几米，退过也不重新算")
+                if goes:
+                    self.assertTrue(self.given and all(got.mounted and got.at[0] <= far + 3. for got in self.given), [got.at for got in self.given])
+                else:
+                    self.assertIn("在城里", one.why)
+        self.ends = []
+
+    def test_only_a_town_has_room_to_go_in(self):
+        """不许飞的地方有好几种。城区边上留了四十米，停在外面往里挪几米没事；岩壁、村落、单独的房子只留了二十来米，以前就在那里卡死过，照旧不去。
+        又在城边、又在首领圈里的，也不去。认不出镜头朝哪边的，问不了前面有没有东西，不往前挪。"""
+        east = lambda p: World().data.world(*p)[0] > -58.
+        for name, town, bosses, goes in (("岩壁", False, [], False), ("首领圈里", True, [World().data.pixel(-50., 6.)], False), ("城边", True, [], True)):
+            self.zones, self.bosses, self.radius = [NS(contains=east, town=town)], bosses, 5.
+            self.start()
+            with self.subTest(name):
+                self.assertEqual(goes, self.catcher._not_going(self.world.marks()[0]) is None)
+        self.port.facing = Mock(side_effect=ValueError("认不出"))
+        self.run_one(CAUGHT)
+        self.assertEqual([0.], [got.roam for got in self.given])
+
+    def test_it_never_goes_deep_into_a_town(self):
+        """从停的地方往城里挪，最多十八米；退出来的不受影响。"""
+        self.zones = [NS(contains=lambda p: World().data.world(*p)[0] > 0., town=True)]
+        self.start()
+        port, self.port.hung, self.port.look, self.port.hung_at, self.world.z = self.port, True, 90., (-4., 0.), 20.
+        self.assertTrue(17. <= port.glide(0., (0., 0.), 40.) <= 18.)
+        self.assertTrue(7. <= port.glide(0., (0., 10.), 40.) <= 8.)
+        self.assertEqual(20., port.glide(180., (0., 10.), 20.))
+        self.zones[0].town = False
+        self.assertEqual(4., port.glide(0., (0., 0.), 40.))
+
+    def test_how_far_we_can_back_off(self):
+        """悬着往后退以前，照地形、障碍、不许去的地方算退得了几米：抓的那一段看不到小地图。went 是照进去时的镜头方向说的往右、往前。"""
+        self.start()
+        data = self.world.data
+        wall = replace(data, solids=NS(intervals=lambda x, z: [(0., 40.)] if x > 10. else []))
+        port, self.port.hung, self.port.look, self.port.hung_at, self.world.z = self.port, True, 270., (0., 0.), 20.           # 镜头朝西，往后退是往东
+        self.assertEqual(9., port.glide(180., (0., 0.), 9.))
+        port.data = wall
+        self.assertTrue(7. <= port.glide(180., (0., 0.), 20.) <= 9., "离墙还空着两米")
+        self.assertEqual(20., port.glide(0., (0., 0.), 20.), "往前是往西")
+        self.assertTrue(17. <= port.glide(180., (0., 10.), 20.) <= 19., "先往前（西）挪了十米的，退得了的也多十米")
+        self.assertTrue(12. <= port.glide(180., (0., 5.), 20.) <= 14.)
+        port.data = data
+        port.land = replace(port.land, shut=lambda x, z: "那里在首领的地盘里" if x > 6. else "")
+        self.assertTrue(5. <= port.glide(180., (0., 0.), 20.) <= 6.)
+        self.world.z = 11.
+        self.assertEqual(0., port.glide(0., (0., 0.), 20.), "离地太近，一动就蹭着")
+        self.world.z = 13.
+        self.assertEqual((20., 0.), (port.glide(0., (0., 0.), 20.), port.glide(0., (0., 0.), 20., 2.)), "里面挪过、高低说不准的，照低的那头也要空着")
+        self.world.z = 20.
+        self.world.nav._exact_book = lambda: NS(value=20., sigma=9.)
+        self.assertIsNone(port.glide(0., (0., 0.), 20.), "自己有多高说不准")
+        port.look = None
+        self.assertIsNone(port.glide(0., (0., 0.), 20.))
+        port.data = replace(data, solids=None)
+        self.assertIsNone(port.glide(0., (0., 0.), 20.))
+
+    def test_height_is_less_sure_after_moving_about_in_there(self):
+        """在星结界面里平着挪过：高低可能差了几米，记进高度的误差，出来以后不贴着地飞。没挪过的不记。"""
+        self.start()
+        told = []
+        self.world.nav._exact_book = lambda: NS(value=self.world.z, sigma=1., disturb=told.append)
+        self.port.look = 0.
+        self.port.aimed(10.)
+        self.port.aimed(10., 1.8)
+        self.assertEqual([1.8], told)
+
+    def test_another_one_seen_before_is_not_forgotten(self):
+        """上一回看到过旁边另有一只，或者小地图上它旁边另有一条没了结的标记：下一回挣脱出来没名字的，不能就当是它。"""
+        self.start()
+        self.run_one(NOT_SEEN, replace(NOT_SEEN, paired=True), NOT_SEEN)
+        self.assertEqual([False, False, True], [got.more["paired"] for got in self.given])
+        for hp, paired in ((1., True), (None, False)):
+            self.file.unlink(missing_ok=True)
+            self.given, self.asides, self.ends = [], [], []
+            self.start()
+            if hp:
+                self.world.put("xysg:0", at=(-62., 6.))
+                self.world.advance(.1)
+            self.ends = [NOT_SEEN] * 9
+            self.catcher.look(self.world.state())
+            self.catcher.clear()
+            self.assertEqual(paired, self.given[0].more["paired"])
+        self.ends = []
+
+    def test_a_place_it_cannot_tell_is_tried_from_the_other_side(self):
+        """说站位不对、可是说不出它现在在哪的：换的还是同一个站位，等于白来两遍。照旧算一回，换到另一边。说得出、挑出来的却还是刚才那一处的，也换一边。"""
+        self.start()
+        self.run_one(*[replace(NOT_SEEN, restand=True)] * 3)
+        self.assertEqual([True, True, False], [got.mounted for got in self.given])
+        self.assertGreater(dist(self.given[0].at, self.given[1].at), 10.)
+        self.file.unlink(missing_ok=True)
+        self.given, self.asides = [], []
+        self.start()
+        self.port.facing = lambda at: setattr(self.port, "look", self.world.yaw)
+        here = lambda: (math.degrees(math.atan2(-50. - self.world.at[0], 6. - self.world.at[1])) - self.world.yaw, math.hypot(dist(self.world.at, (-50., 6.)), self.world.z - 10.))
+        blocked = lambda: replace(NOT_SEEN, why="前面有东西挡着。", restand=True, away=here(), below=self.world.z - 10.)
+        self.ends = Ends([blocked, lambda: CAUGHT])
+        self.catcher.look(self.world.state())
+        self.catcher.clear()
+        self.assertGreater(dist(self.given[0].at, self.given[1].at), 10., "站位没变就换一边")
+
+    def test_a_better_place_to_hang_is_not_counted(self):
+        """抓的那一段说站位不对（它在脚底下没地方退、比它高太多）：照量到的地方换个站位，不占回数，最多两次；停的高低照它低几米算。"""
+        self.start()
+        self.port.seen = lambda mark, since=0., seconds=0.: (-50., 6.)
+        self.port.facing = lambda at: setattr(self.port, "look", self.world.yaw)
+        moved = Outcome("escaped", "停得比它高了约 9 米，看下去太陡，没有投。", restand=True, below=9., away=(0., 12.))
+        spots = []
+
+        def higher():
+            spots.append((self.world.at, self.world.z))
+            return moved
+        self.ends = Ends([higher, higher, lambda: NOT_SEEN, lambda: NOT_SEEN, lambda: NOT_SEEN])
+        self.catcher.look(self.world.state())
+        self.catcher.clear()
+        self.assertEqual([True] * 4 + [False], [got.mounted for got in self.given], "换站位的两次不算；半空两回、落地一回照旧")
+        for (at, z), got in zip(spots, self.given[1:]):
+            self.assertTrue(10. <= dist(at, got.at) <= 32.)
+        self.assertEqual(2, sum("restand" in row for row in self.rows()))
+        self.assertIn("转了几圈", self.task.catches[0].why)
+
+    def test_lower_by_what_it_measured(self):
+        """量到它比我们低几米：平着多远照这个算，它在多高也照这个算，不照地面猜。算到地底下去的不信。"""
+        self.start()
+        self.world.at, self.world.z, self.port.hung, self.port.look = (0., 0.), 30., True, 90.
+        x, z, feet = self.port.toward((0., 15.), below=12.)
+        self.assertEqual((9., 18.), (round(x, 3), round(feet, 3)))
+        self.assertEqual(10., self.port.toward((0., 30.), below=25.)[2])
+
+    def test_ride_off_stays_on_the_ground(self):
+        self.start(ride=False)
+        self.run_one(CAUGHT)
+        self.assertEqual([False], [got.mounted for got in self.given])
+
+    def test_goes_nearer_by_what_it_measured(self):
+        """2026-12-27 实机：停下来量出它在 32 米外（它走开了），当场放弃。照镜头转过的角度和米数算它在哪，再飞近，不占回数，最多两次。"""
+        self.start()
+        self.special.at = (-50., 6.)
+
+        def strays(metres=33., to=70.):
+            """它走开了，标记还写着老地方；转过去量到的方向、米数。"""
+            def go():
+                self.special.at = self.world.at[0] + metres * math.sin(math.radians(to)), self.world.at[1] + metres * math.cos(math.radians(to))
+                self.world.signs = lambda: []
+            return go
+        far = replace(NOT_SEEN, why="离它还有 33 米，太远了，没有投。请先走到它二十米以内，再来一次。")
+        self.port.seen = lambda mark, since=0., seconds=0.: (-50., 6.)
+        self.port.facing = lambda at: setattr(self.port, "look", self.world.yaw)
+
+        def away(to):
+            return replace(far, away=(to - self.world.yaw, 33.))
+        ends = [lambda: (strays(to=70.), away(70.)), lambda: (strays(to=200.), away(200.)), lambda: (lambda: None, CAUGHT)]
+        self.ends = Ends(ends)
+        self.catcher.look(self.world.state())
+        self.catcher.clear()
+        (one,) = self.task.catches
+        self.assertEqual(("caught", [True] * 3), (one.how, [got.mounted for got in self.given]))
+        for flat, up, _ in self.perched[1:]:
+            self.assertTrue(9. <= flat <= 19., self.perched)
+        self.assertEqual([33, 33], [row["nearer"] for row in self.rows() if "nearer" in row])
+
+    def test_gives_up_after_two_times_nearer(self):
+        self.start()
+        self.port.seen = lambda mark, since=0., seconds=0.: (-50., 6.)
+        self.port.facing = lambda at: setattr(self.port, "look", 0.)
+        (one,), _ = self.run_one(*[replace(NOT_SEEN, away=(0., 34.))] * 5)
+        self.assertEqual(5, len(self.given), "飞近的两次不算；半空两回、落地一回照旧")
+        self.assertIn("又飞近了 2 次，还是离着 34 米，没追上。", one.why)
+
+    def test_the_minimap_says_where_it_is_now(self):
+        """标记写的是它住的地方。小地图上看到它已经走远的，不进星结界面，先飞近。"""
+        self.start()
+        self.port.seen = lambda mark, since=0., seconds=0.: (-50., 6.)
+        self.world.on_tick = lambda: self.world.flown and setattr(self.special, "at", (-20., 40.))
+        self.world.latest = lambda mark: tuple(v + off for v, off in zip(self.world.data.pixel(*self.special.at), snap.ICON_PX))
+        (one,), _ = self.run_one(CAUGHT)
+        self.assertEqual(("caught", 1), (one.how, len(self.given)))
+        self.assertLess(self.perched[0][0], 19.)
+        self.assertTrue(any("nearer" in row for row in self.rows()))
+
+    def test_where_a_measured_one_stands(self):
+        """斜着量的米数换成平着的：照我们多高、那头的地多高。"""
+        self.start()
+        self.world.at, self.world.z, self.port.hung, self.port.look = (0., 0.), 30., True, 90.
+        x, z, ground = self.port.toward((0., 25.))
+        self.assertAlmostEqual(math.hypot(25. ** 2 - 20. ** 2) ** .5, x, delta=1.)
+        self.assertAlmostEqual(0., z, delta=.1)
+        self.assertEqual(10., ground)
+        self.port.look = None
+        self.assertIsNone(self.port.toward((0., 25.)), "不知道镜头朝哪边就不算")
+
+    def test_the_card_is_picked_by_what_lives_there(self):
+        """几级照资料：上次看到的世界等级；看清过真的等级，就照它认现在第几档。"""
+        self.start()
+        self.port.spots = tuple(replace(spot, levels=((2, 57), (3, 68), (6, 95))) for spot in self.port.spots)
+        with patch("src.kibo.channel.work.saved_tiers", return_value={"新芽山谷": {"level": 6}}):
+            self.assertEqual(([KIND], 95), self.port.expects((-50., 6.)))
+            self.run_one(replace(NOT_SEEN, level=56), CAUGHT)
+            self.assertEqual([(6, 95), (2, 57)], [(got.more["tier"], got.more["expect"][1]) for got in self.given])
+        with patch("src.kibo.channel.work.saved_tiers", return_value={}):
+            self.port.levels = {}
+            self.assertEqual((0, None), (self.port.tier(), self.port.expects((-50., 6.))))
+
+    def test_where_it_is_from_here(self):
+        """落地以后照地图告诉抓的那一段它在哪边。"""
+        self.start(ride=False)
+        self.run_one(CAUGHT)
+        self.assertIsNotNone(self.given[0].facing)
+        self.assertLessEqual(abs(self.given[0].facing), 180.)
+
+    def test_not_knowing_where_it_is_does_not_stop_us(self):
+        """算方向的时候出错：这时候还没进星结界面，不能说成「人还在里面」，照旧去抓，转着找。"""
+        self.start(ride=False)
+        self.port.facing = Mock(side_effect=ValueError("认不出朝哪边"))
+        (one,), fine = self.run_one(CAUGHT)
+        self.assertEqual(("caught", True), (one.how, fine))
+        self.assertIsNone(self.given[0].facing)
 
 
 class BossTests(Bench):
@@ -650,7 +1261,7 @@ class NotGoingTests(Bench):
         """首领领地外面再多留十米。"""
         from src.kibo.boss_territory import DEFAULT_M
         pixel = World().data.pixel
-        for bosses, zones, word in (([pixel(-50. + DEFAULT_M + 8., 6.)], [], "首领"), ([], [NS(contains=lambda p: True)], "城里")):
+        for bosses, zones, word in (([pixel(-50. + DEFAULT_M + 8., 6.)], [], "首领"), ([], [NS(contains=lambda p: True, town=True)], "城里"), ([], [NS(contains=lambda p: True, town=False)], "不能飞")):
             self.bosses, self.zones = bosses, zones
             self.begin()
             with self.subTest(word):
@@ -659,6 +1270,14 @@ class NotGoingTests(Bench):
         self.begin()
         self.assertIsNone(self.catcher._not_going(self.world.marks()[0]))
 
+    def test_which_shut_places_are_a_town(self):
+        """随软件带的那份禁飞区里，边上留得宽的只有城区；岩壁、村落、单独的房子留得窄。"""
+        from src.kibo import no_go
+        found = json.loads(no_go.BUNDLED.read_text(encoding="utf-8"))["fls"] + no_go.outer_buildings("fls") + no_go.outer_buildings("xysg") + no_go.DEFAULT["fls"]
+        town = [spec for spec in found if no_go.Zone(spec, .3).town]
+        self.assertEqual({("弗利斯城邦城区", 40)}, {(spec["name"], spec["margin_m"]) for spec in town})
+        self.assertGreater(len(found), 8)
+
     def test_it_floats_high_above_the_ground(self):
         """2026-12-24 实机：摩空球离地 31 米，落在正下方瞄了七十秒，一眼都没看到。够不着的不飞过去。"""
         self.begin()
@@ -666,7 +1285,7 @@ class NotGoingTests(Bench):
         x, z = port.place(mark)[:2]
         ground = float(port.data.surface.at(x, z))
         for feet, goes in ((ground + 31., False), (ground + route_catch.HIGH_M + .5, False), (ground + route_catch.HIGH_M - .5, True), (ground, True), (None, True)):
-            with self.subTest(feet=feet), patch.object(port, "place", lambda mark, feet=feet: (x, z, feet)):
+            with self.subTest(feet=feet), patch.object(port, "_home", lambda mark, feet=feet: (x, z, feet)):
                 told = self.catcher._not_going(mark)
                 self.assertEqual(goes, told is None)
                 if feet == ground + 31.:
@@ -897,6 +1516,21 @@ class StepTests(Bench):
         self.assertEqual(route_catch.LAND, (landing.call_args.kwargs["near"], landing.call_args.kwargs["far"]))
         self.assertEqual(([], False), (self.world.flown, hasattr(self.task, "_look_px")))
         self.assertTrue(landing.call_args.kwargs["others"], "不落在别的奇波头上")
+
+    def test_a_flat_place_it_can_only_throw_from_is_good_enough(self):
+        """2026-12-27 实机：旁边有平地，走不到它跟前，卡投得到。以前两只特殊奇波都说「没有能落脚的平地」。"""
+        self.begin()
+        asked, real = [], hunt_plan.landing
+
+        def landing(data, stands, **more):
+            if "here" not in more:
+                asked.append(more.get("walk", True))
+                if more.get("walk", True):
+                    return None, math.inf
+            return real(data, stands, **more)
+        with patch.object(hunt_plan, "landing", landing):
+            (one,), _ = self.run_one(CAUGHT)
+        self.assertEqual(("caught", [True, False]), (one.how, asked[:2]), "先找走得到的，没有再找投得到的")
 
     def test_it_lives_in_a_cave(self):
         self.begin()
@@ -1284,7 +1918,7 @@ class PauseTests(Bench):
         self.assertEqual(("unsure", 1, 1), (one.how, one.thrown, len(self.given)))
 
     def test_paused_in_the_air(self):
-        """飞着的时候暂停：停在原地。继续以后先传送：停着的时候他可能自己飞走了。"""
+        """飞着的时候暂停：停在原地。继续以后先传送：停着的时候他可能自己飞走了，也可能自己把奇波召出来过，所以先去清静的地方看一眼。"""
         self.begin()
         began, held = self.world.t, []
 
@@ -1298,8 +1932,9 @@ class PauseTests(Bench):
         real, far = self.world.fly, []
         self.world.fly = lambda *args: (far.append(getattr(self.task, "_backfill_relocate", False)), real(*args))[1]
         (one,), fine = self.run_one(CAUGHT)
-        self.assertEqual(("caught", 2, True), (one.how, len(self.world.flown), fine))
-        self.assertEqual([False, True], [bool(one) for one in far])
+        self.assertEqual(("caught", 3, True), (one.how, len(self.world.flown), fine))
+        self.assertEqual([False, True], [bool(one) for one in far[:2]])
+        self.assertGreater(dist(self.world.landed[0][0], self.special.at), 35.)
 
 
 class AwayTests(Bench):

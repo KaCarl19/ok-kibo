@@ -133,6 +133,25 @@ class DoorTests(unittest.TestCase):
                     self.assertIn(part, got["summary"])
             self.assertIsNotNone(kicked.held())
 
+    def test_on_another_server_the_ai_only_watches(self):
+        """用户玩的是外服：AI 叫跑图、捡蛋，一样都不开始，用户自己点过头也一样。"""
+        for lang in ("zh-TW", "ja"):
+            with patch("src.kibo.game_version.server", return_value=lang), patch.object(self.door, "_nests", return_value=2):
+                for ask in (lambda: self.door.follow_route("新芽山谷"), lambda: self.door.pick_egg("新芽山谷")):
+                    with patch.object(actions, "fly_map", side_effect=AssertionError("不该开始")), patch.object(actions, "fetch_eggs", side_effect=AssertionError("不该开始")):
+                        got = self.away(ask)
+                    self.assertEqual((False, "abroad"), (got["ok"], got["data"]["status"]))
+                    self.assertIn("只能看", got["summary"])
+
+    def test_the_open_game_is_asked_too(self):
+        """上回玩的是国服、没碰到过外服，可现在开着的是外服：一样不开始。"""
+        from src.kibo.servers import Proof
+        for last in (None, "zh-CN", "zh-TW"):
+            for proof, why in ((Proof("zh-TW", "", True), "abroad"), (Proof("zh-TW", "", False), "abroad"), (Proof("ko", "", True), "abroad"), (Proof("zh-CN", "", True), ""), (None, "abroad" if last == "zh-TW" else "")):
+                with self.subTest(last=last, proof=proof), patch("src.kibo.game_version.server", return_value=last), patch.multiple("src.kibo.game_launcher", here=lambda: proof, _heard=(float("-inf"), None)), \
+                        patch.object(self.door, "_here", return_value=""):
+                    self.assertEqual(why, self.door._launch("fly_map"))
+
     def test_a_run_the_ai_starts_is_not_his_start(self):
         """维护的不拦着，AI 再叫跑图照样开。可那不是用户点的：留在画面上的框软件不去关，免得它叫一次、软件就去试一次。"""
         from src.kibo import kicked

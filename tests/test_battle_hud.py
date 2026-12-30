@@ -369,6 +369,37 @@ class Case(unittest.TestCase):
         self.assertTrue(item.value is None or item.sure < hud.TRUST, f"看不清却给了 {item}")
 
 
+class FrameCost(Case):
+    def test_fast_read_skips_unused_colour_planes(self):
+        """快拍只认十字，不为下一张才需要的血条拆出整块色道。"""
+        screen = world(45, True).flash("黄", 860, 380).enemy(820, 420).img
+        reference = hud.look(screen)
+        x, y, right, bottom = hud.FIELD
+        expected = ((bottom - y) // 2, (right - x) // 2)
+        with patch.object(cv2, "split", wraps=cv2.split) as split:
+            fast = hud.look(screen, slow=False)
+            self.assertEqual(reference.flashes, fast.flashes)
+            self.assertIsNone(fast.foes)
+            self.assertFalse(any(call.args[0].shape[:2] == expected for call in split.call_args_list))
+        slow = hud.look(screen, fast=False)
+        self.assertEqual(reference.foes, slow.foes)
+        self.assertEqual(reference.star, slow.star)
+        self.assertEqual(reference.items, slow.items)
+
+    def test_match_peak_and_location_are_read_together(self):
+        glyph = np.pad(hud._letters(1.), 5)
+        with patch.object(cv2, "minMaxLoc", wraps=cv2.minMaxLoc) as scan:
+            found = hud._levels(glyph, [1.])
+        self.assertEqual([(5, 5, 1., 1.)], found)
+        self.assertEqual(2, scan.call_count, "找出一块名牌，遮掉再看一眼")
+
+    def test_no_level_candidate_does_not_need_a_gray_screen(self):
+        frame = np.full((1080, 1920, 3), 80, np.uint8)
+        with patch.object(cv2, "cvtColor", wraps=cv2.cvtColor) as convert:
+            self.assertEqual((), hud.tags(frame))
+        self.assertFalse(any(call.args[1] == cv2.COLOR_BGR2GRAY for call in convert.call_args_list))
+
+
 class Geometry(Case):
     def test_full_frames_need_no_trimming(self):
         for size in ((1920, 1080), (2560, 1440), (640, 360)):
@@ -1829,6 +1860,42 @@ class Tool(Case):
         """每趟记录里的图都叫 000120.jpg，画框图不能互相盖掉。"""
         self.assertNotEqual(tool.output(Path("a/frames/000120.jpg")), tool.output(Path("b/frames/000120.jpg")))
         self.assertEqual(tool.output(Path("a/frames/000120.jpg")), tool.output(Path("a/frames/000120.jpg")))
+
+
+class SpoilsTests(unittest.TestCase):
+    """左边那一列掉落。画面是照真的样子画的：半透明的深底、淡蓝的圆头、一枚斜着的银币。"""
+
+    @staticmethod
+    def paint(*rows, wide=1920, back=(70, 90, 60), seed=1):
+        """rows：(第几行, 画什么)，画什么是 尤尼、轮盘（亮的圆圈、中间是深的）、晶核（紫的）、滑进来（银币还在右边）。"""
+        rnd = np.random.default_rng(seed)
+        img = np.clip(np.full((1080, 1920, 3), back, np.int16) + rnd.integers(-25, 26, (1080, 1920, 3)), 0, 255).astype(np.uint8)
+        for y, what in rows:
+            img[y - 17:y + 18, 30:240] = img[y - 17:y + 18, 30:240] // 4 + 14
+            cv2.ellipse(img, (46, y + 6), (15, 11), 0, 0, 360, (190, 130, 90), -1, cv2.LINE_AA)
+            x = 75 if what == "滑进来" else 49
+            tint = {"晶核": (190, 60, 200), "轮盘": (220, 225, 190)}.get(what, (205, 208, 206))
+            cv2.ellipse(img, (x, y), (14, 11), -22, 0, 360, tint, -1, cv2.LINE_AA)
+            if what == "轮盘":
+                cv2.circle(img, (x, y), 7, (70, 60, 30), -1, cv2.LINE_AA)
+            else:
+                spot = img[y - 9:y + 10, x - 11:x + 12].astype(np.int16)
+                img[y - 9:y + 10, x - 11:x + 12] = np.clip(spot + rnd.integers(-30, 31, spot.shape[:2])[..., None], 0, 255)
+        return cv2.resize(img, (wide, wide * 9 // 16), interpolation=cv2.INTER_AREA)
+
+    def test_reads_where_the_coins_are(self):
+        for rows, want in (((), []), (((664, "尤尼"),), [664]), (((664, "轮盘"), (705, "尤尼")), [705]), (((664, "晶核"), (705, "尤尼"), (746, "晶核"), (787, "尤尼")), [705, 787]), (((664, "尤尼"), (705, "尤尼")), [664, 705]),
+                           (((664, "滑进来"),), [])):
+            for wide in (1280, 1920, 2560):
+                for back in ((70, 90, 60), (20, 25, 15), (190, 150, 210)):
+                    with self.subTest(rows=rows, wide=wide, back=back):
+                        got = hud.spoils(self.paint(*rows, wide=wide, back=back))
+                        self.assertEqual(len(want), len(got), got)
+                        self.assertTrue(all(abs(a - b) <= 4 for a, b in zip(want, got)), got)
+
+    def test_a_picture_it_cannot_use(self):
+        self.assertIsNone(hud.spoils(np.zeros((400, 500, 3), np.uint8)))
+        self.assertIs(hud.BattleHud.spoils, hud.spoils)
 
 
 if __name__ == "__main__":

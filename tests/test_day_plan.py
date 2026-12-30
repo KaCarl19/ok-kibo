@@ -2,7 +2,8 @@
 from itertools import product
 import unittest
 
-from src.kibo import day_plan
+from src.kibo import day_plan, servers
+from src.kibo.servers import OPEN, SHUT, TRY
 from src.kibo.chest_book import Tally
 from src.kibo.day_plan import ALL, Day, Left, asks, barred, big, left_of, plan
 from src.kibo.run_index import BOTH, Flown
@@ -104,10 +105,15 @@ class ButtonTests(unittest.TestCase):
 
 class GateTests(unittest.TestCase):
     def test_why_one_cannot_be_done(self):
-        fine = dict(ground=True, abroad=False, ready=True)
+        gate = lambda lang, kind: {"egg": SHUT, "chest": TRY}.get(kind, OPEN)
+        fine = dict(ground=True, lang=None, ready=True, may=gate)
         self.assertEqual(["", "", ""], [barred(kind, **fine) for kind in ALL])
         self.assertEqual(["", "ground", "ground"], [barred(kind, **{**fine, "ground": False}) for kind in ALL])
-        self.assertEqual(["", "abroad", "abroad"], [barred(kind, **{**fine, "abroad": True, "ground": False}) for kind in ALL])
+        away = {**fine, "lang": "ja"}
+        self.assertEqual(["", "", "abroad"], [barred(kind, **away) for kind in ALL], "先试一个的不灰，按下去再问")
+        self.assertEqual(["", "ground", "abroad"], [barred(kind, **{**away, "ground": False}) for kind in ALL])
+        self.assertEqual(["", "ready", "abroad"], [barred(kind, **{**away, "ready": False}) for kind in ALL])
+        self.assertEqual(["", "", ""], [barred(kind, **{**fine, "lang": "zh-CN", "may": servers.gate}) for kind in ALL])
         self.assertEqual(["", "ready", ""], [barred(kind, **{**fine, "ready": False}) for kind in ALL])
 
     def test_what_must_be_asked_first(self):

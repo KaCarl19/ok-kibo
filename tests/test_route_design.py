@@ -158,7 +158,7 @@ class Cost(unittest.TestCase):
 
     def test_takeoff_climbs_to_flying_height(self):
         s = sky()
-        self.assertAlmostEqual(s.takeoff(s.stations[0], s.cell(*P(100, 512))), .5 + 19. / 10., delta=.2)
+        self.assertAlmostEqual(s.takeoff(s.stations[0], s.cell(*P(100, 512))), 1.4 + 19. / 10., delta=.2)
 
 
 FLAT70 = Rule(ball=math.inf, flat=70., tall=100.)
@@ -205,6 +205,40 @@ class Reach(unittest.TestCase):
         self.assertAlmostEqual(float(room(Rule(), 60., 80.)), 0.)
         self.assertAlmostEqual(float(room(FLAT70, 60., 99.)), 10.)
         self.assertLess(float(room(FLAT70, 60., 101.)), 0.)
+
+    def test_zero_horizontal_distance_cannot_cancel_excess_height(self):
+        """正上方也必须在球内且没超高差。刚好在球面上仍算够得着。"""
+        high = np.array([-130., -100., -99., 0., 99., 100., 130.])
+        for rule in (Rule(), FLAT70, Rule(ball=96., flat=70., tall=80.)):
+            with self.subTest(rule=rule):
+                np.testing.assert_array_equal(room(rule, 0., high) >= 0., rule.holds(0., np.abs(high)))
+                self.assertLess(float(room(rule, 0., 130.)), 0.)
+
+    def test_overhead_flight_must_stay_in_the_sphere_for_the_whole_interval(self):
+        spot = Spot("点", *P(500, 500), 100.)
+        for height, covered in ((200., True), (230., False), (-30., False)):
+            track = np.array([(t, *P(500, 500), height if t == .5 else 100.) for t in (0., .5, 1., 1.5)])
+            self.assertEqual(covered, flown_room(Rule(), [spot], SCALE, [track])[0] >= 0.)
+
+    def test_unknown_time_or_position_breaks_dwell_without_poisoning_later_passes(self):
+        spot = Spot("点", *P(500, 500), 100.)
+        track = np.array([(t, *P(500, 500), 100., np.nan) for t in (0., .5, 1., 1.5, 2., 2.5)])
+        for column in range(4):
+            for bad in (np.nan, np.inf, -np.inf):
+                with self.subTest(column=column, bad=bad):
+                    broken = track.copy()
+                    broken[1, column] = bad
+                    self.assertLess(flown_room(Rule(), [spot], SCALE, [broken[:4]])[0], 0.)
+                    self.assertGreaterEqual(flown_room(Rule(), [spot], SCALE, [broken])[0], 0.)
+                    self.assertGreaterEqual(flown_room(Rule(), [spot], SCALE, [track, broken[:4]])[0], 0.)
+        for far in (np.nan, np.inf, -np.inf):
+            self.assertLess(float(room(Rule(), far, 0.)), 0.)
+
+    def test_rewound_clock_cannot_join_two_short_glimpses(self):
+        spot = Spot("点", *P(500, 500), 100.)
+        track = np.array([(t, *P(500, 500), 100.) for t in (0., 1., .5, 1.5, 2.)])
+        self.assertLess(flown_room(Rule(), [spot], SCALE, [track[:4]])[0], 0.)
+        self.assertGreaterEqual(flown_room(Rule(), [spot], SCALE, [track])[0], 0.)
 
     def test_a_glimpse_is_not_a_scan(self):
         spot = Spot("点", *P(500, 500), 100.)
@@ -412,11 +446,12 @@ class Design(unittest.TestCase):
 
     def test_blocks_the_software_would_cut_cost_more(self):
         s = sky(stations=((60, 512), (512, 560)))
-        tour = Tour(s, spots((500, 300)), QUICK)
+        short = Options(starts=1, search=6000, block_m=800.)
+        tour = Tour(s, spots((500, 300)), short)
         run = [s.cell(*P(x, y)) for x, y in ((100, 512), (480, 512), (512, 512), (980, 512))]
         self.assertEqual(tour._cuts(run, 920.), 1)
         self.assertEqual(tour._cuts([*run[:3], s.cell(*P(700, 512))], 640.), 0)            # 不到 800 米，不切
-        alone = Tour(sky(stations=((60, 512),)), spots((500, 300)), QUICK)
+        alone = Tour(sky(stations=((60, 512),)), spots((500, 300)), short)
         self.assertEqual(alone._cuts(run, 920.), 0)                                        # 半路没有传送点，不切
         lap = [s.cell(*P(x, y)) for x, y in ((480, 512), (540, 512), (980, 512), (980, 900), (540, 620), (480, 620), (60, 900))]
         metres = tour.entry(run[0])[2] + sum(tour.leg(a, b)[2] for a, b in zip([run[0], *lap], lap))

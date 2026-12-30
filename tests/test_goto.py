@@ -41,7 +41,7 @@ class Fake(unittest.TestCase):
             stack.enter_context(patch.object(goto, name, value))
         for name, value in ((f"{goto.__name__}.susu.load", lambda: NS(points=POINTS)), (f"{goto.__name__}._areas", lambda: AREAS),
                             (f"{goto.__name__}._sites", lambda: {"群落12": ("xysg", 1550., 1650.)}),
-                            (f"{goto.__name__}.no_go.zones", lambda region, scale: self.shut), (f"{goto.__name__}.no_go.walled_off", lambda region, x, y: any(dist((x, y), at) < far for at, far in self.walls)),
+                            (f"{goto.__name__}.no_go.zones", lambda region, scale, by_land=False: self.shut), (f"{goto.__name__}.no_go.walled_off", lambda region, x, y: any(dist((x, y), at) < far for at, far in self.walls)),
                             (f"{goto.__name__}.inside", lambda region, x, y, scale: x >= self.edge)):
             stack.enter_context(patch(name, value))
         stack.enter_context(patch.dict(goto.METERS_PER_PIXEL, {"xysg": SCALE, "fls": SCALE}))
@@ -283,6 +283,10 @@ class RealMapTests(unittest.TestCase):
                 self.assertTrue(bosses)
                 for boss in bosses:
                     asked, around = goto.Goal(region, boss.x, boss.y, f"首领{boss.name}"), 900 / scale
+                    if (cave := goto.den(asked)) is not None:               # 洞里的停在走廊上，和点图标传送进来差不多远
+                        goal = goto.settle(asked)
+                        self.assertGreaterEqual(dist((goal.x, goal.y), (boss.x, boss.y)) * scale, 44., cave.name)
+                        continue
                     for here in (None, *[(boss.x + around * dx, boss.y + around * dy) for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))]):
                         goal, first = goto.way(asked, here, door, allowed)
                         self.assertGreaterEqual(nearest(first or here, (goal.x, goal.y), (boss.x, boss.y)) * scale, goto.boss_territory.DEFAULT_M, (boss.name, here))

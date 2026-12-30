@@ -12,7 +12,7 @@ from PySide6.QtGui import QImage, QPainter, QPixmap
 from PySide6.QtWidgets import QApplication, QWidget
 
 from src.kibo import egg_sightings as eggs
-from src.kibo import consent, data_pack
+from src.kibo import consent, data_pack, servers
 from src.ui import egg_layer
 from src.ui.egg_layer import EggGo, EggLayer, EggToggle
 
@@ -181,7 +181,7 @@ class EggLayerTests(unittest.TestCase):
     def test_after_another_server_it_still_says_where_the_eggs_are(self):
         """上回玩的是日服：资料好好的，照样说为什么没去捡，再补一句日服现在捡不了。不能答非所问，只说地形没核对过。"""
         self.data.return_value = data_pack.State("abroad", 1, None, "你上回玩的是日服。地形数据是照国服做的……")
-        with patch("src.kibo.game_version.server", return_value="ja"):
+        with patch("src.kibo.game_version.server", return_value="ja"), patch.dict(servers.CAN["ja"], {"egg": servers.SHUT}):
             self.canvas.region = "fls"
             for words in (("弗利斯城邦现在没有", "新芽山谷有 2 处"), ("先跑一趟图",)):
                 asked, told, started = self.go(agreed=False)
@@ -190,6 +190,90 @@ class EggLayerTests(unittest.TestCase):
                     self.assertIn(word, told[0][0])
                 self.assertNotIn("照国服做的", told[0][0])
                 self.here = []
+
+    def test_on_a_server_where_it_is_not_ready_nothing_starts(self):
+        """图上还画着国服那时候认出来的蛋：在外服点了，说为什么，不开始，也不要他点头。"""
+        with patch("src.kibo.game_version.server", return_value="ja"), patch.dict(servers.CAN["ja"], {"egg": servers.SHUT}):
+            asked, told, started = self.go(agreed=True)
+        self.assertEqual(([], []), (asked, started))
+        self.assertIn("日服", told[0][0])
+        self.assertIn("还不能捡蛋", told[0][0])
+
+    def test_the_first_one_to_try_it_is_asked_first(self):
+        """做好了、还没人试过的服：先说清楚会按什么、只做一个、怎么停。没点头不开始。"""
+        given, actions = {egg_layer.actions.PICKING}, egg_layer.actions
+        with patch("src.kibo.game_version.server", return_value="zh-TW"), patch.dict(servers.CAN["zh-TW"], {"egg": servers.TRY}), \
+                patch.object(consent, "given", lambda *who: who in given), patch.object(consent, "agree", lambda *who: given.add(who) or True), \
+                patch.object(actions, "_start") as start, patch.object(actions, "_unsettled", return_value=False):
+            self.assertEqual("first", actions.fetch_eggs("新芽山谷"), "别处来的也过不去")
+            button, asked, answer = EggGo(self.layer), [], False
+            button.ask, button.tell = lambda text: asked.append(text) or answer, lambda *a: None
+            button.start(["xysg"])
+            self.assertEqual((1, 0), (len(asked), start.call_count))
+            for word in ("繁中服捡蛋还没有人试过", "只捡 1 个", "W、", "F", "Ctrl", "停止"):
+                self.assertIn(word, asked[0])
+            answer, start.return_value = True, ""
+            button.start(["xysg"])
+            self.assertEqual((2, 1), (len(asked), start.call_count))
+            self.assertIn(("new_server", "zh-TW:egg"), given)
+            button.start(["xysg"])
+            self.assertEqual((2, 2), (len(asked), start.call_count), "点过头的不再问")
+
+    def test_after_the_first_egg_it_asks_whether_it_was_right(self):
+        """先试的那一个蛋捡过了：先问做对了没有。没答不去，说没做对就关着，说做对了接着去。"""
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from src.kibo import server_trial
+        actions = egg_layer.actions
+        with TemporaryDirectory() as folder, patch.object(server_trial, "STORE", Path(folder) / "trial.json"), patch("src.kibo.game_version.server", return_value="zh-TW"), \
+                patch.object(consent, "given", return_value=True), patch.object(actions, "_start", return_value="") as start, patch.object(actions, "_unsettled", return_value=False):
+            button, told = EggGo(self.layer), []
+            self.addCleanup(button.close)
+            button.tell = lambda text, *more: told.append(text)
+            for says, went, left in ((None, 0, 0), (False, 0, 0), (True, 1, None)):
+                server_trial._write("zh-TW:egg", {"at": "", "version": None, "app": server_trial._app(), "tries": 1, "ok": None})
+                self.assertEqual("first", actions.fetch_eggs("新芽山谷"), "别处来的先不开始")
+                button.judge = lambda text: self.assertIn("先试的 1 个蛋做完了", text) or says
+                button.start(["xysg"])
+                self.assertEqual((went, left), (start.call_count, server_trial.left("zh-TW", "egg")), says)
+            self.assertIn("没做对", told[0])
+
+    def test_the_answer_goes_to_the_server_it_was_asked_about(self):
+        """框还开着，软件认出换了服：答的还是问的那个。没做对的说的也是那个服。"""
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from src.kibo import server_trial
+        actions = egg_layer.actions
+        with TemporaryDirectory() as folder, patch.object(server_trial, "STORE", Path(folder) / "trial.json"), patch("src.kibo.game_version.server") as now, \
+                patch.object(consent, "given", return_value=True), patch.object(actions, "_start", return_value=""), patch.object(actions, "_unsettled", return_value=False):
+            for says, left in ((True, None), (False, 0)):
+                now.return_value = "ja"
+                server_trial._write("ja:egg", {"at": "", "version": None, "app": server_trial._app(), "tries": 1, "ok": None})
+                button, told = EggGo(self.layer), []
+                self.addCleanup(button.close)
+                button.tell = lambda text, *more: told.append(text)
+                button.judge = lambda text: setattr(now, "return_value", "zh-TW") or says
+                button.start(["xysg"])
+                self.assertEqual((left, 1), (server_trial.left("ja", "egg"), server_trial.left("zh-TW", "egg")))
+            self.assertIn("日服上回没做对", told[0])
+
+    def test_what_it_says_on_another_server_agrees_with_itself(self):
+        """两段话接着问：前面说只捡 1 个、按哪些键，后面不能又说全捡一遍、会打掉缠上来的。还手那一条也不能一起记成同意。"""
+        given, actions = set(), egg_layer.actions
+        with patch("src.kibo.game_version.server", return_value="ja"), patch.dict(servers.CAN["ja"], {"egg": servers.TRY}), \
+                patch.object(consent, "given", lambda *who: who in given), patch.object(consent, "agree", lambda *who: given.add(who) or True), \
+                patch.object(actions, "fetch_eggs", lambda *a, **more: ""), patch.object(actions, "_task", lambda: SimpleNamespace(config={})):
+            button, asked = EggGo(self.layer), []
+            self.addCleanup(button.close)
+            button.ask = lambda text: asked.append(text) or True
+            button.start(["xysg"])
+            button.refresh()
+        self.assertEqual({("new_server", "ja:egg"), actions.PICKING}, given)
+        self.assertEqual(2, len(asked))
+        for text in asked:
+            self.assertIn("不还手", text)
+            self.assertNotRegex(text, "打掉|全捡一遍|鼠标左键|大约")
+        self.assertNotIn("打掉", button.toolTip(), "做不了的不要去劝")
 
     def test_asks_to_wait_while_the_data_is_being_unpacked(self):
         """正在展开的时候什么都不去问：问了窗口要停十来秒。首页点的也一样。"""

@@ -12,6 +12,7 @@ from src.kibo import game_locale as locale
 from src.kibo import map_service  # noqa: F401  加 apmap 路径，测试里能 import bsm
 from src.kibo.ai_control import paid_screen
 from src.kibo.game_launcher import decision
+from src.kibo.servers import Proof
 from src.kibo.teleport import map_header
 from src.tasks.AIControlTask import AIControlMixin
 
@@ -144,9 +145,9 @@ class LocaleTests(unittest.TestCase):
         for lang in ("ja", "zh-TW", None):
             t = Mock(_game_lang=lang, _child_readonly=False, allow_paid=True)
             t._frame.return_value = np.zeros((32, 32, 3), np.uint8)
-            t._boxes.return_value = []
+            t._boxes.return_value, t._may_act = [], lambda t=t: AIControlMixin._may_act(t)
             for op in ("click", "drag", "down", "key", "scroll", "move", "mouse", "up"):
-                with self.subTest(lang=lang, op=op), self.assertRaisesRegex(ValueError, "AI 操控只读"):
+                with self.subTest(lang=lang, op=op), self.assertRaisesRegex(ValueError, "这一样软件还不会做" if lang else "AI 操控只读"):
                     AIControlMixin._execute(t, op, {}, 1)
             AIControlMixin._execute(t, "shot", {}, 1)
             AIControlMixin._execute(t, "ocr", {}, 2)
@@ -248,3 +249,53 @@ class LocaleTests(unittest.TestCase):
                 (shots.folder / f"old_{i}.jpg").touch()
             self.assertFalse(shots.save("toast", frame))
             self.assertEqual(shots.saved, 3)
+
+
+class WhichServerTests(unittest.TestCase):
+    """文件、他选的、画面，三样怎么合起来。光数票的另记一份，给动手那块对一对。"""
+    TW = ["傳送點", "世界地圖", "退出騎乘", "召喚出奇波"]
+    HOME = ["编队", "骑乘", "开启骑乘轮盘 长按", "星结奇波", "动作表情", "唤回奇波"]
+
+    def setUp(self):
+        self.chosen = self.enterContext(patch("src.kibo.game_version.chosen", return_value=""))
+
+    def look(self, names, task=None, **more):
+        task = task or SimpleNamespace(**more)
+        locale.observe(task, names)
+        return task
+
+    def test_korean_is_abroad_but_not_made(self):
+        """韩服只从文件认，算外服；一个韩文字都不认。文件说是韩服的，他选了别的服也不听。"""
+        self.assertEqual(("zh-CN", "zh-TW", "ja"), locale.LANGS)
+        self.assertEqual("韩服", locale.SERVERS["ko"])
+        for chosen in ("", "zh-CN", "ja"):
+            self.chosen.return_value = chosen
+            for sure in (True, False):
+                self.assertEqual("ko", self.look(self.HOME, _server_proof=Proof("ko", "", sure))._game_lang)
+        self.assertEqual("编队", locale.canonical("编队", "ko"), "没有词表也不出错")
+
+    def test_the_files_come_before_the_screen(self):
+        task = self.look(["Lv.80"], _server_proof=Proof("zh-TW", "", True))
+        self.assertEqual(("zh-TW", None), (task._game_lang, task._screen_lang), "一个字都没认出来，文件先说了算")
+        task = self.look(self.HOME, _server_proof=Proof("ja", "", True))
+        self.assertEqual(("ja", "zh-CN"), (task._game_lang, task._screen_lang), "对不上的留着，动手那块会停")
+
+    def test_files_that_are_not_certain_or_say_china_wait_for_the_screen(self):
+        for proof in (Proof("zh-TW", "", False), Proof("zh-CN", "", True), Proof(None, "", False), None):
+            self.assertIsNone(getattr(self.look(["Lv.80"], _server_proof=proof), "_game_lang", None), proof)
+            self.assertEqual("zh-CN", self.look(self.HOME, _server_proof=proof)._game_lang)
+
+    def test_what_he_chose_comes_first_and_the_votes_go_on(self):
+        self.chosen.return_value = "ja"
+        task = self.look(self.HOME)
+        self.assertEqual(("ja", "zh-CN"), (task._game_lang, task._screen_lang))
+        self.chosen.return_value = ""
+        self.assertEqual("zh-CN", self.look(self.HOME[:1], task)._game_lang, "改回自动认，前面数的票还在")
+
+    def test_a_new_run_counts_from_the_start(self):
+        task = self.look(self.TW)
+        self.assertEqual("zh-TW", task._game_lang)
+        task._game_lang = None
+        del task._server_votes
+        self.look(["Lv.80"], task)
+        self.assertEqual((None, None), (task._game_lang, task._screen_lang))

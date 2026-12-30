@@ -263,6 +263,7 @@ class NoForgottenPlaces(unittest.TestCase):
         "src/ui/PatrolTab.py": 1,      # 画键盘焦点框，要的就是自己所在的窗口
         "src/ui/egg_layer.py": 1,      # 开始之前要问的话，就出在按钮所在的那个窗口上
         "src/ui/go_layer.py": 1,       # 同上
+        "src/ui/map3d_view.py": 2,     # 自己所在的窗口缩小了就不画，不在前面就先不跟着人转：拖成小窗以后问的正该是小窗
         "src/ui/panels/bench.py": 2,   # 主窗口里的台面按整个窗口的高度决定怎么摆（整页小窗里的那个另有一套）；键盘是不是在同一个窗口里走
         "src/ui/panels/p_box.py": 1,   # 键盘落在自己所在的窗口的哪个按钮上
     }

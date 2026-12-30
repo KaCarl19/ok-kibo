@@ -68,6 +68,7 @@ class ReliefViewTests(Offscreen):
         self.enterContext(patch.object(MapTab, "drafts", self.data))
         self.enterContext(patch.object(ReliefView, "drafts", self.data))
         self.enterContext(patch.object(MapTab, "MAP_FILE", Path("not-present")))
+        self.enterContext(patch("src.ui.map3d_view.usable", return_value=False))        # 这里考的是原来那套，有显卡库的电脑也别换成新的
         self.loader = self.enterContext(patch.object(ReliefView, "_load", side_effect=self.load))
         self.service = MagicMock()
         self.service.maps = {key: NS(display={2: object()}) for key in ("xysg", "fls", "xll")}

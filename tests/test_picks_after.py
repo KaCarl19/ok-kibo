@@ -153,7 +153,6 @@ class StartTests(Picks):
             setattr(task, name, Mock())
         task._stall, task._took_over, task._holding, task._ai_on = Mock(fired=False), False, False, False
         task._meet_account = more.get("_meet_account", lambda order: order)
-        task._only_runs = lambda: ""
         task._close_map_ui.side_effect = InterruptedError
         fit, self.recorder = Mock(return_value=self.fits), Mock()
         self.recorder.return_value.folder = Path(self.enterContext(tempfile.TemporaryDirectory()))

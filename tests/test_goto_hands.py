@@ -99,6 +99,27 @@ class TripTests(unittest.TestCase):
             self.assertNotIn("补飞", self.task.went[1])
         self.task._release_forward_hard.assert_not_called()
 
+    def test_the_words_about_a_cave(self):
+        from src.tasks import cave_hands
+        for why, says in ((cave_hands.FELL, "从坐骑上掉下来了"), ("游戏更新过，洞里还没重新核对", "游戏更新过，这个洞软件要重新核对，先去不了"), ("高度对不上洞里的走廊", "认不准自己飞多高"),
+                          ("坐骑没飞起来", "坐骑没飞起来"), ("在洞里没骑上坐骑", "没骑上坐骑"), (cave_hands.FOUGHT, "洞里的首领打起来了，先躲开了")):
+            self.assertEqual(says, goto_hands._plain(why))
+
+    def test_a_special_one_on_the_way_through_the_cave_stops_it(self):
+        """洞里自己一步一步飞，每一眼也要查特殊奇波：设了「记录并停止」的当场停下。"""
+        from src.tasks import cave_hands
+        found = Mock(side_effect=BackfillEnd(FOUND))
+        self.at = fix(1000., 4000.)
+
+        def through(task, nav, state, cave, path, visit=None):
+            visit(state())
+            return ""
+        with patch.object(cave_hands, "through", through), patch.object(cave_hands, "port_in", return_value=""):
+            why = goto_hands.run(self.task, Goal("xysg", 1163.2, 3047.7, "小夜蝠的刷新点"), NS(exact_source=lambda region: NS(data=NS(version="35614636"))), lambda: self.at, Mock(), found)
+        found.assert_called_once_with(self.at)
+        self.assertEqual((goto_hands.FOUND_SAID, False), (why, self.task.went[0]))
+        self.task._release_forward_hard.assert_called_once()
+
     def test_where_to_stop_is_chosen_when_it_leaves(self):
         """交代的时候还不知道会从哪边过去：先传送到东边的，就停在东边。说的也是真停的那一处。"""
         self.shut = lambda region, x, y: "首领的领地里" if (x - 4000.) ** 2 + (y - 5000.) ** 2 < (75 / .2563) ** 2 else ""

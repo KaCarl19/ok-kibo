@@ -169,7 +169,7 @@ class TourTests(unittest.TestCase):
         """飞不进去的，附近有能直接传送的首领就去那里看：一次看几处，先去；去过一次还没算扫到的，看能不能从外面看到，不再传送过去。"""
         legs, why = self.plan("夜蝠", "影蝠", "甲")
         self.assertEqual([[(1298, 3360)]], [points for points, _ in legs])
-        self.assertIn("2 处，到首领怯影之翼旁边看", legs[0][1])
+        self.assertIn("2 处，去首领怯影之翼那里看", legs[0][1])
         ids, left, _ = self.asked()
         self.assertEqual(["甲"], ids)
         self.assertTrue(850. < left <= 900. - BOSS_LOOK_S)                     # 去看一趟要大半分钟，剩下的时间里扣掉

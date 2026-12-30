@@ -16,7 +16,7 @@ from unittest import mock
 
 import numpy as np
 
-from src.kibo import game_data, line_route as lr
+from src.kibo import caves, game_data, line_route as lr
 from src.kibo.colliders import Table
 from src.kibo.exact_ground import ExactGround, need_grid
 from src.kibo.game_data import Grid, RegionData
@@ -647,7 +647,7 @@ class RealMapTest(unittest.TestCase):
     def test_a_hundred_targets_in_ten_seconds(self):
         """跑完后补飞用：剩下的点不多时要很快排出来。"""
         for region, world in self.worlds.items():
-            some = world.targets[::8]
+            some = [p for p in world.targets if not caves.room(region, p.x, p.y, p.z)][::8]          # 墙里、洞里的另外飞进去看，不归这里排
             start = time.process_time()
             result = lr.over_targets(world, some)
             self.assertLess(time.process_time() - start, 20.)      # 平时 7 到 8 秒。算处理器时间，电脑正忙时不受影响

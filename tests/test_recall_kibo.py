@@ -71,6 +71,33 @@ class RecallKiboTest(unittest.TestCase):
         task._owner_recall_kibo()
         self.assertEqual([c.args[0] for c in task._tap.call_args_list], ["t"])
 
+    def test_remembers_it_saw_it_put_away(self):
+        """一路骑着的，整趟只在开头传送落地那一回下来过：那一刻看到「召出奇波」就记下来。看不清的、收不回来的不算；这一趟不去抓的不多看一眼。"""
+        rest = "开启骑乘轮盘长按T星结奇波G动作表情U"
+        for foot, stowed in ((["骑乘T召出奇波Z"] * 3, True), (["骑乘T唤回奇波Z"] * 9, False), ([rest] * 9, True), (["骑乘T"] * 9, False), (["骑乘T", "", "骑乘T召出奇波Z"], True)):
+            task = self.make_owner(["退出骑乘T", *foot, *["退出骑乘T"] * 9])
+            task._catcher, task._kibo_stowed = object(), None
+            with self.subTest(foot=foot[0], n=len(foot)):
+                task._owner_recall_kibo()
+                self.assertIs(stowed, task._kibo_stowed)
+        task = self.make_owner(["退出骑乘T", "骑乘T召出奇波Z", "骑乘T召出奇波Z", "退出骑乘T"])
+        task._catcher, task._kibo_stowed = None, "没动过"
+        task._owner_recall_kibo()
+        self.assertEqual("没动过", task._kibo_stowed)
+
+    def test_three_looks_are_three_pictures(self):
+        """不等一下，框架给的一直是同一张画面：正好有一张「唤回奇波」那一行被挡住，三眼就全一样，当成了没带奇波，骑上去自己的奇波还在外面。"""
+        rest = "开启骑乘轮盘长按T星结奇波G动作表情U"
+        for shown, stowed in (([rest, rest + "唤回奇波Z"], False), ([rest, rest + "召出奇波Z"], True), ([rest], True), ([rest + "换回奇波Z"], False), ([rest, rest + "奂回奇波Z", rest, rest], False)):
+            task, at = self.make([]), [0]
+            task._catcher, task._kibo_stowed = object(), None
+            task._hint_text = KiboRouteTask._hint_text.__get__(task)
+            task.ocr = lambda *a: [SimpleNamespace(name=shown[min(at[0], len(shown) - 1)])]
+            task.sleep = lambda seconds: at.__setitem__(0, at[0] + 1)
+            with self.subTest(shown=shown):
+                KiboRouteTask._see_stowed(task)
+                self.assertIs(stowed, task._kibo_stowed)
+
     def stand(self, still, mounted=False, pending=False, flight=True, texts=("退出骑乘T", "骑乘T召出奇波Z", "骑乘T召出奇波Z", "退出骑乘T")):
         """从头到尾走一遍：画面停住多少秒由 still(看了几眼) 给。返回 (按了哪些键、登记落地排在第几下, 任务)。"""
         task, looks = self.make_owner(list(texts)), []

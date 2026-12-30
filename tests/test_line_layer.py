@@ -1121,7 +1121,7 @@ class PanelTests(LayerCase):
 
     def test_flying_high_is_named_as_a_reason(self):
         """飞得高，框里看不到的就多。只说「在山洞里」「离得太远」，他不知道把高度调低就行。"""
-        open_air = patch("src.kibo.line_route.walled_off", return_value=False)      # 图是编的，不能拿真图的空气墙去量
+        open_air = patch("src.kibo.line_route.caves.room", return_value=0.)      # 图是编的，不能拿真图的空气墙去量
         open_air.start()
         self.addCleanup(open_air.stop)
         self.options = dict(targets=((420, 512), (430, 512, 10.)))      # 后一个在洞里，怎么飞都看不到

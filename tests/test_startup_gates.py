@@ -11,6 +11,7 @@ import numpy as np
 from unittest.mock import Mock, patch
 
 from src.kibo import game_launcher as launch
+from src.kibo.servers import Proof
 
 TITLE_SIZE = (1920, 1080)
 # 名字、中心 x、中心 y（占画面比例）、宽、高、置信度。
@@ -59,6 +60,13 @@ LAUNCHER_PAGE = (
     ("当前版本：1.0.0", .8031, .9579, 110, 18, .9976),
     ("启动游戏", .805, .895, 120, 34, .9998),
 )
+
+
+def setUpModule():
+    """假的游戏路径上没有文件，认不出是哪个服。这里只看认成国服以后怎么走，认服的用例在 test_game_launcher.AbroadTests。"""
+    known = patch.object(launch, "of_game", return_value=Proof("zh-CN", "", False))
+    known.start()
+    unittest.addModuleCleanup(known.stop)
 
 
 def box(name, x, y, width, height, confidence, size):

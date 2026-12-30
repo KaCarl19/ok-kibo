@@ -373,6 +373,20 @@ class PointTests(unittest.TestCase):
         self.assertEqual((2, 7), (len(mark["arrivals"]), mark["snap"]["id"]))
         self.assertGreater(mark["snap"]["sure"], .95)
 
+    def test_where_its_icon_was_a_moment_ago(self):
+        """标记写的是它住的地方；去抓的时候要知道它这会儿走到哪了。过了几秒的不算。"""
+        from tests.test_snap import spawn
+        store = self.store(spawn(7, 0), spawn(8, 60))
+        mark = self.look(store, 0, frame_key=1)
+        moved = self.look(store, 4, after=1, frame_key=2)
+        self.assertEqual(mark["id"], moved["id"])
+        first, = store.data["marks"]
+        x, y = store.latest(mark["id"])
+        self.assertGreater(x, first["arrivals"][0][0])
+        self.now += 60
+        self.assertIsNone(store.latest(mark["id"]))
+        self.assertIsNone(store.latest("没有这条"))
+
     def test_two_icons_on_one_point_are_one_kibo(self):
         from tests.test_snap import spawn
         store = self.store(spawn(7, 0, stand=[(6, 0), (-6, 0)]), spawn(8, 60))

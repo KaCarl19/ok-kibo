@@ -612,6 +612,13 @@ class Strip(Shelled):
         bar.toggle_requested.emit()
         self.assertFalse(self.task.enabled)
 
+    def test_the_dot_is_not_green_without_the_game(self):
+        """旁边写着「没连上游戏」，圆点就别是绿的。"""
+        for link, dot in (("on", "dot"), ("none", "ring")):
+            self.now(link=link, located=link == "on", region="xysg" if link == "on" else None)
+            with self.subTest(link=link):
+                self.assertEqual(dot, self.shell.now.dot, self.shell.state.view.id)
+
     def test_other_tasks_can_be_stopped_too(self):
         """录制、预检这些状态机不管，但也会动鼠标键盘。没有停止按钮就停不掉。号被退出来以后，「要你帮忙」会一直摆着，照样要写正在录。"""
         from src.kibo import kicked
@@ -798,8 +805,8 @@ class Alerts(Shelled):
         """玩日服的：照用，但要说一声；换回国服自己收掉。"""
         from src.kibo.data_pack import State
         shell = self.shell
-        shell._data_seen(State("abroad", 7, None, "你上回玩的是日服。地形数据是照国服做的，没在这个服核对过。"))
-        self.assertEqual(["地形数据没在你玩的这个服核对过"], self.titles(shell.stack))
+        shell._data_seen(State("abroad", 7, None, "你上回玩的是日服。它现在这一版的地形还没核对过。"))
+        self.assertEqual(["你玩的这个服，现在这一版的地形还没核对过"], self.titles(shell.stack))
         self.assertIn("在旁边看着", shell.notes["data"].line)
         shell._data_seen(State("fits", 7, 7, ""))
         self.assertEqual([], shell.stack.rows)
@@ -1313,6 +1320,14 @@ class Eggs(Shelled):
             self.shell.do(ui_button("fetch_eggs", "弗利斯城邦"))
         self.assertIs(self.page("MapTab"), self.window.current_page())
         self.assertIn("让软件自己去捡蛋，要你先点头。点地图下面的「去捡蛋」。", self.says())
+
+
+    def test_not_ready_on_this_server(self):
+        """首页「再去一趟」：这个服还不能捡，说清是哪个服、能做什么，不能按了没反应。"""
+        from src.ui import actions
+        with patch.object(actions, "fetch_eggs", return_value="abroad"), patch("src.kibo.game_version.server", return_value="ja"):
+            self.shell.do(ui_button("fetch_eggs", "弗利斯城邦"))
+        self.assertIn("日服现在只能跑图、捡蛋、捡每日宝箱，别的还没做好", self.says()[0])
 
 
 class GoThere(Shelled):

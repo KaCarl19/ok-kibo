@@ -35,10 +35,10 @@ def shot(pets=None, page=HOUSE, box=1, chosen=None, picked=(), light=None, words
     frame = tool.paint(ICONS, pets or {}, words, box=box, page=page, **more)
     if chosen is not None:
         words.put(frame, f"已选：{chosen}", 1458, 1023)
-    for slot in picked:                             # 选上以后画什么没有真图，照客户端的摆法在左上角画一个带横杠的圆
-        x, y = (round(v) for v in read._centre(slot - 1))
-        cv2.circle(frame, (x - 50, y - 50), 15, (215, 240, 255), -1)
-        cv2.line(frame, (x - 56, y - 50), (x - 44, y - 50), (20, 20, 40), 4)
+    for slot in picked:                             # 照录像：左上角一块奶白圆牌，上面一道黑杠
+        x, y = (round(v + d) for v, d in zip(read._centre(slot - 1), hands.MINUS))
+        cv2.circle(frame, (x, y), 18, (222, 249, 255), -1)
+        cv2.rectangle(frame, (x - 9, y - 2), (x + 9, y + 2), (24, 25, 38), -1)
     if light:
         tool.lock(frame, ICONS, .82, *hands.BIG_LOCK)
     elif light is not None:
@@ -51,6 +51,13 @@ def shot(pets=None, page=HOUSE, box=1, chosen=None, picked=(), light=None, words
 
 def shelf(*slots, **more):
     return hands.read_shelf(*shot(**more), slots, FACTS, ICONS)
+
+
+def write_sheet(frame, words, scores):
+    """最后那张单子上的总评，照录像的摆法写。"""
+    for n, score in enumerate(scores):
+        row, col = divmod(n, hands.SHEET_COLS)
+        words.put(frame, str(score), hands.SHEET[0] + hands.SHEET_STEP[0] * col - 5, hands.SHEET[1] + hands.SHEET_STEP[1] * row)
 
 
 class ShelfTests(unittest.TestCase):
@@ -83,10 +90,16 @@ class ShelfTests(unittest.TestCase):
     def test_a_chosen_one_looks_different(self):
         pets = {5: drawn(), 6: drawn(letter=5)}
         plain, one = (shelf(5, 6, pets=pets, page=RELEASE, chosen=n, picked=(5,)[:n]) for n in (0, 1))
-        self.assertEqual((True, False), tuple(hands.changed(one.looks[slot], plain.looks[slot]) for slot in (5, 6)))
+        self.assertEqual(({5: False, 6: False}, {5: True, 6: False}), (plain.minus, one.minus))
         self.assertEqual(plain.cells, one.cells)                            # 盖着记号，照样认得出是谁
-        spark = shelf(5, 6, pets=pets | {5: drawn(sparks=1)}, page=RELEASE, chosen=0)
-        self.assertFalse(hands.changed(spark.looks[5], plain.looks[5]))     # 闪一下不算
+        self.assertEqual({5, 6}, {slot for slot, there in one.full.items() if there})
+        self.assertEqual({5: False, 6: False}, shelf(5, 6, pets=pets | {5: drawn(sparks=1)}, page=RELEASE, chosen=0).minus)            # 闪一下不算
+        self.assertEqual(({}, {}), (shelf(pets=pets).minus, shelf(pets=pets).full))        # 没问哪几格的，不多看
+
+    def test_half_a_badge_is_not_a_choice(self):
+        """正在冒出来的那一下，还不算选上。"""
+        off, on = (shot({5: drawn()}, RELEASE, chosen=1, picked=(5,)[:n])[0].astype(int) for n in (0, 1))
+        self.assertIsNot(True, hands._minus(((off + on) // 2).astype(np.uint8), 5))
 
 
 class LockTests(unittest.TestCase):
@@ -109,7 +122,8 @@ def said(*rows):
 
 
 NO, YES = ("取消", .499, .613), ("确认", .654, .611)
-LINE = "是否确认放生如下奇波？"
+RED = "放生奇波不可逆转，请慎重操作"
+LINE = "返还升级与成长材料" + RED
 
 
 class WordsTests(unittest.TestCase):
@@ -126,16 +140,20 @@ class WordsTests(unittest.TestCase):
         got = said(NO, YES, ("确定", .7, .9))
         self.assertEqual((NO[1:], (), True), (got.no, got.yes, got.asking))
 
-    def test_the_levels_on_the_last_sheet(self):
-        got = said((LINE, .5, .2), ("等级 12", .3, .5), ("等级7", .4, .5), ("等级7", .5, .5), ("Lv.1", .7, .68), ("好感等级3", .9, .5), NO, YES)
-        self.assertEqual((7, 7, 12), got.levels)
-        self.assertIn(hands.FINAL, got.text)
+    def test_the_scores_on_the_last_sheet(self):
+        """一只一只的总评，先左右后上下。看不清的占着位子，不当成没有。"""
+        for wrote, seen in ((("5839", "4288", "14262", "7340", "7001"), (5839, 4288, 14262, 7340, 7001)), (("5839", "看不清", "42"), (5839, None, None)), ((), ())):
+            words, frame = tool.Words(), np.zeros((1080, 1920, 3), np.uint8)
+            write_sheet(frame, words, wrote)
+            self.assertEqual(seen, hands.read_sheet(frame, words.read))
+        self.assertEqual((), hands.read_sheet(np.zeros((600, 800, 3), np.uint8), None))
 
     def test_the_wording_is_the_games(self):
         """认得的几句照抄客户端文字表。改了字，就认不出弹出来的是什么了。"""
-        for text in ("该奇波已锁定，是否要解除锁定并选择放生？", "该奇波为闪光异色奇波，是否要选择放生？", "今日奇波放生额外奖励已达上限，确认要放生吗？", LINE):
+        for text in ("该奇波已锁定，是否要解除锁定并选择放生？", "该奇波为闪光异色奇波，是否要选择放生？", "今日奇波放生额外奖励已达上限，确认要放生吗？", LINE, "是否确认放生如下奇波？"):
             self.assertTrue([one for one in hands.KNOWN if one in text], text)
-        for text in ("注意！其中包括高等级奇波，是否确认放生如下奇波？", "注意！其中包括已上阵奇波，是否确认放生如下奇波？", "注意！自然点数获取已达上限，是否确认放生如下奇波？"):
+        self.assertNotIn(hands.FINAL, LOCKED)                       # 录像上这两个框标题、红字都一样，不能认混：那边的「确认」是解锁
+        for text in (LOCKED, "放生奇波不可逆转（特殊个体放生回归初始状态）", "注意！其中包括高等级奇波，是否确认放生如下奇波？", "注意！其中包括已上阵奇波，是否确认放生如下奇波？", "注意！自然点数获取已达上限，是否确认放生如下奇波？"):
             self.assertTrue([one for one in hands.WARNS if one in text], text)
         for text in ("该奇波正在家园中，不可放生", "奇波正在旅行中，无法放生", "特殊奇波不能放生", "一次放生奇波超过上限"):
             self.assertTrue([one for one in hands.REFUSED if one in text], text)
@@ -153,8 +171,8 @@ class OneWayOutTests(unittest.TestCase):
                     found.setdefault(node.id, []).append(func.name)
         self.assertEqual({"LOCK": ["_lock"], "LET_GO": ["_let_go"]}, found)
 
-    def test_the_last_click_waits_for_a_real_picture(self):
-        """那张单子拍到真图、核对过，才能改成 True。改的时候把核对的结果写进 docs/spec/petbox.md。"""
+    def test_the_last_click_waits_for_a_nod(self):
+        """软件自己在游戏里走通一遍、主人点了头，才能改成 True。改的时候把核对的结果写进 docs/spec/petbox.md。"""
         self.assertIs(False, hands.PROVEN)
 
     def test_nothing_else_is_ever_pointed_at(self):
@@ -177,8 +195,9 @@ BUTTONS = {                                 # 照真图和客户端的摆法量�
     RELEASE: {"漏斗": (473, 1001, 517, 1045), "一键放生": (520, 1002, 722, 1043), "快速选择": (727, 1002, 947, 1043), "重选": (1345, 1000, 1395, 1050),
               "确认放生": (1420, 1000, 1800, 1045), "离开": (1820, 1000, 1890, 1050), "关闭": (1840, 15, 1898, 75)}}
 ASK = {"取消": (835, 638, 1080, 687), "确认": (1130, 638, 1390, 687)}
-SHEET = {"取消": (700, 850, 940, 900), "确认": (980, 850, 1220, 900)}
-LOCKED, RARE, FULL = "该奇波已锁定，是否要解除锁定并选择放生？", "该奇波为{}奇波，是否要选择放生？", "今日奇波放生额外奖励已达上限，确认要放生吗？"
+SHEET = {"取消": (1025, 851, 1265, 898), "确认": (1290, 851, 1582, 898)}
+LOCKED, RARE, FULL = "该奇波已锁定，是否要解除锁定并选择放生？" + RED, "该奇波为{}奇波，是否要选择放生？", "今日奇波放生额外奖励已达上限，确认要放生吗？"
+NOTICE = "注意！其中包括高等级奇波，"
 STRANGE = "与服务器的连接已断开，是否重新连接？"
 AWAY = {"出战中": "team", "家园中": "home", "展示中": "show"}
 CALM = dict(keep=True, tag=True, shift=False, prize="点空白处", big=False, lax=False)          # 不出岔子的小屋，各样见 FakeBox
@@ -205,11 +224,11 @@ class Beast:
 class FakeBox:
     """只有数据的假小屋。规矩照客户端的文字和真图写，没核实的地方每回随便挑一种（quirk），走法都要受得住：
 
-    keep 换间以后选好的还在；tag 特殊的底下写着「特殊」；shift 放完以后后面的往前补；prize 奖励画面怎么关；big 鼠标停着的那一格会放大。
+    keep 换间以后选好的还在；tag 特殊的底下写着「特殊」；shift 放完以后后面的往前补；prize 「获得」怎么关；big 鼠标停着的那一格会放大。
 
     - 平时点一格，右边换成那一只；点大锁，锁上、打开来回换，服务器慢一拍才变。放生模式里点一格是选中，再点一下是取消。
     - 选到锁着的、特殊的，游戏弹框问；在干活的飘一句话，不给选。lax 的小屋什么都不拦：拦不拦都要靠走法自己看出来。
-    - 「确认放生」弹出单子，点「确认」整批放掉；放掉以后那几格空着，也可能后面的往前挪。奖励画面点空白处才关，也可能自己关。
+    - 「确认放生」弹出单子，照第几间、第几格排，点「确认」整批放掉；小屋回到平时的样子，那几格空着，也可能后面的往前挪。「获得」点下方空白处才关，也可能自己关。
     trouble：各种倒霉事的机会。meddle 是用户、别的东西半路动了一下。
     """
 
@@ -218,7 +237,7 @@ class FakeBox:
     def __init__(self, homes, rng, **trouble):
         """homes：{(第几间, 第几格): Beast}"""
         self.homes, self.rng, self.trouble = dict(homes), rng, trouble
-        self.quirk = SimpleNamespace(keep=rng.random() < .8, tag=rng.random() < .9, shift=rng.random() < .2, prize=rng.choice(("点空白处", "自己关", "没有")),
+        self.quirk = SimpleNamespace(keep=rng.random() < .8, tag=rng.random() < .9, shift=rng.random() < .2, prize=rng.choice(("点空白处", "点空白处", "自己关")),
                                      big=rng.random() < .5, lax=rng.random() < .3)
         self.odd = {}                                               # (谁, 哪只眼睛) → 它每一眼都看错的那一项
         self.page, self.box, self.opened, self.right, self.picked = HOUSE, rng.choice((1, 1, 1, 2, 5)), 0, None, []
@@ -302,13 +321,13 @@ class FakeBox:
             self.bad.append(what)
 
     def open_sheet(self):
-        self.sheet, self.hidden = tuple(self.picked), self.rng.randint(0, 2)
+        self.sheet, self.hidden = tuple(one for _, one in sorted(self.homes.items(), key=lambda row: row[0]) if one in self.picked), self.rng.randint(0, 2)
 
     def under(self, x, y):
         def on(box):
             return box[0] <= x <= box[2] and box[1] <= y <= box[3]
         if self.prize:
-            return "空白"
+            return "空白" if y > 815 else "空地"
         if self.ask or self.sheet:
             found = next((name for name, box in (SHEET if self.sheet else ASK).items() if on(box)), "空地")
             return {"确认": "单子上的确认" if self.sheet else "游戏问的确认"}.get(found, found)
@@ -390,10 +409,10 @@ class FakeBox:
             who.locked = not who.locked
             return
         if self.quirk.prize != "没有":
-            self.prize = self.rng.randint(2, 4)
+            self.prize = self.rng.randint(3, 5)
         gone = set(map(id, who))
         self.homes = {place: one for place, one in self.homes.items() if id(one) not in gone}
-        self.picked = []
+        self.page, self.picked, self.opened = HOUSE, [], 0
         if self.quirk.shift:                # 后面的往前挪，把空出来的填上
             for box in {place[0] for place in self.homes}:
                 rows = sorted(slot for b, slot in self.homes if b == box)
@@ -467,16 +486,10 @@ class FakeBox:
                     *(self.seen(getattr(one, name), getattr(one, name) + 1, bad == name) for name in ("grade", "score", "aptitude")),
                     self.seen(one.locked, not one.locked, bad == "locked"), tag)
 
-    def looks(self, slot):
-        """那一格的样子，拿真的 changed() 去比。"""
-        one, base = self.homes.get((self.box, slot)), np.full((12, 12, 3), 100, np.int16)
-        if one:
-            base = base + one.id % 40
-        if one and one in self.picked:
-            base[:3, :3] += 90
-        if self.lucky("blur"):
-            base[5, 5] += 60                                # 闪了一下
-        return base
+    def scores(self):
+        """最后那张单子上一只一只的总评。"""
+        rows = [one.score + self.lucky("misread") for one in self.sheet or ()]
+        return tuple(rows[1:] if self.lucky("blur") else rows)
 
     def shelf(self, slots=()):
         if self.hidden or self.covered and self.rng.random() < .7 or self.prize:
@@ -485,7 +498,8 @@ class FakeBox:
         if self.lucky("blur"):
             return None
         count = None if page != RELEASE or self.lucky("blur") else len(self.picked) + self.lucky("misread")
-        return Shelf(page, self.box, count, {slot: self.cell(slot) for slot in slots}, {slot: self.looks(slot) for slot in slots})
+        return Shelf(page, self.box, count, {slot: self.cell(slot) for slot in slots}, {slot: self.seen(self.homes.get((self.box, slot)) in self.picked).value for slot in slots},
+                     {slot: self.seen((self.box, slot) in self.homes).value for slot in range(1, 31)} if slots else {})
 
     def detail(self):
         one = self.right
@@ -513,21 +527,17 @@ class FakeBox:
         if self.hidden and self.covered:
             return Words(top)
         if self.sheet:
-            levels = tuple(sorted(one.level for one in self.sheet))
-            more = "注意！其中包括高等级奇波，" if any(one.level > 30 for one in self.sheet) else ""
-            if self.lucky("blur"):
-                levels = levels[1:]
-            text = f"{more}{LINE}"
-            return Words(top + text, text, middle(no), middle(yes), levels, True)
+            text = NOTICE * any(one.level > 30 for one in self.sheet) + LINE
+            return Words(top + text, text, middle(no), middle(yes), True)
         if self.ask:
-            return Words(top + self.ask + "取消确认", "提示" + self.ask, middle(no), middle(yes), (), True)
+            return Words(top + self.ask + "取消确认", "提示" + self.ask, middle(no), middle(yes), True)
         if self.prize:
-            return Words("奖励获得" + ("点击空白处关闭" if self.quirk.prize == "点空白处" else ""))
+            return Words("获得" + ("点击下方空白处关闭" if self.quirk.prize == "点空白处" else ""))
         return Words(top + (self.toast if self.flying else ""))
 
 
 EYES = dict(read_shelf=lambda game, ocr, slots=(), facts=None, icons=None: game.shelf(slots), read_lock=lambda game, icons=None: game.lock(),
-            read_words=lambda game, boxes: game.words())
+            read_words=lambda game, boxes: game.words(), read_sheet=lambda game, ocr: game.scores())
 BOOK = kit.facts()                          # 走法用的资料，也是编的
 OFF = {name: {"on": False} for name in rules.RULES}
 TROUBLE = dict(deaf=.03, drop=.5, freeze=.004, meddle=.002, popup=.0008, misread=.01, blur=.03, stubborn=.01, quiet=.4,
@@ -557,14 +567,14 @@ def listed_in(homes, op, settings=OFF, pins=(), facts=BOOK, **known):
     for pet in box.pets():
         if (pet.box, pet.slot) in pins:
             box.pin(pet.id)
-    sheet = plan.make(box.snapshot(), facts, settings, now=now)[op]
+    sheet = plan.make(box.snapshot(), facts, settings, kit.ready(), now)[op]
     return sheet, box, {item.pet: (homes[item.box, item.slot], homes[item.box, item.slot].key) for item in sheet.items}
 
 
 def passed(sheet, box):
     """放生的过一遍 plan.accept。返回那张确认的编号；上锁的不用过。"""
     if sheet.op == "release" and sheet.items:
-        problems = plan.accept(sheet, SimpleNamespace(plan=sheet.digest, count=sheet.count, at=time.time(), nonce="点过头"), box, lambda approval: True)
+        problems = plan.accept(sheet, SimpleNamespace(plan=sheet.digest, count=sheet.count, at=time.time(), nonce="点过头"), box, lambda approval: True, needs=kit.ready())
         assert not problems, problems
     return "点过头"
 
@@ -615,6 +625,8 @@ def judge(sheet, walk, game, listed):
         for batch in game.freed:
             if Counter(key for _, key in batch) != Counter(key for _, key in listed.values()):
                 wrong.append("放掉的不是清单上那几只")
+        if DONE in (states := [row["state"] for row in walk.rows]) and not game.steps[LET_GO] or len(states) > plan.BATCH:
+            wrong.append("没放就说放了，或者一批太多")
     else:
         mine, keys = {one.id for one, _ in listed.values()}, {key for _, key in listed.values()}
         for one, key, when in game.locks:
@@ -721,7 +733,7 @@ class WalkTests(unittest.TestCase):
         walk = self.go(proven=False)
         self.assertEqual(([], 0, 1, [WAIT] * 3), (game.freed, game.steps[LET_GO], game.sent["取消"], self.states))
         self.assertEqual((HOUSE, [], False), (game.page, game.picked, walk.stay))
-        self.assertIn("还没拿真图核对过", walk.text())
+        self.assertIn("最后那张单子和清单一只不差。放生还没开放", walk.text())
         self.assertIn("一只都没放", walk.text())
 
     def test_one_that_does_not_match_stops_the_whole_batch(self):
@@ -752,7 +764,7 @@ class WalkTests(unittest.TestCase):
         self.assertIn("按「确认放生」之前又看了一遍，「石一」（第 1 间第 2 格）上了锁", walk.end)
 
     def test_one_taken_off_and_another_put_on(self):
-        """全选好以后，用户点掉一只、换上等级一样的另一只：只数对，单子上的等级也对，可是换上的那只不在清单上。"""
+        """全选好以后，用户点掉一只、换上总评一样的另一只：只数对，单子上的总评也对，可是换上的那只不在清单上。"""
         game = self.house("release", self.THREE | {(3, 3): {"nickname": "团团"}})
         do = game.do
 
@@ -775,10 +787,40 @@ class WalkTests(unittest.TestCase):
     def test_the_user_swapped_one_for_another(self):
         game = self.house("release", self.THREE, lax=True)
         self.before("按「确认放生」", lambda: game.picked.__setitem__(0, game.homes[3, 1]))
-        game.homes[3, 1].level = 3
+        game.homes[3, 1].score = 777
         walk = self.go()
         self.assertEqual([], game.freed)
-        self.assertIn("单子上的等级和清单对不上", walk.end)
+        self.assertIn("单子上的总评和清单对不上", walk.end)
+
+    def test_the_sheet_is_in_the_same_order_as_the_boxes(self):
+        """总评一个挨一个对，不是凑齐了就算。"""
+        game = self.house("release", {(1, 1): {"score": 510}, (2, 1): {"score": 520}})
+        game.scores = lambda: (520, 510)
+        self.assertIn("单子上的总评和清单对不上", self.go().end)
+        self.assertEqual([], game.freed)
+
+    def test_no_badge_no_choice(self):
+        """「已选」加了一，那一格左上角却没有「－」：选上的不知道是谁，停。"""
+        game, real = self.house("release", self.THREE), FakeBox.shelf
+        game.shelf = lambda slots=(): (seen := real(game, slots)) and hands.replace(seen, minus=dict.fromkeys(slots, False))
+        walk = self.go()
+        self.assertEqual(([], [(1, 2)]), (game.freed, game.taps))
+        self.assertIn("没看到选上的「－」", walk.end)
+
+    def test_nothing_gained_nothing_written_down(self):
+        """没看到「获得」就不敢说放掉了：名额照旧占着，请他重新看一遍。"""
+        game = self.house("release", self.THREE, prize="没有")
+        walk = self.go()
+        self.assertEqual((1, [HOT] * 3), (len(game.freed), self.states))
+        self.assertIn("一直没看到「获得」", walk.end)
+
+    def test_one_more_is_missing(self):
+        """放完一数，少的不止清单上那几格：那一间不记账。"""
+        game = self.house("release", self.THREE)
+        self.before(LET_GO, lambda: game.homes.pop((1, 3)))
+        walk = self.go()
+        self.assertEqual([HOT, HOT, DONE], self.states)
+        self.assertIn("放掉 1 只。点过最后那个「确认」，有 2 只没看清放没放成", walk.text())
 
     def test_no_second_click_when_it_is_not_clear_whether_the_first_one_worked(self):
         """点完那一格「已选」一直看不清：再点一下也许正好把它点掉，所以不点，停下。"""
@@ -814,7 +856,7 @@ class WalkTests(unittest.TestCase):
         game = self.house("release", {(1, 1): {"level": 31}, (1, 2): {}})
         walk = self.go()
         self.assertEqual(([], 1), (game.freed, game.sent["取消"]))
-        self.assertIn("游戏提醒说「注意！其中包括高等级奇波，是否确认放生如下奇波？」", walk.end)
+        self.assertIn(f"游戏提醒说「{NOTICE}{LINE}」", walk.end)
 
     def test_buttons_the_other_way_round(self):
         """两个按钮的位置和别的框不一样，就不知道哪个是哪个。"""
@@ -829,7 +871,15 @@ class WalkTests(unittest.TestCase):
         self.before("选上「石一」（第 1 间第 9 格）", lambda: setattr(game, "ask", LOCKED))
         walk = self.go()
         self.assertEqual(([], 1, 0, False), (game.freed, game.sent["取消"], game.sent["游戏问的确认"], walk.stay))
-        self.assertIn("游戏问「提示该奇波已锁定，是否要解除锁定并选择放生？」", walk.end)
+        self.assertIn(f"游戏问「提示{LOCKED}」", walk.end)
+
+    def test_asked_to_unlock_instead_of_the_last_sheet(self):
+        """按了「确认放生」，出来的却是问要不要解锁的那个框：点「取消」，不点「确认」。"""
+        game = self.house("release", self.THREE)
+        game.open_sheet = lambda: setattr(game, "ask", LOCKED)
+        walk = self.go()
+        self.assertEqual(([], 0, 1, 0), (game.freed, game.steps[LET_GO], game.sent["取消"], game.sent["游戏问的确认"]))
+        self.assertIn("没看到要放哪几只的单子", walk.end)
 
     def test_a_box_never_seen_before_is_left_alone(self):
         for op, word in (("release", "点开"), ("release", "选上"), ("release", "按「确认放生」"), ("lock", "点开"), ("lock", LOCK)):
@@ -1193,9 +1243,10 @@ class Painted(FakeBox):
             frame = (frame * .3).astype(np.uint8)
             rows = [("提示", (580, 437)), (self.ask, (960, 530))]
             if self.prize:
-                rows = [("获得奖励", (960, 300)), ("点击空白处关闭", (960, 900))]
+                rows = [("获得", (960, 351)), ("点击下方空白处关闭", (960, 809))]
             elif self.sheet:
-                rows = [(LINE, (960, 260)), *((f"等级{one.level}", (500 + 200 * n, 560)) for n, one in enumerate(self.sheet))]
+                rows = [(LINE, (1282, 766))]
+                write_sheet(frame, words, self.scores())
             for text, (x, y) in rows:
                 words.put(frame, text, x, y)
             for name, (left, top, right, bottom) in ({} if self.prize else SHEET if self.sheet else ASK).items():
@@ -1242,17 +1293,16 @@ class ToolTests(unittest.TestCase):
 
     def test_says_what_it_sees(self):
         pets, words = {5: drawn(), 6: drawn(letter=5)}, tool.Words()
-        (plain_one, _), (chosen, _) = (shot(pets, RELEASE, chosen=n, picked=(5,)[:n], words=words) for n in (0, 1))
-        _, before = check_petbox_hands.tell(plain_one, words.read, lambda frame: [], FACTS, ICONS)
-        lines, _ = check_petbox_hands.tell(chosen, words.read, lambda frame: [], FACTS, ICONS, before)
-        self.assertEqual(["第 1 间，放生的样子，有 2 只", "没有弹框", "已选 1", "和上一张比，变了样的格子：5"], lines)
-        self.assertIn("名字后面那把锁：没锁", check_petbox_hands.tell(*shot(pets, light=False, words=words), lambda frame: [], FACTS, ICONS)[0])
+        for n, line in enumerate(("已选 0，选着的格子：没有", "已选 1，选着的格子：5")):
+            frame, _ = shot(pets, RELEASE, chosen=n, picked=(5,)[:n], words=words)
+            self.assertEqual(["第 1 间，放生的样子，有 2 只", "没有弹框", line], check_petbox_hands.tell(frame, words.read, lambda frame: [], FACTS, ICONS))
+        self.assertIn("名字后面那把锁：没锁", check_petbox_hands.tell(*shot(pets, light=False, words=words), lambda frame: [], FACTS, ICONS))
 
     def test_says_what_it_would_do_with_a_box(self):
-        for rows, end in ((((LINE, .5, .2), ("等级12", .3, .5), NO, YES), ("最后那张单子：看到 1 只，等级 [12]。没有多余的提醒", f"认得（{hands.FINAL}），会点「取消」")),
-                          ((("注意！其中包括高等级奇波，" + LINE, .5, .2), NO, YES), ("最后那张单子：看到 0 只，等级 []。多了「注意、高等级」，不放", f"认得（{hands.FINAL}），会点「取消」")),
+        for rows, end in ((((LINE, .5, .2), NO, YES), ("最后那张单子：看到 1 只，总评 [512]。没有多余的提醒", f"认得（{hands.FINAL}），会点「取消」")),
+                          (((NOTICE + LINE, .5, .2), NO, YES), ("最后那张单子：看到 1 只，总评 [512]。多了「注意、高等级」，不放", f"认得（{hands.FINAL}），会点「取消」")),
                           (((STRANGE, .5, .2), NO, YES), ("没见过，一下都不点",))):
-            self.assertEqual(end, tuple(check_petbox_hands.asked(said(*rows))[2:]))
+            self.assertEqual(end, tuple(check_petbox_hands.asked(said(*rows), (512,))[2:]))
         self.assertEqual(["没有弹框，飘着一句「不可放生」"], check_petbox_hands.asked(said(("该奇波正在家园中，不可放生", .5, .2))))
 
 

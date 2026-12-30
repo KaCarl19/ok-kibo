@@ -239,10 +239,11 @@ class HandsTests(unittest.TestCase):
         """12-23 群落 93：T 按了没反应，看六眼就放弃，来回白飞两分钟。站着再按一下 T 会骑回去，所以认不出的时候绝不补按。"""
         riding, off = ("提升高度", "退出骑乘", "开启骑乘轮盘长按"), ("骑乘", "开启骑乘轮盘长按", "召出奇波")
         self.assertEqual((1, 2), self._off(riding, off))
-        times, looks = self._off(*[riding] * 14, off)
-        self.assertEqual(2, times, "一直写着「退出骑乘」：那一下没按进去")
-        times, _ = self._off(riding)
-        self.assertEqual(2, times, "补一下还不行就算了，不一直按")
+        self.assertEqual(2, self._off(*[riding] * 14, off)[0], "一直写着「退出骑乘」：那一下没按进去")
+        self.assertEqual(2, self._off(riding)[0], "补一下还不行就算了，不一直按")
+        with patch.object(self.hands, "brisk", True):                    # 打群落的
+            self.assertEqual((2, 8), self._off(*[riding] * 7, off), "看五眼就补，不在半空白挂四秒")
+            self.assertEqual(3, self._off(riding)[0], "补两下还不行就算了")
         self.at = fix(mounted=True)
         for blur in ((), ("提升高度",)):
             self.assertEqual(1, self._off(blur)[0], "提示认不出：可能已经下来了")
@@ -504,9 +505,9 @@ class RoundTests(unittest.TestCase):
             self.task._game_lang = "ja"
             return real(*args, **more)
         self.task._fetch_egg = fetch
-        with patch.object(egg_pick, "pick", return_value="普通奇波蛋·风"):
+        with patch.object(egg_pick, "pick", return_value="普通奇波蛋·风"), patch.dict(module.servers.CAN["ja"], {"egg": module.servers.SHUT}):
             why = self.task._egg_trip(["xysg"], self.nav, lambda: self.at, lambda *a: self.flown.append(a) or (True, ""))
-        self.assertIn("日服现在只能跑图", why)
+        self.assertIn("日服现在还不能捡蛋", why)
         self.assertEqual(1, len(self.flown))
 
     def test_a_new_round_tries_the_ones_missed_last_time(self):
@@ -674,7 +675,7 @@ class AfterRunTests(unittest.TestCase):
         for lang in ("ja", "zh-TW"):
             self.task._game_lang = lang
             self.assertEqual([], self.go())
-            self.assertIn("只能跑图", self.task.log_info.call_args.args[0])
+            self.assertIn({"ja": "画面上还没认出是日服", "zh-TW": "画面上还没认出是繁中服"}[lang], self.task.log_info.call_args.args[0])
         self.task._game_lang = "zh-CN"
         self.assertEqual([("记", "这一趟"), ("捡", ["fls"])], self.go())
 

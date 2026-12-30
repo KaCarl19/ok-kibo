@@ -2,24 +2,29 @@
 import ast
 import hashlib
 import hmac
+import json
 import time
 import unittest
 from collections import namedtuple
-from dataclasses import fields, replace
+from dataclasses import asdict, fields, replace
 from pathlib import Path
+from unittest.mock import patch
 
+from src.kibo.home import crew, data as homes
 from src.kibo.petbox import plan, rules
 from src.kibo.petbox.data import NOTHING
 from src.kibo.petbox.store import Sight
 
 try:
     from . import test_petbox_store as other
-    from .test_petbox_kit import GRID, NOW, PLAIN, anyone, facts, fill, open_store, pet, rng, sight, snapshot
+    from .test_home_model import RAW_DATA as HOME_DATA
+    from .test_petbox_kit import GRID, NOW, PLAIN, anyone, facts, fill, open_store, pet, ready, rng, sight, snapshot
 except ImportError:
     import test_petbox_store as other
-    from test_petbox_kit import GRID, NOW, PLAIN, anyone, facts, fill, open_store, pet, rng, sight, snapshot
+    from test_home_model import RAW_DATA as HOME_DATA
+    from test_petbox_kit import GRID, NOW, PLAIN, anyone, facts, fill, open_store, pet, ready, rng, sight, snapshot
 
-BOOK = facts()
+BOOK = facts(wild=[11, 21, 31, 32, 33, 100, 101])          # 102 只能孵蛋得到，22 也是
 OFF = {name: {"on": False} for name in rules.RULES}
 Clicked = namedtuple("Clicked", "plan count at nonce seal")
 
@@ -42,7 +47,7 @@ class Dialog:
         return hmac.compare_digest(self.seal(*approval[:4]), approval.seal)
 
 
-def sheets(*pets, settings=OFF, now=NOW, book=BOOK, needs=rules.Needs(), **more):
+def sheets(*pets, settings=OFF, now=NOW, book=BOOK, needs=ready(), **more):
     return plan.make(snapshot(*pets, **more), book, settings, needs, now)
 
 
@@ -65,6 +70,7 @@ class RandomWarehouses(unittest.TestCase):
             values = anyone(dice, (11, 12, 13, 21, 22, 31, 32, 33, 100, 101, 102, 999))
             if dice.random() < .7:                    # 多造一些真能放的
                 values |= {"special": 0, "nickname": "", "locked": False, "duty": "idle", "trained": False}
+                values |= {"potentials": [min(v, 6) for v in values["potentials"]]} if dice.random() < .9 else {}
             fixed = {k: anyone(dice, (11, 31))[k] for k in dice.sample(sorted(PLAIN), 2)} if dice.random() < .2 else {}
             fixed |= {"pinned": True} if dice.random() < .08 else {}
             one = pet(n, at=NOW - dice.choice((0, 60, 3600, 90000)) if dice.random() < .2 else NOW, box=1 + n // 30, slot=1 + n % 30,
@@ -75,7 +81,8 @@ class RandomWarehouses(unittest.TestCase):
             pets.append(one)
             says = {k: {values[k]} - ({values[k]} if k in hazy else set()) | ({fixed[k]} if k in fixed else set())
                     for k in ("species", "special", "nickname", "locked", "duty", "trained")}
-            if (says["special"] - {0} or says["species"] & {31, 32, 999} or True in says["locked"] or True in says["trained"]
+            six = [v for k, v in (*values.items(), *fixed.items()) if k == "potentials" and (k in fixed and v is fixed[k] or k not in hazy)]
+            if (says["special"] - {0} or says["species"] & {22, 31, 32, 102, 999} or any(max(v) > 6 for v in six) or True in says["locked"] or True in says["trained"]
                     or says["duty"] - {"idle"} or says["nickname"] - {""} or "pinned" in fixed or one.doubt
                     or hazy & self.MATTERS - set(fixed) or (one.last < NOW - 86400 and self.MATTERS - set(fixed))):
                 stay.add(n)
@@ -98,7 +105,7 @@ class RandomWarehouses(unittest.TestCase):
             for op in ("lock", "relocate", "release"):
                 self.assertFalse([i for i in made[op].items if any(p.id == i.pet and p.pinned for p in pets)])
             released, excluded = released + len(chosen), excluded + len(stay)
-        self.assertGreater(released, 3000, "放出来的太少，这个测试就是空的")
+        self.assertGreater(released, 2000, "放出来的太少，这个测试就是空的")
         self.assertGreater(excluded, 15000)
         self.assertLess(time.perf_counter() - started, 60)
 
@@ -111,7 +118,7 @@ class PinnedForReal(other.SimulationTests):
         listed = 0
         for seed in range(150):
             dice, box, fresh = rng(seed), open_store(self), iter(range(1000, 2000))
-            world = {place: one | {"nickname": "", "trained": False} for place, one in self.world(dice, True).items()}
+            world = {place: one | {"nickname": "", "trained": False, "potentials": [min(v, 6) for v in one["potentials"]]} for place, one in self.world(dice, True).items()}
             self.read(dice, box, world)
             marked = dice.sample([p.id for p in box.pets()], 4)
             for pid in marked:
@@ -126,7 +133,7 @@ class PinnedForReal(other.SimulationTests):
             if again:                                   # 格子里已经换了一只：那一屋连细节重读
                 box.take({b: [Sight(*p, {k: (v, .99) for k, v in one.items() if k != "true"}) for p, one in world.items() if p[0] == b]
                           for b in again}, len(world))
-            for item in plan.make(box.snapshot(), BOOK, OFF, now=NOW)["release"].items:
+            for item in plan.make(box.snapshot(), BOOK, OFF, ready(), NOW)["release"].items:
                 listed += 1
                 self.assertNotIn(world[item.box, item.slot]["true"], truth, f"第 {seed} 轮")
         self.assertGreater(listed, 500)
@@ -156,14 +163,17 @@ class ReleaseSheet(unittest.TestCase):
 
     def test_only_todays_share(self):
         many = [pet(n) for n in range(1, 31)]
-        self.assertEqual((20, 10), (sheets(*many)["release"].count, sheets(*many)["release"].left))
+        self.assertEqual((plan.BATCH, 18), (sheets(*many)["release"].count, sheets(*many)["release"].left))            # 一张最多 12 只
         fewer = sheets(*many, settings=OFF | {"daily": 3})["release"]
         self.assertEqual((3, 27), (fewer.count, fewer.left))
-        self.assertEqual(20, sheets(*many, settings=OFF | {"daily": 99})["release"].count)
+        self.assertEqual(plan.BATCH, sheets(*many, settings=OFF | {"daily": 99})["release"].count)
         self.assertEqual(5, sheets(*many, released=15)["release"].count)
         full = sheets(*many, released=20)["release"]
         self.assertEqual((0, 30), (full.count, full.left))
         self.assertIn("名额", full.note)
+        for released, most in ((0, 20), (15, 5), (20, 0)):                          # 一张放不完的，今天还能再出一张
+            sheet = sheets(*many, released=released)["release"]
+            self.assertEqual(most, plan.today(sheet, snapshot(*many, released=released), rules.tidy(OFF)))
 
     def test_numbers_must_add_up_before_there_is_a_sheet(self):
         for more, word in (({"shown": 3}, "对不上"), ({"shown": None}, "总数"), ({"lost": (pet(9, hobby=2, mine={"pinned": True}),)}, "没找到")):
@@ -173,6 +183,149 @@ class ReleaseSheet(unittest.TestCase):
                 self.assertIn(word, made.note)
         self.assertIn("没有奇波资料", sheets(pet(1), book=NOTHING)["release"].note)
 
+    def test_the_home_comes_first(self):
+        """没看过家园、还有换上去更好的，一只都不放。不说家园怎么样的，就当没看过。"""
+        for needs, word in ((rules.Needs(), "还没看过家园"), (rules.Needs(first="家园还有 2 只换上去更好"), "换上去更好")):
+            made = sheets(pet(1), needs=needs)
+            self.assertEqual(0, made["release"].count)
+            self.assertIn(word, made["release"].note)
+        self.assertEqual(1, sheets(pet(1))["release"].count)
+        self.assertEqual([2], [item.pet for item in sheets(pet(1), pet(2), needs=ready(hold={1: "先留着"}))["release"].items])
+
+
+class HomeFirst(unittest.TestCase):
+    """家园还差什么、哪几只先留着。换谁听 home/crew.py 的 choose()，这里不另算一套；小屋里谁在哪一格，看 now.json 那一份。"""
+    AT = "2027-01-15 15:00:00"
+
+    def setUp(self):
+        self.data = self.enterContext(patch.object(homes, "load", return_value=homes.HomeData.from_dict(HOME_DATA)))
+
+    @staticmethod
+    def one(where, labor, score, species="毛团"):
+        """where：数字是中枢第几只，(间, 格) 是还在小屋里的。"""
+        spot = f"中枢第 {where} 只" if type(where) is int else f"第 {where[0]} 间小屋第 {(where[1] - 1) // 4 + 1} 行第 {(where[1] - 1) % 4 + 1} 只"
+        return {"id": spot, "species": species, "labors": {labor: score}}
+
+    def crew(self, inside=(50,), boxed=(), labor=3, places=((2, "采集", True),), at=AT, species=1, **more):
+        """家园中枢的那一份，照 crew.json 存着的样子给。inside 是中枢里几只的分，boxed 是筛出来的名单上几只的分，None 是名单没看成。"""
+        def kibo(n, score, busy=""):
+            return crew.Kibo(species, HOME_DATA["species"][species - 1]["name"], False, ((labor, score, ""),), f"{'中枢' if busy else '筛出来的'}第 {n} 只", busy)
+        saved = crew.Saved(at, len(inside), len(inside), list(map(list, places)), hub=[kibo(n, score, crew.IN_HUB) for n, score in enumerate(inside, 1)],
+                           lists={} if boxed is None else {labor: [kibo(n, score) for n, score in enumerate(boxed, 1)]}, **more)
+        return json.loads(json.dumps(asdict(saved)))
+
+    def ask(self, *pets, box=None, **more):
+        raw = {"at": self.AT, "missing": [], "level": 1, "buildings": [], "pets": list(pets or [self.one((1, 1), "砍树", 20)]), "crew": self.crew(), "hole": ""} | more
+        return plan.home_first(raw, box or snapshot(), now=NOW)
+
+    def test_never_looked(self):
+        self.assertEqual(rules.Needs(), plan.home_first(None, snapshot()))
+        self.assertIn(plan.WHOLE, rules.Needs().first)
+
+    def test_the_switch_is_called_what_the_page_calls_it(self):
+        from src.ui.texts import t
+        self.assertEqual(t("homework.c_whole"), plan.WHOLE)
+
+    def test_cannot_make_sense_of_it(self):
+        self.assertEqual("", self.ask().first)
+        for more in ({"level": "乱写"}, {"at": None}, {"crew": {"hub": 1}}, {"crew": self.crew(places=((99, "采集", True),))}):
+            self.assertIn("看不明白", self.ask(**more).first)
+        self.data.side_effect = homes.NoHomeData("没有")
+        self.assertIn("看不明白", self.ask().first)
+
+    def test_half_a_look_is_no_look(self):
+        """小屋里一只都没有、中枢里该换谁没看过、那一份是更早一趟的，都当没看过。"""
+        self.assertIn("没看全", self.ask(self.one(1, "砍树", 20)).first)
+        for old in (None, self.crew(at="2027-01-15 14:59:59")):
+            said = self.ask(crew=old).first
+            self.assertIn("还不知道家园中枢里该换谁", said)
+            self.assertIn(f"不用打开「{plan.WHOLE}」", said)         # 小屋那一份是新的，只缺中枢，别叫他从头翻
+
+    def test_the_boxes_have_to_be_looked_at_after_a_swap(self):
+        """自己进游戏换了，又只重看了中枢：小屋那一份还当刚换上去的那只闲着，要带着小屋再看一遍。"""
+        pets = self.one(1, "砍树", 30), self.one((1, 1), "砍树", 60), self.one((1, 2), "砍树", 20)
+        ask = lambda *scores: self.ask(*pets, crew=self.crew(scores, (), at="2027-01-15 15:30:00", places=[(2, "采集", True)] * len(scores)), box=snapshot(pet(1, species=1))).first
+        self.assertEqual("", ask(30))
+        said = ask(60)
+        self.assertIn("家园中枢里换过奇波", said)
+        self.assertIn(plan.LOOK, said)
+        self.assertIn("家园中枢里换过奇波", ask(30, 60), "空着的位置补了一只，也一样")
+        self.assertEqual("", ask(31), "涨了分、那一趟没认清的，小屋里没有一样的：不拦，不然怎么看都过不去")
+
+    def test_an_old_look_does_not_count(self):
+        self.assertIn("家园是 10 天前看的", self.ask(at="2027-01-05 15:00:00").first)
+        self.assertIn("家园是 1 天前看的", self.ask(at="2027-01-14 15:00:00").first)
+
+    def test_it_says_what_the_home_page_says(self):
+        """那边劝换几只、换谁，这里就等换了那几只，话也一样；那边说不用换，小屋里分再高一点也不拦。"""
+        for inside, boxed, many in (((40, 45), (60, 70), 2), ((50, 45), (60,), 1), ((50,), (51,), 0), ((50,), (), 0)):
+            with self.subTest(inside=inside, boxed=boxed):
+                hub = self.crew(inside, boxed, places=[(2, "采集", True)] * len(inside))
+                swaps, _notes = crew.choose(crew.Saved.load(hub), self.data.return_value)
+                said = self.ask(*(self.one((1, n), "砍树", score) for n, score in enumerate(boxed, 1)), self.one((1, 9), "砍树", 10), crew=hub, box=snapshot(pet(1, species=1)))
+                self.assertEqual(many, len(swaps))
+                if not many:
+                    self.assertEqual(rules.Needs(first=""), said)
+                    continue
+                self.assertIn(f"家园还有 {many} 只换上去更好", said.first)
+                for swap in swaps:
+                    self.assertIn(swap.building, said.first)
+
+    def test_marked_ones_need_not_move_in(self):
+        """不想换上去的，标了「别动」就不再拦着：它本来也放不掉。标在看完家园以后也算。"""
+        pets, hub = self.one((1, 1), "砍树", 60), self.crew((30,), (60,))
+        self.assertIn("换上去更好", self.ask(pets, crew=hub, box=snapshot(pet(1, species=1))).first)
+        self.assertEqual(rules.Needs(first=""), self.ask(pets, crew=hub, box=snapshot(pet(1, species=1, mine={"pinned": True}))))
+
+    def test_another_of_the_marked_kind_stays(self):
+        """同一种的两只，只有一只标了「别动」：家园里认不出是哪一只，整种没比。没标的那只没有人说过用不上，先留着。"""
+        pets = self.one((1, 1), "砍树", 10), self.one((1, 2), "砍树", 60)
+        box = snapshot(pet(1, species=1, mine={"pinned": True}), pet(2, species=1))
+        said = self.ask(*pets, crew=self.crew((30,), (60, 10)), box=box)
+        self.assertEqual(("", [2]), (said.first, list(said.hold)))
+        self.assertIn("有一种标了「别动」，没比", said.hold[2])
+        self.assertEqual(rules.Needs(first=""), self.ask(*pets, crew=self.crew((59,), (60, 10)), box=box), "比了也不会劝换的，不多留")
+
+    def test_one_whose_talent_was_not_read_stays(self):
+        """名单上有天赋、卡没看成的：分不在最前面也留住它，它可能才是该换上去的。"""
+        hub = self.crew((60,), (62, 63))
+        hub["lists"]["3"][0]["labors"] = [[3, 62, "金"]]
+        said = self.ask(self.one((1, 1), "砍树", 62), self.one((1, 2), "砍树", 63), crew=hub, box=snapshot(pet(1, species=1), pet(2, species=1)))
+        self.assertEqual(("", [1, 2]), (said.first, sorted(said.hold)))
+        self.assertIn("天赋没看到", said.hold[1])
+
+    def test_a_place_left_empty_comes_first(self):
+        """上一回撤了一只没补上：撤下来的那只正闲在小屋里，补上以前不许放。"""
+        self.assertEqual("上一回没换完。请你去补上，再看一遍家园", self.ask(hole="上一回没换完。请你去补上，再看一遍家园。").first)
+
+    def test_work_that_was_not_compared_keeps_its_best(self):
+        """名单没看成的、锁着没认出是谁的、中枢里人不够的、这会儿停着的：那边没有劝换，可也没说够用。小屋里会的先留住，和位置一样多。"""
+        pets = [self.one((1, 1), "砍树", 20), self.one((1, 2), "砍树", 60), self.one((1, 3), "砍树", 40)]
+        box = snapshot(*(pet(n, species=1) for n in (1, 2, 3)))
+        two = [(2, "采集", True)] * 2
+        for hub, want, why in ((self.crew((50,), None), [2], "名单没看成"), (self.crew((50,), (), frozen=[3]), [2], "锁着精确派驻"),
+                               (self.crew((50,), (), places=two), [2, 3], "要 2 只，中枢里只有 1 只会"), (self.crew((50,), ()), [], ""),
+                               (self.crew((50,), None, places=[(2, "采集", False)]), [2], "这会儿都停着"),
+                               (self.crew((50,), (), places=[(2, "采集", True), (2, "采集", False)]), [2, 3], "有几座这会儿停着")):
+            with self.subTest(why=why):
+                said = self.ask(*pets, crew=hub, box=box)
+                self.assertEqual(("", want), (said.first, sorted(said.hold)))
+                self.assertTrue(all(why in words and "会砍树，" in words for words in said.hold.values()))
+
+    def test_what_the_home_could_not_read_stays(self):
+        """种类、几分没看清的，算不出用不用得上，只留住那一只。在中枢里的不算。"""
+        seats = [[1, 1, 1, ""], [1, 2, None, ""], [1, 3, 11, "派驻中"], [2, 5, 11, ""]]
+        said = self.ask(seats=seats, box=snapshot(pet(1, species=1), pet(2), pet(3), pet(5, box=2)))
+        self.assertEqual(("", [2, 5]), (said.first, list(said.hold)))
+        moved = self.ask(seats=seats, box=snapshot(pet(1, species=1), pet(5, box=2, species=12), boxes={1: NOW, 2: NOW}))
+        self.assertIn("换过位置", moved.first)
+
+    def test_what_was_left_out_is_written_down(self):
+        """小屋没看全的不拦，写在单子上；和小屋无关的不写。"""
+        said = self.ask(missing=["小屋看了 3 间，别的小屋里的奇波没算进来。", "点亮了哪些心得没有读，估出来的产量会偏低。", "第 4 座没看清是什么建筑，没算进去。"])
+        self.assertEqual(("", "家园有 1 处没看清，那里的奇波没算进来（小屋看了 3 间，别的小屋里的奇波没算进来）"), (said.first, said.note))
+        self.assertIn(said.note, sheets(pet(1), needs=said)["release"].note)
+
 
 class ApprovalTests(unittest.TestCase):
     def setUp(self):
@@ -181,10 +334,10 @@ class ApprovalTests(unittest.TestCase):
         self.sheet = self.make()
 
     def make(self, now=NOW, **settings):
-        return plan.make(self.box.snapshot(now), BOOK, OFF | settings, now=now)["release"]
+        return plan.make(self.box.snapshot(now), BOOK, OFF | settings, ready(), now)["release"]
 
-    def ask(self, sheet=None, approval=None, now=NOW + 1, genuine=None):
-        return plan.accept(sheet or self.sheet, approval, self.box, genuine or self.dialog.genuine, now)
+    def ask(self, sheet=None, approval=None, now=NOW + 1, genuine=None, needs=ready()):
+        return plan.accept(sheet or self.sheet, approval, self.box, genuine or self.dialog.genuine, now, needs)
 
     def refused(self, word, *args, **kwargs):
         before = self.box.released_today(NOW)
@@ -196,8 +349,19 @@ class ApprovalTests(unittest.TestCase):
     def test_a_real_click_works_once(self):
         approval = self.dialog.press(self.sheet)
         self.assertEqual((), self.ask(approval=approval))
-        self.assertEqual(20, self.box.released_today(NOW))
+        self.assertEqual(plan.BATCH, self.box.released_today(NOW))
         self.refused("用过", approval=approval)
+
+    def test_the_home_is_asked_about_again_at_the_door(self):
+        """出清单以后又看了一遍家园：还有更好的没换，就不放行。不给的当没看过。"""
+        self.refused("家园还有 1 只换上去更好", approval=self.dialog.press(self.sheet), needs=rules.Needs(first="家园还有 1 只换上去更好"))
+        self.refused("第 1 格）：先留着", approval=self.dialog.press(self.sheet), needs=ready(hold={self.sheet.items[0].pet: "先留着"}))
+        self.assertIn("还没看过家园", "；".join(plan.accept(self.sheet, self.dialog.press(self.sheet), self.box, self.dialog.genuine, NOW + 1)))
+
+    def test_more_than_fit_on_the_last_sheet(self):
+        with patch.object(plan, "BATCH", 20):
+            many = self.make()
+        self.refused("一次最多放 12 只", sheet=many, approval=self.dialog.press(many))
 
     def test_no_approval(self):
         self.refused("亲手")
@@ -266,7 +430,7 @@ class ApprovalTests(unittest.TestCase):
         self.box.wipe()
         fill(self.box, *(sight(1, n, only=set(PLAIN) - {"labour", "hobby", "talents", "trained"}) for n in range(1, 31)))
         sheet = self.make()
-        self.assertEqual(20, sheet.count)
+        self.assertEqual(plan.BATCH, sheet.count)
         self.assertIn("放之前自己看一眼", sheet.note)
         self.assertEqual((), self.ask(sheet=sheet, approval=self.dialog.press(sheet)))
         self.assertEqual("", plan.recheck(sheet.items[0], self.box, NOW + 60))
@@ -322,7 +486,7 @@ class ApprovalTests(unittest.TestCase):
         self.refused("用过", approval=approval)
         self.assertEqual(0, self.make().count)                  # 游戏显示的总数还是旧的：先重新读一遍
         fill(self.box, *(sight(p.box, p.slot) for p in self.box.pets()))
-        self.assertEqual(17, self.make().count)
+        self.assertEqual((plan.BATCH, 15), (self.make().count, self.make().left))
 
     def test_only_what_was_on_the_sheet_can_be_booked_off(self):
         approval = self.dialog.press(self.sheet)
@@ -339,7 +503,7 @@ class ApprovalTests(unittest.TestCase):
             self.box.mark_released(item.pet, approval.nonce)
         self.box.wipe()
         self.box.close_release(approval.nonce)
-        self.assertEqual(20, self.box.released_today(NOW))
+        self.assertEqual(plan.BATCH, self.box.released_today(NOW))
 
     def test_ask_again_before_each_one(self):
         """放行以后要一只只做上好几分钟：中途用户点了别动、锁上了，轮到它时就得停。"""
@@ -397,13 +561,12 @@ class OtherSheets(unittest.TestCase):
 
     def test_already_sorted_is_not_sorted_again(self):
         """界面自己已经分过一遍，两千只再分一遍要多花一百多毫秒。只要两张的，别的不出。"""
-        from unittest.mock import patch
         settings = rules.tidy(OFF | {"good": {"on": True}, "boxes": {"home": 0, "release": 5}})
         snap = snapshot(*(pet(slot, grade=grade, locked=slot % 2 == 0, special=slot == 3) for slot, grade in enumerate((1, 9, 9, 2, 9, 1), 1)))
-        whole, sorted_out = plan.make(snap, BOOK, settings, now=NOW), rules.sort_out(snap, BOOK, settings, now=NOW)
+        whole, sorted_out = plan.make(snap, BOOK, settings, ready(), NOW), rules.sort_out(snap, BOOK, settings, now=NOW)
         with patch.object(rules, "sort_out", side_effect=AssertionError("又分了一遍")):
-            self.assertEqual(whole, plan.draw_up(sorted_out, snap, BOOK, settings, NOW))
-            self.assertEqual({op: whole[op] for op in ("lock", "release")}, plan.draw_up(sorted_out, snap, BOOK, settings, NOW, ("lock", "release")))
+            self.assertEqual(whole, plan.draw_up(sorted_out, snap, BOOK, settings, NOW, needs=ready()))
+            self.assertEqual({op: whole[op] for op in ("lock", "release")}, plan.draw_up(sorted_out, snap, BOOK, settings, NOW, ("lock", "release"), ready()))
         self.assertTrue(whole["lock"].count and whole["release"].count, "两张都有东西，才比得出来")
 
     def test_two_thousand_in_two_seconds(self):

@@ -450,7 +450,7 @@ class ConsentTests(Panels):
         只停这一件：给别的 AI 用的接口开着的话，不能跟着关。"""
         from src.ui import actions
         body = self.show("consent")
-        for name, report, stops in (("home_dispatch", None, 1), ("home_dispatch", object(), 0), ("home_read", None, 0)):
+        for name, report, stops in (("home_dispatch", None, 1), ("home_swap", None, 1), ("home_dispatch", object(), 0), ("home_read", None, 0)):
             with self.subTest(name=name, over=report is not None):
                 self.said.clear()
                 self.consent.agree(*actions.SENDING)
@@ -500,6 +500,24 @@ class ConsentTests(Panels):
         self.assertEqual(len(self.consent.KINDS), len(body.rows))
         for title, _note in self.rows(body):
             self.assertFalse(any(word in title for word in JARGON), title)
+
+    def test_a_server_nobody_tried_is_named_in_plain_words(self):
+        """记的是 ja:egg，给人看的是「日服捡蛋」。收回的时候正在捡，马上停。"""
+        from src.ui.panels import Feed
+        from src.ui.ui_state import Facts
+        from src.ui import actions
+        body = self.show("consent")
+        now = datetime(2026, 12, 22, 12, 0, tzinfo=timezone(timedelta(hours=8)))
+        for who, name, facts, stops in (("ja:egg", "日服捡蛋", Facts(now, phase="run", picking=True), 1), ("zh-TW:chest", "繁中服捡每日宝箱", Facts(now, phase="run", flown="chest"), 1),
+                                        ("zh-TW:hunt", "繁中服打群落", Facts(now), 0)):
+            with self.subTest(who=who):
+                self.consent.agree("new_server", who)
+                body.feed(Feed(facts=facts))
+                env.pump()
+                self.assertEqual([f"试没人试过的：{name}"], [title for title, _note in self.rows(body)])
+                with patch.object(actions, "stop_all") as stop:
+                    self.press(body, f"试没人试过的：{name}")
+                self.assertEqual((stops, False), (stop.call_count, self.consent.given("new_server", who)))
 
     def test_rows_stay_put_while_nothing_changes(self):
         """每秒重画一遍的话，正按着的「收回」会被换掉，这一下就白点了。"""
@@ -992,10 +1010,12 @@ class WithTheRealShell(env.Case):
         body.show()
         env.pump()
         self.assertEqual("软件自己认", body.way.currentText())
+        from src.kibo import servers
+        self.assertEqual({"", "zh-CN", *servers.MADE}, {lang for lang, _name in body.WAYS}, "没做的服不能选")
         game_version.met("zh-TW", "")
         body.sync()
         self.assertIn("上回认成了繁中服", body.line.note.text())
-        for i, lang, says in ((1, "zh-CN", "照国服的来"), (3, "zh-TW", "繁中服现在只能跑图"), (0, "", "软件看画面上的字认")):
+        for i, lang, says in ((1, "zh-CN", "照国服的来"), (2, "ja", "日服现在只能跑图、捡蛋、捡每日宝箱"), (3, "zh-TW", "繁中服现在只能跑图、捡蛋、捡每日宝箱"), (0, "", "软件看画面上的字认")):
             body.way.activated.emit(i)
             with self.subTest(lang=lang):
                 self.assertEqual((lang, i), (game_version.chosen(), body.way.currentIndex()))

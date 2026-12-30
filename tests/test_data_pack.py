@@ -683,6 +683,22 @@ class WordsTest(Folder):
         with patch.object(data_pack.game_version, "last_seen", return_value=seen):
             return data_pack.state()
 
+    def test_other_servers(self):
+        """外服的地形核对过的不提；没核对过的说会飞高一点，不说谁新谁旧。"""
+        self.pack("200")
+        self.assertEqual(1, len(game_data.packages()))
+        for lang, name in (("ja", "日服"), ("zh-TW", "繁中服")):
+            with patch.object(data_pack.game_version, "server", return_value=lang), patch.object(data_pack.game_version, "ground", return_value="same") as ground:
+                self.assertEqual(("fits", "", 300), (self.told(300).kind, self.told(300).words, self.told(300).game), "看过版本的，设置里不能还说「打开过一次才知道」")
+                ground.assert_called_with(lang)
+                ground.return_value = "unknown"
+                away = self.told(300)
+                self.assertEqual("abroad", away.kind)
+                for word in (name, "没核对过", "照样", "飞高一点", "在旁边看着"):
+                    self.assertIn(word, away.words)
+                self.assertNotRegex(away.words, r"\d{3,}|[A-Za-z]|更新")
+                self.assertNotEqual(away, self.told(301), "又换了一版的，点过「知道了」也要再说")
+
     def test_four_cases(self):
         nothing = self.told(None)
         self.assertEqual("none", nothing.kind)
@@ -1149,6 +1165,17 @@ class RoutesTest(unittest.TestCase):
         self.assertEqual(self.NEW, self.go(True))
         self.assertEqual(4, len(self.said), self.said)
 
+    def test_segments_left_over_from_the_last_version_are_not_flown(self):
+        """盖着装的，旧版多出来的几段还留在随包那个文件夹里（1.2.5 新芽 9 段、弗利斯 11 段，1.2.6 是 5 段、8 段）：不能接在新的后面飞。"""
+        self.assertEqual(self.NEW, self.go(True))
+        few = self.ship("designed", 2, lambda i: {"name": f"新{i}", "replay": True})
+        for text, names in (('{"fls": 2}', ["新1", "新2"]), ('{"xysg": 2}', ["新1", "新2", "排3", "排4"]), ("坏了", ["新1", "新2", "排3", "排4"]), ("[]", ["新1", "新2", "排3", "排4"]),
+                            ('{"fls": 2}', ["新1", "新2"])):
+            (few / "segments.json").write_text(text, "utf-8")
+            with self.subTest(text):
+                self.assertEqual(names, self.go(True))
+        self.assertEqual(self.OLD, self.go(False))
+
     def test_same_choice_says_and_moves_nothing(self):
         self.go(True)
         before, self.said[:] = {p: p.stat().st_mtime_ns for p in self.now.rglob("*")}, []
@@ -1416,7 +1443,7 @@ class RoutesTest(unittest.TestCase):
         """两张图都带着自动排好的整套，和录制的那套名字对得上，写法是软件认得的。"""
         from src.kibo.route import Route
         home = Path(__file__).resolve().parents[1] / "assets" / "routes" / "designed"
-        for region, count in (("xysg", 9), ("fls", 11)):
+        for region, count in (("xysg", 5), ("fls", 8)):
             files = sorted(home.glob(f"full-{region}-*.json"))
             self.assertEqual([f"full-{region}-{i:02d}.json" for i in range(1, count + 1)], [f.name for f in files])
             for f in files:
@@ -1424,6 +1451,7 @@ class RoutesTest(unittest.TestCase):
                 route = Route.load(f)
                 self.assertEqual((region, f.stem, True, True, []), (route.region, route.name, route.replay, route.designed, route.actions))
                 self.assertGreaterEqual(len(route.waypoints), 2)
+        self.assertEqual({"xysg": 5, "fls": 8}, json.loads((home / "segments.json").read_text("utf-8")), "换了路线，一共几段也要跟着改")
 
 
 class TaskTest(unittest.TestCase):

@@ -66,7 +66,7 @@ Click a clip to see it on the website (Chinese). Unless noted, these are real re
 
 <picture><img src="https://kacarl19.github.io/ok-kibo/media/tag-risk-en.svg" height="38" alt="Uses mouse and keyboard, ban risk"></picture>
 
-It follows the real terrain close to the ground, goes around mountains, checks the places where Kibo appear, and goes back for missed spots at the end. In the latest runs, 新芽山谷 took 21 minutes and 弗利斯城邦 took 29, and each missed only two of the places where Kibo appear.
+It follows the real terrain close to the ground, goes around mountains, checks the places where Kibo appear, and goes back for missed spots at the end. In the latest run over both maps, 弗利斯城邦 took 26 minutes and 新芽山谷 took 19, or 50 minutes in all with the missed spots. Only 16 places where Kibo appear were not seen, all of them in caves.
 
 The clip shows a dragon mount. If in doubt, take the [butterfly mount](#choosing-a-mount) for your first run.
 
@@ -76,7 +76,7 @@ The clip shows a dragon mount. If in doubt, take the [butterfly mount](#choosing
 
 <picture><img src="https://kacarl19.github.io/ok-kibo/media/tag-look-en.svg" height="38" alt="Map and watching: no mouse or keyboard"></picture>
 
-See where you are, what is around you and which places were checked today. While you play yourself, 帮我盯着 (Watch for me) looks at the picture and notes rare Kibo for you.
+See where you are, what is around you and which places were checked today. 立体地图 (3D map) shows the hills, rocks, houses and caves standing up, and how high above the ground you are while it flies for you. While you play yourself, 帮我盯着 (Watch for me) looks at the picture and notes rare Kibo for you.
 
 The clip is an interface demo: the interface is real, the numbers are made up. The first half shows the map. The second half shows an automatic run, which does use the mouse and keyboard.
 
@@ -136,7 +136,7 @@ Click a spot on the map, then 去这里 (Go here). It stops outside boss areas. 
 
 <picture><img src="https://kacarl19.github.io/ok-kibo/media/tag-risk-en.svg" height="38" alt="Uses mouse and keyboard, ban risk"></picture> <picture><img src="https://kacarl19.github.io/ok-kibo/media/tag-trial-en.svg" height="38" alt="Experimental"></picture>
 
-Choose a few species and it goes round their spots, hoping for a rare one. When one appears, it stops and calls you. It works on the background desktop and on your own. The longest session so far was 33 minutes, in the background. Finding one is pure luck and [slow](#before-you-use-repeated-farming).
+Choose a few species and it goes round their spots, hoping for a rare one. When one appears, it stops and calls you. It works on the background desktop and on your own. The longest session so far was 62 minutes, in the background. **If you own a 星云伊欧, the app equips it before it starts, so that it reaches Kibo you cannot, and puts your team back afterwards.** Finding one is pure luck and [slow](#before-you-use-repeated-farming).
 
 <br clear="all">
 
@@ -162,7 +162,7 @@ Click the one that fits you.
 3. Click 地图 (Map) on the left to see where you are, what is around you and which places were checked today.
 4. To have rare Kibo noted while you play, click 帮我盯着 (Watch for me) on the home page.
 
-On the Traditional Chinese server, please use the map only for now. Map runs on the Japanese server were fixed in 1.2.5 and still need players to try them. 帮我盯着 (Watch for me) has not been tested there. 去这里 (Go here) and 飞这条 (Fly this) on the map do use the mouse and keyboard, so they are not part of it.
+On the Japanese and Traditional Chinese servers you can use the map in the same way. 帮我盯着 (Watch for me) has not been tested there. 去这里 (Go here) and 飞这条 (Fly this) on the map do use the mouse and keyboard, so they are not part of it.
 
 </details>
 
@@ -416,7 +416,7 @@ The picture must be 16:9, such as 1920×1080 or 2560×1440.
 | --- | --- |
 | System | 64-bit Windows 10 or 11 |
 | Memory | The game alone needs more than 9 GB and the app another 2 to 3 GB, so 16 GB is tight. |
-| Game | The PC client. Automatic features have only been tested on the mainland China server. On the Traditional Chinese server, please use the map only for now. Map runs on the Japanese server were fixed in 1.2.5 and still need players to try them. |
+| Game | The PC client. Automatic features have only been tested on the mainland China server. On the Japanese and Traditional Chinese servers it can do less, and nothing has been tested in the real game there. See [Features](#features). |
 | Game picture | 1920×1080 or 2560×1440. Both have been used for full runs. Version 1.1.0 was tested mostly at 1920×1080, with one short run at 2560×1440. |
 | Maps | 新芽山谷 and 弗利斯城邦. The more teleport points you have unlocked, the better it works. |
 | Mount | Ride one that can fly, and carry mount food. The app stops and tells you when the food runs out. |
@@ -477,6 +477,8 @@ Switch to 进阶 (Advanced), open 自动跑图 (Automatic run) and look at 飞�
 
 Everything below was tested on one PC only, the author's: mostly 1920×1080, background desktop, mainland China server. Your current desktop has had far less testing: map runs had one short test in 1.1.0, and repeated farming works there since 1.2.2: the author ran one full round, as fast as in the background. Daily chests work there too, but have not been tried yet. Defeating attackers while collecting has not come up in the real game on either desktop. Features marked <kbd>Experimental</kbd> have been tested even less, so please watch the first few runs. If you cannot find a page, switch to 进阶 (Advanced) at the top right.
 
+**On the Japanese and Traditional Chinese servers**, nothing has been tested in the real game, so please stay and watch. It can fly the map. For eggs and daily chests it takes just one the first time, then stops and asks you whether it went right; it carries on only after you say yes. It does not go where something overhead means flying in from the side. If Kibo attack, it does not fight back, so your character may lose health. It does not catch anything on the way. Repeated farming, looking through the homestead and tidying the warehouse do not work there yet, and another AI program can only watch.
+
 **These use the mouse and keyboard, with a [ban risk](#ban-risk):**
 
 - **Daily page:** 每天刷新 on the left. Things that renew at 4:00 every morning, on one page. Pick some and it does them in one go. If you stop halfway, it continues from there next time.
@@ -484,11 +486,11 @@ Everything below was tested on one PC only, the author's: mostly 1920×1080, bac
 - **Let the app plan a route** <kbd>Experimental</kbd>: 自动跑图 in Advanced, route set to 让软件规划. Choose the flight height and the longest time, and it plans a route by itself.
 - **Daily chests** <kbd>Trial</kbd>**:** 每天刷新 (Daily) on the left. The purple chests move every day; the app flies to each place, looks, and opens the chest if there is one. About 1 to 3 minutes per place. It works on both desktops; on your own since 1.2.2, not tried there yet. It skips places it cannot see clearly. Since 1.2.4 it flies in from the side when something covers a chest; in 12 such places it came back safely, but none of them had a chest that day. It runs from mimics without fighting. If ordinary Kibo attack, it defeats them first. If you agreed to egg or chest collection in an older version, agree once more under 看说明 on this page. In one full round of both maps in the background it opened 26 chests in 56 places; most of the rest had no chest that day.
 - **Egg collection:** 去捡 (Collect) in the egg row under 每天刷新 (Daily) on the home page, or 去捡蛋 (Collect eggs) below the map. Works. Do a run first: the app notes which nests have eggs as it passes them. Since 1.2.4 it flies in from the side when something covers a nest; that has worked once so far. If ordinary Kibo attack, it defeats them first. If you agreed to egg or chest collection in an older version, agree once more under 看说明 on the 每天刷新 (Daily) page. On your own desktop it does this since 1.2.2; it has not come up yet. The Kibo guarding the fixed large nests are around level 82, and it does not fight them with a party far below that.
-- **Repeated farming** <kbd>Experimental</kbd>: 反复打奇波 in Advanced. It works on both desktops; on your own since 1.2.2. The longest session so far was 33 minutes, in the background; on the author's own desktop, 11 minutes, a little over one round. If the app has looked through your characters in 配队养成, it picks the most upgraded one in the party; you can also choose. It only uses normal attacks, so strong normal attacks matter most.
+- **Repeated farming** <kbd>Experimental</kbd>: 反复打奇波 in Advanced. It works on both desktops; on your own since 1.2.2. The longest session so far was 62 minutes, in the background; on the author's own desktop, 11 minutes, a little over one round. If the app has looked through your characters in 配队养成, it picks the most upgraded one in the party; you can also choose. It only uses normal attacks, so strong normal attacks matter most.
 - **Go to a place** <kbd>Experimental</kbd>: click a spot on the map, then 去这里 (Go here). It stops outside boss areas.
 - **Draw a line and fly it** <kbd>Experimental</kbd>: 画路线 (Draw route) on the map, then 飞这条 (Fly this).
   Lines you drew in APbetterMap can be brought over: click 搜索与图层 (Search and layers) on the map, open the 画线 (Draw) tab and click 从更好的地图导入 (Import from APbetterMap). It accepts the old app's whole folder, a route file it saved, or a share code starting with `APBR1:`. You get a list first, showing how much of each line can be flown, and tick what you want. Each stroke becomes its own line. The old app's files are not changed.
-- **Warehouse and homestead** <kbd>Experimental</kbd>: 仓库家园 in Advanced. It pages through the game screens, then suggests which Kibo could be released and how to staff the homestead. It can lock the good unlocked ones for you: open 照着自己上锁 (Lock them yourself), then 让软件替你锁 (Let the app lock them). It shows the list first, ticks ten to start with, and acts only after you agree. Releasing and assigning you still do yourself.
+- **Warehouse and homestead** <kbd>Experimental</kbd>: 仓库家园 in Advanced. It pages through the game screens, then suggests which Kibo could be released and whom to swap in the homestead. It never suggests releasing special or locked ones, ones you can only get from eggs, or ones with an S or better stat. If the homestead page still suggests swaps, do those first; the release list comes after. It can lock the good unlocked ones for you: open 照着自己上锁 (Lock them yourself), then 让软件替你锁 (Let the app lock them). It shows the list first, ticks ten to start with, and acts only after you agree. Releasing and assigning you still do yourself.
 - **Connect your own AI** <kbd>Experimental</kbd>: AI in Advanced. You need your own API key and pay that provider directly. Asking it questions does not use the mouse and keyboard. Letting it look through the game, or letting another AI program on your PC operate the app, does.
 - **Teams and upgrades:** 配队养成. Suggests what to farm today and which characters to bring. The results have not been compared with real fights. Entering characters and levels yourself does not use the mouse and keyboard. 去游戏里看一遍 (Look through the game), which pages through your characters and bag for you, does.
 
@@ -512,19 +514,22 @@ Everything below was tested on one PC only, the author's: mostly 1920×1080, bac
 <summary><strong>Before you use repeated farming</strong></summary>
 
 - On your own desktop: open the game yourself and enter the open world first; the app does not start it for you. Leave the mouse and keyboard alone while it farms. If you switch to another window, it lets go of the keys, stops fighting and waits for you, for up to 3 minutes. Your character stands there meanwhile and may get hit. To stop, press the stop key (normally <kbd>F9</kbd>); there is no need to switch away. It still has to restore your world level, so stay in the game until it has stopped. The author has run one full round this way, so please watch the first few runs.
-- Kibo come back 10 minutes after they are beaten, so one round is planned to fit into 10 minutes. It sometimes takes longer: of the last 8 full rounds in the background, the fastest took 7 min 55 s, the slowest about 12 and a half minutes, and three went over. After a slow round the app visits fewer places. The page names the ones it leaves out.
+- **It helps a lot to own a 星云伊欧.** Whenever you attack, it shoots at the Kibo you have locked, up to 30 metres away or high above you, whichever character you play. The app keeps it out the whole time, checks every few seconds while you are on foot, and puts it away only when a rare Kibo may be near. The app works without it too, but will miss more of the high-flying ones.
+- **The app changes your team before it starts and puts it back afterwards.** It gives the character who fights a spare 星云伊欧, and if you have a ranged character who is about as strong, it lets her fight instead. It asks you the first time; to turn this off, use 开跑前替我换编队 (Change my team before farming) on the page. It writes down who had which Kibo before it touches anything, and restores that when it stops. If you closed the game halfway, it tells you how your team was and restores it when you start the next run.
+- Kibo come back 10 minutes after they are beaten, so one round is planned to fit into 10 minutes and link up with the first place again. On the author's round of 17 places and 37 Kibo, an hour of farming with a 星云伊欧 gave rounds of 9 to 12 minutes with 34 to 37 beaten. After a slow round the app visits fewer places. The page names the ones it leaves out.
+- If it did not beat enough at a place, it goes back once before the round ends.
 - Getting a rare one is pure luck and slow. At the author's pace, farming two kinds together takes about 20 hours on average, and a single kind takes one to four days.
 - After it has beaten the expected number it still turns a full circle and looks further away, and leaves only when none are left nearby.
-- Some species have very few places the app can reach; the page says why. Most bats live in caves, where you cannot land on a mount.
+- Some species have very few places the app can reach; the page says why. For those that live in caves, it teleports in by the boss icon, keeps away from the boss and runs to them; it sometimes misses one that flies very high.
 - Ordinary Kibo of other species are hit only when they stand right in the way. Rare ones are never attacked, whatever the species: the app stops and calls you.
-- Tall or high-flying Kibo are often not defeated.
+- Tall Kibo are often not defeated; neither are high-flying ones if you have no 星云伊欧.
 - The app lowers your world level first. When a rare one appears, it raises the level to the highest before you catch it, because levels and potential are better there; to skip this, set 抓之前先把世界等级调到 (World level before catching) to 不调 (Leave it). It restores your level when it stops. Check the top left of the in-game map afterwards.
 
 </details>
 
 ## Updating
 
-This page describes **1.2.5**. The interface is completely different from 1.0. If you are updating from 1.0, start with [what changes](#coming-from-10). If you still use 1.0.8, read the [1.0.8 guide](https://github.com/KaCarl19/ok-kibo/blob/v1.0.8/README.md) (Chinese).
+This page describes **1.2.6**. The interface is completely different from 1.0. If you are updating from 1.0, start with [what changes](#coming-from-10). If you still use 1.0.8, read the [1.0.8 guide](https://github.com/KaCarl19/ok-kibo/blob/v1.0.8/README.md) (Chinese).
 
 If a run is in progress, stop it first. How the update happens depends on how you open the app:
 

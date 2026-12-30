@@ -15,6 +15,7 @@ import src.kibo.map_service  # noqa: F401  它会把 bsm 的位置加进搜索�
 from src.kibo import camera, game_launcher as launch, kicked
 from src.kibo.camera_agent import ChildInputError
 from src.kibo.channel import pages
+from src.kibo.servers import Proof
 from src.tasks.AIControlTask import AUTO, PAID, RISK
 from src.ui import ok_patches
 from tests.test_pages import FIGHT, FLY, WALK, look as seen_as, real, world as outdoors
@@ -211,7 +212,8 @@ class Desk:
                      patch.object(launch, "save_shot"), patch("src.kibo.game_version.note"),
                      patch.object(launch, "game_path", return_value=Path("X:/game/AzurPromilia.exe")),
                      patch.object(launch, "launcher_path", return_value=Path("X:/app/launcher.exe")),
-                     patch.object(launch, "on_own_desktop", side_effect=lambda game: self.own),
+                     patch.object(launch, "on_own_desktop", side_effect=lambda game: self.own), patch.object(launch, "_processes", return_value=[]), patch("src.tasks.AIControlTask._met"),          # 认出外服会记进 user_data，那是主人的
+                     patch.object(launch, "of_game", return_value=Proof("zh-CN", "", False)),       # 假路径上没有文件，认不出是哪个服
                      patch.object(camera, "_boot_connection", side_effect=lambda shared, session: nullcontext(shared)),
                      patch("ok.child_session.win_api.current_session_id", side_effect=lambda: self.current),
                      patch("ok.child_session.win_api.child_session_id", side_effect=lambda: self.child),
@@ -235,7 +237,7 @@ class Desk:
     def look_at(task, image, boxes):
         """像素检查（加载、传送面板、首领血条、骑没骑）看的是真画面，假画面上写着是什么就是什么。"""
         return pages.Look(pages.read(boxes, 1280, 720), image.circle, getattr(image, "mounted", None), signs=getattr(image, "signs", frozenset()),
-                          lang=getattr(task, "_game_lang", None) or "zh-CN")
+                          lang=getattr(task, "_game_lang", None) or "")
 
     # 框架助手
     def call(self, cmd, **args):
@@ -1233,9 +1235,73 @@ class EnterWorldTests(unittest.TestCase):
 
     def test_foreign_client_is_left_to_the_user(self):
         desk = Desk(self, page("ログイン画面です", "ゲームをはじめる", "おしらせです"), opened=True)
-        with self.assertRaisesRegex(launch.LaunchPaused, "请手动把游戏开到大世界"):
+        with self.assertRaisesRegex(launch.LaunchPaused, "日服.*不会替你点"):
             desk.enter()
         self.assertEqual([], desk.sent)
+
+    def abroad(self, proof, *views, path="Y:/装在哪/AzurPromilia.exe", **more):
+        """后台桌面里已经开着的游戏，文件说是哪个服。返回停下来的话；走通了是空的。"""
+        desk = Desk(self, *views, opened=True)
+        desk.game["foreground"] = True
+        with patch.object(launch, "_processes", return_value=[(1, 3, "azurpromiliajp.exe"), (SESSION, 9, "azurpromilia.exe")]), \
+                patch.object(launch, "_path_of", side_effect=lambda pid: path if pid == 9 else "Z:/别的桌面.exe"), \
+                patch.object(launch, "of_game", side_effect=lambda exe: proof if str(exe) == (path or "azurpromilia.exe") else self.fail(f"问错了程序：{exe}")):
+            try:
+                desk.enter(**more)
+            except launch.LaunchPaused as error:
+                return str(error), desk.sent
+        return "", desk.sent
+
+    def test_the_running_game_is_told_apart_by_its_files(self):
+        """画面上一个外服的字都没读到，文件说是外服：标题页、公告、月卡、菜单一下都不点。已经在大世界的照旧接着跑。"""
+        notice, card, items = page("公告", "×"), page("月卡", "今日奖励", circle=True), page("获得", "点击下方空白处关闭", circle=True)
+        for lang, name in (("zh-TW", "繁中服"), ("ja", "日服")):
+            for view in (TITLE, notice, card, items, BAG, BLACK):
+                with self.subTest(name, view=[one.name for one in view.boxes]):
+                    said, sent = self.abroad(Proof(lang, "", True), view, monthly=True)
+                    self.assertIn(name, said)
+                    self.assertEqual([], sent)
+            self.assertEqual(("", []), self.abroad(Proof(lang, "", True), WORLD))
+        self.assertEqual(("", [TITLE_CLICK]), self.abroad(Proof("zh-CN", "", False), ON_TITLE, WORLD))
+
+    def test_korean_stops_even_in_the_world(self):
+        """韩服软件没有做：已经在大世界、家园的也停，一下都不点。"""
+        for view in (TITLE, page("公告", "×"), BAG, BLACK, WORLD):
+            for sure in (True, False):
+                with self.subTest([one.name for one in view.boxes]):
+                    self.assertEqual(("这是韩服，软件没有做韩服。请改开国服、日服或者繁中服的游戏，再点开始。", []), self.abroad(Proof("ko", "", sure), view, monthly=True))
+
+    def test_chosen_in_settings_counts_at_the_title_too(self):
+        with patch("src.kibo.game_version.chosen", return_value="ja"):
+            said, sent = self.abroad(Proof("zh-CN", "", True), TITLE)
+        self.assertIn("你在设置里选的是日服", said)
+        self.assertEqual([], sent)
+
+    def test_unknown_files_leave_it_to_the_screen(self):
+        """看不到装在哪的、文件认不出的：画面上认出是国服才点，和以前一样。"""
+        for path in ("", "Y:/装在哪/AzurPromilia.exe"):
+            self.assertEqual(("", [TITLE_CLICK]), self.abroad(Proof(None, "", False), ON_TITLE, WORLD, path=path))
+            for view in (page("開始旅程", "AppVer:1.0.2"), page("公告", "×", "適齡提示", "遊戲"), page("×", "公告", "開始旅程", "適齡提示")):
+                said, sent = self.abroad(Proof(None, "", False), view, path=path)
+                self.assertIn("繁中服", said)
+                self.assertEqual([], sent)
+            said, sent = self.abroad(Proof(None, "", False), page("藍色星原", "適齡提示"), page("公告", "×"), path=path)       # 字有像外服的，还凑不够数；「公告」哪个服都这么写
+            self.assertIn("没认出", said)
+            self.assertEqual([], sent)
+
+    def test_unknown_files_and_one_odd_glance_go_on(self):
+        """文件认不出、画面没画完时读岔了一块：那一眼不点，接着看。"""
+        odd = page("藍色星原")
+        self.assertEqual(("", [TITLE_CLICK]), self.abroad(Proof(None, "", False), odd, odd, ON_TITLE, LOADING, WORLD))
+        said, sent = self.abroad(Proof(None, "", False), odd)
+        self.assertIn("繁中服", said)
+        self.assertEqual([], sent)
+
+    def test_a_chinese_game_is_not_doubted_for_one_odd_block(self):
+        odd = page("开始旅程", "AppVer:1.0.2")
+        odd.boxes[0].raw_name = "開始旅程"                      # 原来读成了繁体
+        self.assertIn("繁中服", self.abroad(Proof(None, "", False), odd, path="")[0])
+        self.assertEqual(("", [("click", .5, .3)]), self.abroad(Proof("zh-CN", "", True), until(odd, ("click", .5, .3)), WORLD))
 
 
 # ---- 跑图自己的那几样 ----

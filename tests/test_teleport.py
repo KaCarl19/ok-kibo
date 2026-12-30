@@ -306,6 +306,14 @@ class BlindTeleportTest(unittest.TestCase):
     def test_explicit_itinerary_change_selects_destination_directly(self):
         self.check_blind_transfer(SimpleNamespace(located=False, region="fls"), changing=True)
 
+    def test_fix_on_the_new_map_before_going_there_is_not_believed(self):
+        """2026-12-27 实机：弗利斯飞完回新芽补漏，瀑布的水面被认成新芽的一处，没换大地图，连着五次没传成。"""
+        self.check_blind_transfer(SimpleNamespace(located=True, region="xysg", x=5000, y=5000, m_per_px=.25), changing=True)
+
+    def test_wrong_fix_but_the_map_says_another_region(self):
+        """认错了位置、又没人说过要换图：配不上的时候看一眼标题，写着别的图就换过去。"""
+        self.check_blind_transfer(SimpleNamespace(located=True, region="xysg", x=5000, y=5000, m_per_px=.25), shown="弗利斯城邦", trusted=True)
+
     def test_map_shows_another_region(self):
         """2026-12-22 实跑：人卡在新芽的树丛里认不出位置，要飞弗利斯，拿新芽的地图去配弗利斯，连着失败。"""
         self.check_blind_transfer(SimpleNamespace(located=False, region=None, m_per_px=None), shown="弗利斯城邦")
@@ -313,7 +321,7 @@ class BlindTeleportTest(unittest.TestCase):
     def test_map_already_shows_the_right_region(self):
         self.check_blind_transfer(SimpleNamespace(located=False, region=None, m_per_px=None), shown="新芽山谷")
 
-    def check_blind_transfer(self, lost, changing=False, shown=None):
+    def check_blind_transfer(self, lost, changing=False, shown=None, trusted=False):
         path = Path(__file__).resolve().parents[1] / "src/tasks/KiboRouteTask.py"
         with patch.dict("sys.modules", {"ok": SimpleNamespace(BaseTask=object)}):
             task_type = runpy.run_path(str(path))["KiboRouteTask"]
@@ -336,20 +344,21 @@ class BlindTeleportTest(unittest.TestCase):
         changing = changing or shown == "弗利斯城邦"
         state = Mock(side_effect=lambda: (
             landed if any(c.args == (.871, .926) for c in task.click.call_args_list) else lost))
-        failures = [] if changing or shown else [None] * 4
+        failures = [None] * 4 if trusted or not (changing or shown) else []
         with patch("src.kibo.susu.load", return_value=SimpleNamespace(points=[point])), \
                 patch("apmap.bsm.mapdata.MapData"), \
-                patch("src.kibo.teleport.register") as local, \
+                patch("src.kibo.teleport.register", return_value=None) as local, \
                 patch("src.kibo.teleport.register_global", side_effect=failures + [(1, (2000, 2000), .7)]) as whole:
             self.assertTrue(task_type._teleport_to_start(task, route, state))
-        local.assert_not_called()  # 没有定位就没有位置估计，只能整图配准
+        if not trusted:
+            local.assert_not_called()  # 没有定位就没有位置估计，只能整图配准
         if shown == "新芽山谷":
             task._open_region.assert_not_called()
         else:
             task._open_region.assert_called_once_with("xysg")
-        self.assertEqual(whole.call_count, 1 if changing or shown else 5)
+        self.assertEqual(whole.call_count, len(failures) + 1)
         task.click.assert_called_with(.871, .926)
-        if not changing or shown:
+        if not trusted and (not changing or shown):
             task.log_info.assert_any_call("当前位置认不出，打开地图直接传送到起点附近")
         self.assertFalse(any("从弗利斯城邦" in call.args[0] for call in task.log_info.call_args_list))
 

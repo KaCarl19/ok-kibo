@@ -29,11 +29,15 @@ def dev_tasks(user_data=os.path.join(os.path.dirname(os.path.dirname(os.path.abs
     return [["src.tasks.MeshPlanTask", "MeshPlanTask"]] if os.path.isdir(os.path.join(user_data, 'terrain_local')) else []
 
 def launcher_for(path):
-    """游戏 exe → 官方启动器；找不到启动器就不自动启动（返回 None，ok 会提示手动打开游戏）。"""
+    """游戏 exe → 官方启动器；找不到启动器、玩的是外服、认不出是哪个服的，不自动启动（返回 None，ok 会提示手动打开游戏）。"""
     from pathlib import Path
-    from src.kibo.game_launcher import launcher_path
+    from src.kibo import game_version
+    from src.kibo.game_launcher import launcher_path, refusal
+    from src.kibo.servers import of_game
     if not path or not game_exe(Path(path).name):
         return path
+    if refusal(of_game(path), game_version.chosen()):
+        return None
     found = launcher_path(path)
     return str(found) if found else None
 

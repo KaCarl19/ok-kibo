@@ -1,12 +1,13 @@
 """「不骑乘」不能悄悄让一整趟飞不起来；自动排好的路线按真实地形飞时，传送点怎么选。
 起因：1.1.0 的用户骑笑面蝠，「骑乘方式」是从 1.0 带过来的「不骑乘」，每段一起飞就卡住，首页「离地」一直写「还不知道」。"""
+from collections import Counter
 from math import dist
 from pathlib import Path
 from types import SimpleNamespace as NS
 import unittest
 from unittest.mock import Mock, patch
 
-from src.kibo import goto, no_go, susu
+from src.kibo import game_version, goto, no_go, susu
 from src.kibo.plain_words import classify
 from src.kibo.route import Route, Waypoint
 from src.kibo.teleport import METERS_PER_PIXEL
@@ -156,12 +157,14 @@ class MountWordsTests(unittest.TestCase):
 class StationTests(unittest.TestCase):
     """真的函数、随包的路线，一个点一个点问。"""
     # 从哪个传送点照直飞过去，都要穿过城区、别的禁飞区或者首领领地的。卡在这几个点上就跳到后面能去的点，漏了的由补漏去
-    NOWHERE = {("fls", 2): {17, 20, 28}, ("fls", 5): {4, 8, 9, 10, 11}}
+    NOWHERE = {("fls", 5): {12}, ("fls", 7): {16, 17, 18, 23, 25}}            # 理会以前手画的圈时（没有真实地形）是 9 个
 
     def setUp(self):
         nothing = Path(__file__).with_name("没有这个文件.json")
         for target, name in ((goto, "TERRITORY"), (no_go, "CONFIG")):         # 只看随包的，不看这台电脑学到的
             self.enterContext(patch.object(target, name, nothing))
+        self.enterContext(patch.object(no_go, "_known", return_value=True))        # 照真实地形飞的：这台电脑有没有数据包都照有的算
+        self.enterContext(patch.object(game_version, "server", return_value=None))
 
     @staticmethod
     def segment(**more):
@@ -171,13 +174,13 @@ class StationTests(unittest.TestCase):
         stations = {region: [p for p in susu.load().points if p.region == region and p.category == "transfer" and p.sub in ("transfer", "subTransfer")]
                     for region in ("xysg", "fls")}
         files = sorted(DESIGNED.glob("full-*.json"))
-        self.assertEqual(20, len(files))
+        self.assertEqual({"fls": 8, "xysg": 5}, Counter(path.stem[5:-3] for path in files))
         none = {}
         for path in files:
             route = Route.load(path)
             region, scale, k = route.region, METERS_PER_PIXEL[route.region], int(path.stem[-2:])
-            cities, grounds = no_go.zones(region, scale), goto._grounds(region)
-            may = module._way_rule(self.segment(), region, scale)
+            cities, grounds = no_go.zones(region, scale, True), goto._grounds(region)
+            may, clear = (module._way_rule(self.segment(), region, scale, spare) for spare in (0., 5.))
 
             def through(p, at):
                 """照直飞过去会穿过什么。"""
@@ -189,6 +192,8 @@ class StationTests(unittest.TestCase):
                     if got is not None:
                         self.assertFalse(through(got, at), f"从{got.name}过去要穿过城区或者首领领地")
                         self.assertLessEqual(dist((got.x, got.y), at) * scale, module.FAR_TRANSFER_M)
+                        if goto._crossed(grounds, scale, (got.x, got.y), at, 5.):          # 擦着首领领地边过去的，得是没有离得开的
+                            self.assertFalse([p.name for p in stations[region] if dist((p.x, p.y), at) * scale <= module.FAR_TRANSFER_M and clear((p.x, p.y), at)])
                         continue
                     none.setdefault((region, k), set()).add(i)
                     near = [p for p in stations[region] if dist((p.x, p.y), at) * scale <= module.FAR_TRANSFER_M]
@@ -214,13 +219,6 @@ class StationTests(unittest.TestCase):
                 self.assertEqual(name, module._select_transfer(self.segment(), "fls", point, scale)[0].name)
                 if len(points) == 2:
                     self.assertEqual("贴边的", module._select_transfer(self.segment(_off_bosses=False), "fls", point, scale)[0].name, "别的跑法规矩不动")
-
-    def test_shipped_routes_keep_off_the_edge_where_there_is_a_choice(self):
-        for region, k, i in (("xysg", 2, 9), ("xysg", 7, 6)):
-            route, scale = Route.load(DESIGNED / f"full-{region}-{k:02d}.json"), METERS_PER_PIXEL[region]
-            at = route.waypoints[i - 1].x, route.waypoints[i - 1].y
-            got, _far = module._select_transfer(self.segment(), region, route.waypoints[i - 1], scale)
-            self.assertFalse(goto._crossed(goto._grounds(region), scale, (got.x, got.y), at, 5.), f"{region} 第 {k} 段第 {i} 点")
 
     def test_landing_and_station_follow_the_same_rule(self):
         """落地以后从落脚处照直飞过去，也不许穿过首领领地。"""

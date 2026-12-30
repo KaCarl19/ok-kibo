@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 
 import psutil
 
-from src.kibo import game_launcher, game_screen, launcher_off
+from src.kibo import game_launcher, game_screen, launcher_off, servers
 
 MODE, NATIVE = "Screenmanager Fullscreen mode_h3630240806", "Screenmanager Resolution Use Native_h1405027254"
 WIDTH = "Screenmanager Resolution Width_h182942802"
@@ -142,7 +142,8 @@ class ScreenTests(unittest.TestCase):
 class LauncherTests(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch.multiple(launcher_off, ON=True, _next=0., _done=None))
-        self.wrote = iter(())
+        self.wrote, self.server = iter(()), servers.CN
+        self.enterContext(patch.object(servers, "of_game", lambda _exe: servers.Proof(self.server, "试的", False)))
         self.enterContext(patch.object(launcher_off, "_is_ours", side_effect=lambda path: "星原" in path))
         self.enterContext(patch.object(launcher_off, "BUSY_S", 0))
         self.game = NS(pid=7, info={"name": "AzurPromilia.exe", "create_time": 1.}, exe=lambda: "D:/星原/AzurPromilia_Game/AzurPromilia.exe")
@@ -163,6 +164,12 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(0, launcher_off.shut(), "他后来自己又打开的，不再动")
         self.game.info["create_time"] = 5.                         # 重开了一次游戏
         self.assertEqual(2, launcher_off.shut())
+
+    def test_another_server_is_left_alone(self):
+        """只看过国服启动器的写法：外服的、认不出是哪个服的，不关。"""
+        for self.server in (*servers.NAMES, None):
+            launcher_off._done = None
+            self.assertEqual((0, [0, 0, 0, 0]), (launcher_off.shut(Mock(side_effect=AssertionError("也不去请助手"))), self.shut()))
 
     def test_a_launcher_without_the_game_is_left_alone(self):
         """可能正在更新。"""

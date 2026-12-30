@@ -4,7 +4,7 @@
 
 [简体中文](../index.md) · [繁體中文](../zh-TW/index.md) · [Project home](https://kacarl19.github.io/ok-kibo/) · [Progress](https://ok-kibo-feedback.shimakazebz.workers.dev/)
 
-See where you are in Azur Promilia, fly 新芽山谷 and 弗利斯城邦 automatically, and save the location of rare Kibo on your own PC. You catch rare Kibo yourself. This page describes 1.2.5, which has a completely new interface. The app's own text is in Chinese only, so button names are given in Chinese with a translation.
+See where you are in Azur Promilia, fly 新芽山谷 and 弗利斯城邦 automatically, and save the location of rare Kibo on your own PC. You catch rare Kibo yourself. This page describes 1.2.6, which has a completely new interface. The app's own text is in Chinese only, so button names are given in Chinese with a translation.
 
 **Automatic runs, egg collection and Kibo farming can all get your account banned.** The app presses keys and moves the mouse for you, which may break the game's rules. This is also true when it runs in the background. If the publisher detects it, you may be banned and lose your characters, Kibo and anything you paid for. You take this risk yourself. To avoid it, use only the map or 帮我盯着 (Watch for me) on the app's home page. Neither uses your mouse or keyboard.
 
@@ -13,7 +13,7 @@ See where you are in Azur Promilia, fly 新芽山谷 and 弗利斯城邦 automat
 
 ## Download and install
 
-You need 64-bit Windows 10 or 11 and the PC client. Automatic features have only been tested on the mainland China server. On the Traditional Chinese server, please use the map only for now. Map runs on the Japanese server were fixed in 1.2.5 and still need players to try them.
+You need 64-bit Windows 10 or 11 and the PC client. Automatic features have only been tested on the mainland China server. Map runs also work on the Traditional Chinese and Japanese servers, but nobody has tried them in the real game yet, so please stay and watch.
 
 - Open the [latest stable release](https://github.com/KaCarl19/ok-kibo/releases/latest) and pick one file under Assets. Both contain the same app, and there is no longer a separate version for China and other regions. The `.exe` whose name starts with `ok-kibo-setup` is the installer. The `.7z` whose name starts with `ok-kibo-portable` is the portable version: extract all of it into a new folder and run `ok-kibo.cmd`. Use only English letters and digits in the folder name.
 - If you already have 1.0: opened through its launcher (ok-kibo 启动器), it changes to the new version by itself, without asking. Opened from the ok-kibo icon, or as the portable version, it tells you and changes only after you click 更新 (Update). To go back to the old interface after updating, open 设置 (Settings), click 用回旧界面 (Use the old interface) under 更新和关于 (Updates and about), then exit the app and open it again.
@@ -42,7 +42,7 @@ Then click 开始跑图 (Start). The first run covers only 新芽山谷 and take
 ## Egg collection and repeated farming
 
 - **Egg collection:** do a run first. The app notes which nests have eggs as it passes them. Then click 去捡 (Collect) in the egg row under 每天刷新 (Daily) on the home page. Large nests guarded by Kibo cannot be collected.
-- **Repeated farming, 反复打奇波 (experimental):** found in Advanced. It works in the background and on your own desktop. The longest session so far was 33 minutes, in the background, so please watch the first few. Ordinary Kibo of other kinds are fought only when they stand in the way. Rare ones of any kind are never fought. When a rare one appears, the app stops, raises the world level to the highest and calls you to catch it. It lowers the level before it starts, so check the top left of the in-game map afterwards to make sure it was restored.
+- **Repeated farming, 反复打奇波 (experimental):** found in Advanced. It works in the background and on your own desktop. Before farming, the app can equip 星云伊欧 for you and put your team back afterwards. The longest session so far was 62 minutes, in the background, so please watch the first few. Ordinary Kibo of other kinds are fought only when they stand in the way. Rare ones of any kind are never fought. When a rare one appears, the app stops, raises the world level to the highest and calls you to catch it. It lowers the level before it starts, so check the top left of the in-game map afterwards to make sure it was restored.
 
 ## What has and has not been tested
 

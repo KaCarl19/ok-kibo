@@ -487,6 +487,7 @@ class Kibo:
         self.code, self.level, self.special, self.low, self.pace, self.walk = code, level, special, low, pace, walk
         self.lift, self.size = FACTS.bodies[code]
         self.half = half or .45 * self.size
+        self.cards = Counter()                          # 各种卡在它身上失败过几张：每多一张，成功率往上跳一格
         self.turn_at, self.calm, self.here, self.angry, self.round = 0., True, True, False, 0.        # calm：还没惹过，名牌上有名字；angry：正追着人打；round：到了跟前每秒绕着人转几弧度
 
     right = property(lambda self: math.degrees(math.atan2(self.x, self.y)))
@@ -496,9 +497,12 @@ class Kibo:
 class Field:
     """真相都在这里：奇波在哪、选着哪张卡、准心压着谁。时间只在有人等的时候走。fuzz 是看得有多糊，0 是全看得清。
     follow：压住以后游戏自己转镜头跟着它，每秒最多几度（真投的连拍里量到 4 到 11 度）。deaf：进了星结界面以后几秒不理鼠标。stall：一张画面在路上卡住的机会。
-    lag：按下 G 过几秒界面才换。busy：另一条线程每两秒认一遍整屏的字，占住识字这么久。"""
+    lag：按下 G 过几秒界面才换。busy：另一条线程每两秒认一遍整屏的字，占住识字这么久。
+    refund：碰到了、又退回来一张的机会（主人的录像里 14 张有 3 张）。roll：准心刚压上，这么久以内写的成功率偏低。"""
 
-    def __init__(self, *kibos, seed=0, fuzz=0., pages=None, marks=True, odds=None, trouble=0., fate=None, new=False, follow=12., deaf=0., stall=0., lag=0., busy=0., grip=0.):
+    def __init__(self, *kibos, seed=0, fuzz=0., pages=None, marks=True, odds=None, trouble=0., fate=None, new=False, follow=12., deaf=0., stall=0., lag=0., busy=0., grip=0., refund=0., roll=0., slant=False):
+        self.slant = slant                              # 名牌、标记照斜着的距离算（真的多半是这样），不照平着的
+        self.refund, self.roll, self.lit = refund, roll, (None, 0.)              # lit：准心压着谁、从什么时候起
         self.rnd, self.fuzz, self.trouble = random.Random(seed), fuzz, trouble
         self.kibos = list(kibos) or [Kibo(special="异色")]
         self.t, self.right, self.up = 100., self.rnd.uniform(-3, 3) if fuzz else 0., self.rnd.uniform(-30, 10) if fuzz else 0.
@@ -514,6 +518,7 @@ class Field:
         self.unmarked_until = 0.                        # 标记会好一阵不见
         self.follow, self.deaf, self.deaf_until, self.stall, self.lag, self.busy, self.switch_at = follow, deaf, 0., stall, lag, busy, math.inf
         self.wall = math.inf                            # 往前走这么多米就顶着墙
+        self.back, self.dive = .6, False                # 往后退有往前走的几成快；骑着低头按前进会往下扎、按后退会往上升
         self.grip = grip                                # 锁着东西时，一下推出去的头几度被吃掉
         self.spoil = {}                                 # 哪一样永远看不清、看错成什么
 
@@ -532,6 +537,7 @@ class Field:
                 self.walked += abs(far)
                 for k in self.kibos:
                     k.x, k.y = k.x - far * math.sin(way), k.y - far * math.cos(way)
+                    k.low += self.dive * far * math.sin(math.radians(self.up))
             for k in self.kibos:
                 if k.pace and self.t >= k.turn_at:      # 走走停停，方向随便换
                     way = self.rnd.uniform(0, 2 * math.pi)
@@ -575,6 +581,10 @@ class Field:
     def at(self, k):
         return self.seen(k.x, k.y, -k.low)
 
+    def gone(self, k):
+        """它离人多远。"""
+        return math.hypot(k.metres, k.low) if self.slant else k.metres
+
     def off(self, k):
         """准心离它的身子还差几米。大个子的脖子也算，那里细。"""
         right, up, deep = self.at(k)
@@ -590,7 +600,9 @@ class Field:
         return min(hit, default=None, key=lambda k: k.metres)
 
     def rate(self, key, k):
-        return self.odds if self.odds is not None else plan.chance(FACTS, key, k.code, k.level, 1., plan.Plus(link=k.level, survey=0))
+        if self.odds is not None:
+            return min(1., self.odds * 1.1 ** k.cards[key])
+        return plan.chance(FACTS, key, k.code, k.level, 1., plan.Plus(link=k.level, survey=0, used=k.cards[key]))
 
     @property
     def chosen(self):
@@ -616,7 +628,7 @@ class Field:
             return
         self.cool_at = self.t + .5
         yaw, pitch = math.radians(self.right), math.radians(self.up)
-        self.card = dict(at=self.t, slot=slot, who=None, way=(math.sin(yaw) * math.cos(pitch), math.cos(yaw) * math.cos(pitch), math.sin(pitch)),
+        self.card = dict(at=self.t, slot=slot, row=self.throws[-1], who=None, way=(math.sin(yaw) * math.cos(pitch), math.cos(yaw) * math.cos(pitch), math.sin(pitch)),
                          eye=(-BEHIND_M * math.sin(yaw), -BEHIND_M * math.cos(yaw)), far=self.at(who)[2] if who else 15., spent=False, landed=False)
 
     def fly(self):
@@ -632,13 +644,16 @@ class Field:
             x, y, z = (a + b * gone for a, b in zip((*card["eye"], 0.), card["way"]))
             hit = [k for k in self.kibos if k.here and not self.slippery and math.dist((x, y, z), (k.x, k.y, -k.low)) <= k.half + .3]
             if hit:
-                card["who"] = self.throws[-1]["hit"] = min(hit, key=lambda k: math.dist((x, y, z), (k.x, k.y, -k.low)))
+                card["who"] = card["row"]["hit"] = min(hit, key=lambda k: math.dist((x, y, z), (k.x, k.y, -k.low)))
         who = card["who"]
         if who is None:
             if since >= 3.1:
                 card["slot"][1] += 1
                 self.card = None
             return
+        if self.refund and since >= .95 and card["spent"] and "paid" not in card:
+            card["paid"] = self.rnd.random() < self.refund
+            card["slot"][1] += card["paid"]
         if not card["landed"]:                          # 一碰到就收进卡里，名牌也没了；旁边同一群的马上变成敌人
             card["landed"], who.here = True, False
             self.provoke([k for k in self.kibos if k is not who and k.here and k.code == who.code and math.dist((k.x, k.y), (who.x, who.y)) < 15.])          # 同一群的才会；别的种类照样闲逛
@@ -652,6 +667,7 @@ class Field:
                 self.words = ((self.t, self.t + 3., "它跑了！看来是惹它不高兴了……"),)
             else:
                 who.here, who.calm, who.angry = True, False, fate == "angry"
+                who.cards[card["slot"][0]] += 1
         if card["fate"] != "caught" or not self.new:
             self.card = None
         elif since >= 6.8:
@@ -686,6 +702,10 @@ class Field:
             r["look"] = Sight(False) if self.inside else r["look"]
         sight = r["look"]
         shown = None if who is None or not sight.card or sight.card not in KINDS else round(self.rate(sight.card, who), 3)
+        if self.lit[0] is not who:
+            self.lit = who, self.t
+        if self.roll and shown is not None and self.t - self.lit[1] < self.roll:
+            shown = round(.7 * shown, 3)
         if bad(.01) and shown is not None:
             shown = round(rnd.random(), 3)
         r["aim"] = (Aim() if not sight.card else Aim(False, why="选中的是幻彩卡，不许投。", kind="rainbow") if sight.card == RAINBOW else Aim(False) if who is None
@@ -702,9 +722,10 @@ class Field:
         """特殊的头顶上带米数的标记，近了换成名牌，打起来就没有。在画面外面的贴在边上，指的方向是乱的；偶尔读漏一位。"""
         found = []
         for k in self.kibos:
-            if k.special and k.here and k.calm and SEEN_M < k.metres <= 95. and self.marks and self.t >= self.unmarked_until and not self.bad(.1):
+            if k.special and k.here and k.calm and SEEN_M < self.gone(k) <= 95. and self.marks and self.t >= self.unmarked_until and not self.bad(.1):
                 right, up, deep = self.seen(k.x, k.y, k.lift - k.low)
-                metres = round(k.metres) if not self.bad(.03) else self.rnd.choice((round(k.metres) % 10 or 1, round(k.metres) + 20))
+                metres = round(self.gone(k))
+                metres = metres if not self.bad(.03) else self.rnd.choice((metres % 10 or 1, metres + 20))
                 if deep > .3 and math.hypot(right / 33., up / 20.) < .97:
                     found.append(Mark(right, up, metres, False))
                 else:
@@ -718,7 +739,7 @@ class Field:
         found, locked, px = [], self.inside and self.under() is not None, lambda degrees: 935.3 * math.tan(math.radians(degrees))
         for k in self.kibos:
             right, up, deep = self.seen(k.x, k.y, k.lift - k.low)
-            if not k.here or k.metres > (SEEN_M if k.special else OTHERS_M) or deep <= .3 or self.bad(.08):
+            if not k.here or self.gone(k) > (SEEN_M if k.special else OTHERS_M) or deep <= .3 or self.bad(.08):
                 continue
             name = "" if not k.calm or self.bad(.05) else NAMES[k.code] if not self.bad(.05) else self.rnd.choice(("嘟嘟", "猪古刀", "口古力", "叶冠驰"))
             special = "" if not k.special else "特殊" if not k.calm or k.special == "闪光" else k.special
@@ -821,6 +842,7 @@ class Port:
     def __init__(self, field, cards, *, stop_at=math.inf, dark_at=math.inf, broken=(), lost=()):
         """broken：助手说没有按。lost：按下去了，回话丢了。stick()：这一张在路上卡几秒。"""
         self.field, self.stop_at, self.dark_at, self.broken, self.lost = field, stop_at, dark_at, broken, lost
+        self.back_at, self.let_go = math.inf, []        # 画面停住以后什么时候又来；什么时候全部松开过
         self.stick = lambda: field.rnd.uniform(.3, 1.) if field.stall and field.rnd.random() < field.stall else 0.
         self.gate = hands.gate(lambda frame: frame["look"], cards, lambda frame: frame["world"])
         self.keys, self.held, self.said, self.why, self.last, self.unsure = [], set(), [], "", None, False
@@ -828,13 +850,20 @@ class Port:
     def now(self):
         return self.field.t
 
+    @property
+    def reading(self):
+        """另一条线程是不是正占着识字。"""
+        return SimpleNamespace(locked=lambda: bool(self.field.busy) and self.field.t % (2. + self.field.busy) > 2.)
+
     def stopped(self):
         return self.why or ("你点了停止。" if self.field.t >= self.stop_at else "")
 
     def shot(self, after, wait):
         f, until = self.field, self.field.t + wait
         taken = .06 * (math.floor(max(f.t, min(after, 1e9)) / .06) + 1)
-        if taken + .05 > until or taken >= self.dark_at:
+        if self.dark_at <= taken < self.back_at:        # 停住的那一阵：又来了的，从那时候起取
+            taken = .06 * (math.floor(min(self.back_at, 1e9) / .06) + 1)
+        if taken + .05 > until:
             f.run(until)
             return None
         f.run(taken)
@@ -847,7 +876,7 @@ class Port:
         """隔得久了，真的快手早就又取了一张。"""
         if self.last is None or self.field.t - self.last.t > .2:
             self.last = play.Shot(frame := self.field.frame(), self.field.t, self.gate(frame))
-        return not self.stopped() and self.field.t < self.dark_at + .3 and name in self.last.ui
+        return not self.stopped() and not self.dark_at + .3 <= self.field.t < self.back_at and name in self.last.ui
 
     def down(self, name, within=None):
         assert name in hands.KEYS, name
@@ -870,7 +899,7 @@ class Port:
         if name == "throw":
             f.left_button()
         elif name in ("forward", "back"):
-            f.going = 1 if name == "forward" else -.6
+            f.going = 1 if name == "forward" else -f.back
         elif name == "mode":
             f.switch_at = f.t + f.lag
             if not f.lag:
@@ -902,6 +931,7 @@ class Port:
     def release(self):
         self.held.clear()
         self.field.going = 0
+        self.let_go.append(self.field.t)
 
     def aside(self, every, job):
         raise AssertionError("星结不用旁边的线程")
@@ -969,7 +999,7 @@ class OneExitTests(unittest.TestCase):
         self.assertEqual(1, presses.count(("self.port.down", "'throw'")))
         for name, what in presses:                      # 别处按的，名字都写死在那里，没有一个会是投卡
             self.assertTrue((name, what) in (("self.port.down", "'throw'"), ("self.port.down", "name")) or "throw" not in what, what)
-        self.assertEqual({"'mode'", "'flip'", "f'slot{n}' if n else 'flip'", "'forward' if go > 0 else 'back'"}, {what for name, what in presses if name == "self._press"})
+        self.assertEqual({"'mode'", "'dodge'", "'flip'", "f'slot{n}' if n else 'flip'", "'forward' if go > 0 else 'back'"}, {what for name, what in presses if name == "self._press"})
         self.assertEqual(1, self.source.count("mouse_left"), "只在键表里出现")
 
     def test_nothing_is_thrown_before_the_book_says_so(self):
@@ -991,6 +1021,7 @@ class Case(unittest.TestCase):
     def setUp(self):
         folder = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(patch.object(plan.os, "fsync"))
+        self.enterContext(patch.object(hands, "WAYS", hands.Ways()))         # 软件里先用慢的那一套，这里照快的考；慢的在 WaysTests 里也考
         self.path = Path(folder) / "capture_log.jsonl"
         self.rules, self.skips, self.picks = Rules(), Skips(), Picks()       # skips：不抓的名单，空的就是碰到什么都抓；picks：指定用哪种卡的单子
 
@@ -999,10 +1030,13 @@ class Case(unittest.TestCase):
         ticket = plan.agree(plan.Offer("眼前这只", codes, cards, each, most, (None,) * len(cards), 1e9, picks=self.picks), clock=lambda: 0.)
         return plan.Purse(ticket, lambda: self.rules, book, clock=lambda: 0., skips=lambda: self.skips, picks=lambda: self.picks)
 
-    def catch(self, field, *, special="特殊", codes=(), purse=None, port=None, eyes=None, halt=lambda: "", facts=FACTS, riding=False, around=(), roam=hands.ROAM_M, **more):
+    ways = None                                     # 用哪一套做法；不给就是现在用的那一套
+
+    def catch(self, field, *, special="特殊", codes=(), purse=None, port=None, eyes=None, halt=lambda: "", facts=FACTS, riding=False, around=(), roam=hands.ROAM_M, low=False, ways=None, facing=None, perch=False, expect=None, glide=None, paired=False, **more):
         self.field, self.mine = field, purse or self.purse(field)
         self.port = port or Port(field, self.mine.offer.listed, **more)
-        self.end = hands.catch(self.port, self.mine, plan.Target("它", special=special), eyes or Eyes(field), names=NAMES, codes=codes, facts=facts, plus=plan.Plus(survey=0), halt=halt, riding=riding, around=around, roam=roam)
+        self.end = hands.catch(self.port, self.mine, plan.Target("它", special=special), eyes or Eyes(field), names=NAMES, codes=codes, facts=facts, plus=plan.Plus(survey=0), halt=halt, riding=riding, around=around, roam=roam,
+                               low=low, ways=ways or self.ways, facing=facing, perch=perch, expect=expect, glide=glide, paired=paired)
         self.assertEqual(set(), self.port.held, "怎么结束都要松开")
         self.assertEqual(0, field.outside, "在星结界面外面按左键就是打它")
         self.assertTrue(self.end.why.endswith("。"), self.end.why)
@@ -1157,7 +1191,7 @@ class FlowTests(Case):
             field.on_tick = lambda field=field, hits=hits: setattr(field, "blood", 1. - .06 * sum(field.t >= t for t in hits))
             self.path.unlink(missing_ok=True)
             with self.subTest(hits=hits):
-                self.assertEqual(how, self.catch(field).how, self.end.why)
+                self.assertEqual(how, self.catch(field, ways=hands.SLOW).how, self.end.why)
                 self.assertFalse(field.inside)
                 self.assertTrue(all(t["t"] > hits[-1] + hands.CALM_S for t in field.throws))
                 self.assertEqual(how == "escaped", "先脱战" in self.end.why)
@@ -2053,13 +2087,13 @@ class WhichOneTests(Case):
         self.refused(field, "escaped", "没看到它")
 
     def test_one_lucky_look_is_not_enough(self):
-        """记完账以后，名牌隔一眼才看得到一次，凑不齐连着三眼：不投，那一张退回去。"""
+        """记完账以后，名牌隔一眼才看得到一次，凑不齐连着三眼：不投，那一张退回去。快做法不这么数：弧一直亮着，漏认一眼不算它走开。"""
         field, looks = Field(), []
         purse, eyes = self.purse(field), Eyes(field)
         spend, tags = purse.spend, eyes.tags
         purse.spend = lambda *args, **more: looks.append(1) or spend(*args, **more)
         eyes.tags = lambda *args: tags(*args) if not looks or not looks.append(1) and len(looks) % 2 else []
-        self.refused(field, "escaped", purse=purse, eyes=eyes)
+        self.refused(field, "escaped", purse=purse, eyes=eyes, ways=hands.SLOW)
         self.assertEqual({"back"}, {row["result"] for row in self.rows("result")})
 
     def test_every_condition_counts(self):
@@ -2598,7 +2632,7 @@ class TallNeighbourTests(Case):
         field.on_tick = lambda: setattr(field.kibos[1], "here", bool(field.throws) and field.t > field.throws[0]["t"] + 5.)
         self.catch(field)
         self.assertEqual(1, len(field.throws), self.end.why)
-        self.assertIn("挨着它", self.end.why)
+        self.assertRegex(self.end.why, "挨着它|不是它")        # 它挡在前面，准心压着的是它，成功率也是它的：没有跳那一格
 
     def test_one_that_is_running_at_us(self):
         """抬头看的时候它还在九米外、偏着二三十度，可是已经惹过了（没写名字），两秒就冲到跟前，站在卡要飞过去的地方。
@@ -3190,6 +3224,31 @@ class StopTests(Case):
                 self.assertIn("停住", end.why)
                 self.assertTrue(all(t <= 101. + after for t, _ in self.port.keys))
 
+    def test_the_picture_stops_for_a_moment(self):
+        """2026-12-27 实机：按下 G，卡面还没画出来，画面停了一秒多，软件说「游戏画面停住了」就退了出来，其实没卡死。先全部松开，再多等几秒；真不动了才收场。"""
+        for start, stays in product((.3, 1.2, 6., 9.), (1.6, 3.5)):
+            self.path.unlink(missing_ok=True)
+            field = Field(fate="caught")
+            port = Port(field, self.CARDS)
+            port.dark_at, port.back_at = 100. + start, 100. + start + stays
+            with self.subTest(start=start, stays=stays):
+                self.assertEqual("caught", self.catch(field, port=port).how, self.end.why)
+                self.assertTrue(field.throws and not any(100. + start + .4 < t < 100. + start + stays for t, _ in port.keys), port.keys)
+        field = Field(fate="caught")
+        port = Port(field, self.CARDS)
+        port.dark_at = 100.8
+        self.assertIn("停住", self.catch(field, port=port).why)
+        self.assertLess(field.t, 100.8 + 2 * (hands.FROZEN_S + hands.THAW_S) + 2.)
+        self.assertLess(min(t for t in port.let_go if t > 100.8), 100.8 + hands.FROZEN_S + .5, "停住了先松开，再等")
+
+    def test_stopped_while_the_picture_stands_still(self):
+        """画面停着、正等着的时候他点了停止：不等到底。"""
+        field = Field()
+        port = Port(field, self.CARDS, stop_at=103.)
+        port.dark_at = 100.8
+        self.assertIn("停止", self.catch(field, port=port).why)
+        self.assertLess(field.t, 104.)
+
     def test_it_never_takes_longer_than_it_said(self):
         self.rules = Rules(each=10, per_day=50)
         field = Field(fate="calm")
@@ -3644,7 +3703,10 @@ def herd(field):
     return tick
 
 
-def trip(seed, folder, *, kibos=4, fuzz=1., each=3, per_day=10, most=8, skips=Skips(), **world):
+FAST = hands.Ways()
+
+
+def trip(seed, folder, *, kibos=4, fuzz=1., each=3, per_day=10, most=8, skips=Skips(), ways=None, facing=False, **world):
     """一趟：一张清单、一本账，前后碰到几只特殊的，每只混在一群普通的里，有时旁边还有别的种类、另一只特殊的。返回每一只的结局和一份审计，审计里的都照假世界的真相数。"""
     rnd, tally, clock = random.Random(seed), Counter(), [0.]
     rules = Rules(per_day=per_day, each=each)
@@ -3681,8 +3743,14 @@ def trip(seed, folder, *, kibos=4, fuzz=1., each=3, per_day=10, most=8, skips=Sk
             field.on_tick = herd(field)
         before, began, port, count = sum(count for page in pages for _, count in page), field.t, Port(field, cards), len(plan_rows(book))
         with patch.object(plan.os, "fsync", lambda _: field.run(field.t + (field.rnd.uniform(1., 4.) if field.bad(.03) else .01))):          # 硬盘偶尔停住几秒
-            end = hands.catch(port, purse, plan.Target(f"{seed}-{n}", special="特殊"), Eyes(field), names=NAMES, facts=FACTS, plus=plan.Plus(survey=0), riding=down > 4., around=(code,), low=all(k.code != CAMEL for k in field.kibos))
+            end = hands.catch(port, purse, plan.Target(f"{seed}-{n}", special="特殊"), Eyes(field), names=NAMES, facts=FACTS, plus=plan.Plus(survey=0), riding=down > 4., around=(code,), low=all(k.code != CAMEL for k in field.kibos),
+                              ways=ways or FAST, facing=_wrap(it.right - field.right + random.Random(f"{seed}-{n}").gauss(0, 12.)) if facing else None)
         tally["秒"] += field.t - began
+        if field.throws:
+            tally.update({"投了的": 1, "按 G 到头一张": field.throws[0]["t"] - began})
+        tally["没成又投的间隔"] += sum(after["t"] - one["t"] for one, after in zip(field.throws, field.throws[1:]))
+        tally["又投了几张"] += max(0, len(field.throws) - 1)
+        tally["抓到的花了"] += (field.t - began) * (end.how == "caught")
         near = [k for k in field.kibos if k.here and k.special and k.metres < SEEN_M - 1.]          # 再远的，惹过以后标记、名牌都没有，站在这里怎么看都看不到
         field.run(field.t + 8.)                         # 还在路上的那张卡落了地再数
         clock[0] = field.t - 100. + 60.
@@ -3705,11 +3773,770 @@ def trip(seed, folder, *, kibos=4, fuzz=1., each=3, per_day=10, most=8, skips=Sk
     return ends, tally
 
 
+def _wrap(degrees):
+    return (degrees + 180.) % 360. - 180.
+
+
 def plan_rows(book):
     return [line for line in book.path.read_text(encoding="utf-8").splitlines() if '"throw"' in line] if book.path.exists() else []
 
 
+SHIPPED = hands.WAYS           # 软件里真用的那一套，测试把它换掉以前记下来
+
+
 ALWAYS_ZERO = ("投错了卡", "在外面按了左键", "一只超了", "一趟超了", "一天超了", "账比真的少", "账上没记的", "说抓到其实没有", "说不在其实还在", "用过卡没看清又被打", "旁边另有一只没看到", "清单外的", "停在里面没说", "键没松", "点过名的投了")
+
+
+class ManyField(Field):
+    """几张卡可以同时在飞，各判各的。"""
+
+    def __init__(self, *kibos, **more):
+        self.flying = []
+        super().__init__(*kibos, **more)
+
+    def left_button(self):
+        super().left_button()
+        if self.card:
+            self.flying.append(self.card)
+            self.card = None
+
+    def fly(self):
+        for card in list(self.flying):
+            self.card, before, self.words = card, self.words, ()
+            super().fly()
+            self.words = tuple(row for row in (*before, *self.words) if row[1] > self.t)
+            if self.card is None:
+                self.flying.remove(card)
+        self.card = None
+
+
+class WaysTests(Case):
+    """快做法（docs/spec/capture.md「快做法」）。慢的那一套每样也跑一遍：能整个退回去。"""
+
+    def both(self):
+        for name, ways in (("快", hands.Ways()), ("慢", hands.SLOW)):
+            self.path.unlink(missing_ok=True)
+            with self.subTest(name):
+                yield ways
+
+    def test_what_is_new_to_the_game_is_off(self):
+        """软件没在真游戏里做过的动作，实机看过才开。"""
+        self.assertEqual((False,) * 3, (hands.Ways().dodge, hands.Ways().ride, hands.Ways().volley))
+        self.assertFalse(any(vars(hands.SLOW).values()))
+        self.assertIs(hands.SLOW, SHIPPED, "实机单子 1 到 5 过了才改成 Ways()：反复打奇波、只抓眼前这一只不看别的门，一发版就用上")
+        self.assertGreater(hands.DUCK, hands.WEAK, "不然 dodge 开了也永远轮不到")
+        self.assertNotIn("dodge", hands.gate(lambda frame: Sight(False), self.CARDS, lambda frame: True)(None))
+
+    def test_a_card_that_came_back_after_it_hit(self):
+        """碰到了、又退一张给他：一秒左右就加回来。照样等结果，照样算用在它身上，可是手上的张数没变，下一张要对得上。"""
+        for ways in self.both():
+            end = self.catch(Field(fate="caught", refund=1.), ways=ways)
+            self.assertEqual(("caught", 1, 1), (end.how, end.thrown, self.mine.book.used()), end.why)
+            self.assertEqual(["caught"], [row["result"] for row in self.rows("result")])
+        for ways in self.both():
+            field = Field(fate="angry", refund=1.)
+            end = self.catch(field, ways=ways)
+            self.assertEqual(("left", 3, 3), (end.how, end.thrown, len(field.throws)), end.why)
+            self.assertEqual(1, len({row["count"] for row in self.rows("throw")}), "张数一直没变")
+            self.assertEqual(["escaped"] * 3, [row["result"] for row in self.rows("result")])
+
+    def test_only_one_look_at_the_missing_card(self):
+        """少一张只有半秒看得到，那一阵画面花了，只看清一眼：它的名牌也没了，就是投中了。"""
+        for ways in self.both():
+            field, seen = Field(fate="caught", refund=1.), []
+
+            def count(got, field=field, seen=seen):
+                low = field.throws and field.t - field.throws[-1]["t"] < 1. and any(n == 11 for n in got.values())
+                seen.extend([1] * bool(low))
+                return {n: None for n in got} if low and len(seen) > 1 else got
+            field.spoil["count"] = count
+            self.assertEqual("caught", self.catch(field, ways=ways).how, self.end.why)
+
+    def first(self, ways, seeds=range(8), seen=False, **more):
+        """按 G 到头一张丢出去，几趟里的中位数。"""
+        spent = []
+        for seed in seeds:
+            self.path.unlink(missing_ok=True)
+            field = Field(Kibo(special="异色", right=8., metres=7.), seed=seed, fate="caught", grip=10., roll=.3, **more)
+            purse = self.purse(field)
+            if seen:
+                purse.saw({key: n for page in field.pages for key, n in page if key in KINDS})
+                field.kibos[0].level = 2                    # 最便宜的就够用
+            self.assertEqual("caught", self.catch(field, ways=ways, low=True, purse=purse).how, self.end.why)
+            spent.append(field.throws[0]["t"] - next(t for t, name in self.port.keys if name == "mode"))
+        return sorted(spent)[len(spent) // 2]
+
+    def test_how_soon_it_is_thrown(self):
+        slow, quick = self.first(hands.SLOW), self.first(hands.Ways())
+        self.assertLess(quick, .7 * slow)
+        self.assertLess(quick, 6.5)                         # 头一回要认两页卡、先看一眼最便宜的，占一多半
+        self.assertLess(self.first(hands.Ways(), seen=True), 4.2)         # 这一趟认过卡的
+
+    def test_the_cards_are_looked_at_once(self):
+        """这一趟认过的卡不再认。他半路自己用掉了几张：对不上，重认一遍再投。"""
+        field = Field(fate="caught")
+        purse = self.purse(field)
+        self.catch(field, purse=purse)
+        self.assertEqual(1, self.port.names().count("flip"))
+        for taken, flips in ((0, 0), (3, 1)):
+            again = Field(fate="caught", pages=field.pages)
+            again.pages[0][1][1] -= taken
+            self.assertEqual("caught", self.catch(again, purse=purse).how, self.end.why)
+            self.assertLessEqual(flips, self.port.names().count("flip"))
+            self.assertEqual(flips, sum(said == "正在看手上有哪些卡" for said in self.port.said))
+
+    def test_the_number_is_still_rolling(self):
+        """准心刚压上，写的数先低后高：滚着的那个不算。"""
+        for roll in (.2, .5):
+            field = Field(Kibo(special="异色"), fate="caught", roll=roll)
+            self.path.unlink(missing_ok=True)
+            self.catch(field, ways=hands.Ways(), low=True)
+            row, = self.rows("throw")
+            self.assertAlmostEqual(field.rate(row["card"], field.kibos[0]), row["shown"], places=2)
+
+    def test_it_is_thrown_while_being_hit(self):
+        """看得清打人的那只站在别处，挨着打照投。血不到六成了、看不到是谁在打的，先脱战，一张不投：它多半就贴在跟前，会替那只挡卡。"""
+        for each, foe, how, thrown in ((.05, True, "caught", 1), (.2, True, "escaped", 0), (.35, True, "escaped", 0), (.05, False, "escaped", 0)):
+            field = Field(Kibo(special="异色"), *[Kibo(right=24., metres=6.)] * foe, fate="caught")
+            field.kibos[-1].calm = not foe
+            field.on_tick = lambda field=field, each=each: setattr(field, "blood", max(.05, 1. - each * int((field.t - 100.) / 1.2)))
+            self.path.unlink(missing_ok=True)
+            with self.subTest(each=each, foe=foe):
+                end = self.catch(field, ways=hands.Ways(), low=True)
+                self.assertEqual((how, thrown), (end.how, len(field.throws)), end.why)
+                self.assertEqual(how == "escaped", "先脱战" in end.why)
+
+    def test_the_next_card_right_after_it_broke_free(self):
+        """挣脱以后马上补：两张之间不到九秒，前一张没结果以前绝不投。每只三张照旧。"""
+        gaps = {}
+        for ways in self.both():
+            field = Field(Kibo(special="异色"), fate="angry", busy=.5)
+            end = self.catch(field, ways=ways, low=True)
+            self.assertEqual(("left", 3), (end.how, len(field.throws)), end.why)
+            self.assertTrue(all(after["t"] - one["t"] > 4.6 for one, after in zip(field.throws, field.throws[1:])))
+            gaps[ways.again] = field.throws[1]["t"] - field.throws[0]["t"]
+        self.assertLess(gaps[True], gaps[False] - 2.)
+        self.assertLess(gaps[True], 9.)
+
+    def test_the_rate_did_not_go_up(self):
+        """挣脱过的那只，同一种卡写的一定比刚才高。一点没变的是另一只：不投，先脱战。"""
+        field = Field(Kibo(special="异色"), fate="angry", odds=.5)
+        field.rate = lambda key, k: .5
+        end = self.catch(field, ways=hands.Ways())
+        self.assertEqual(("escaped", 1), (end.how, len(field.throws)), end.why)
+        self.assertIn("不是它", end.why)
+
+    def test_the_other_one_stands_there(self):
+        """旁边另有一只特殊的，抓走一只以后它走过来：早早看见一块名牌，不能就说没抓住。"""
+        for seed in range(6):
+            field = Field(Kibo(special="异色"), Kibo(special="异色", right=30., metres=9.), seed=seed, fate="caught")
+            self.path.unlink(missing_ok=True)
+            with self.subTest(seed=seed):
+                self.catch(field, ways=hands.Ways())
+                self.assertNotIn("escaped", [row["result"] for row in self.rows("result")][:1])
+
+    def test_where_the_map_says_it_is(self):
+        """照地图算它在背后：一下转过去，不一格一格找。"""
+        spent = []
+        for facing in (None, 170.):
+            field = Field(Kibo(special="异色", right=175.), fate="caught")
+            self.path.unlink(missing_ok=True)
+            self.assertEqual("caught", self.catch(field, ways=hands.Ways(), low=True, facing=facing).how, self.end.why)
+            spent.append(field.throws[0]["t"])
+        self.assertLess(spent[1], spent[0] - 1.)
+        field = Field(Kibo(special="异色"), fate="caught")  # 地图说错了，照旧找得到
+        self.path.unlink(missing_ok=True)
+        self.assertEqual("caught", self.catch(field, ways=hands.Ways(), low=True, facing=120.).how)
+
+    def test_stepping_aside_when_hit(self):
+        """dodge：血不到八成又挨一下，退出来闪一下再进去。闪避只在大世界里按，左键一下都没多按。"""
+        field = Field(Kibo(special="异色", right=100.), fate="caught")
+        field.on_tick = lambda: setattr(field, "blood", 1. if field.t < 101. else .85 if field.t < 103. else .7)
+        port = Port(field, self.CARDS)
+        port.gate = hands.gate(lambda frame: frame["look"], self.CARDS, lambda frame: frame["world"], dodge=True)
+        end = self.catch(field, ways=hands.Ways(dodge=True), port=port, low=True)
+        self.assertEqual("caught", end.how, end.why)
+        names = [name for name in port.names() if name in ("mode", "dodge", "throw")]
+        self.assertEqual(["mode", "mode", "dodge", "mode", "throw", "mode"], names)
+        rounds = []
+        for roam in (28., 5.):                      # 闪出去几米不知道往哪边：离首领的地盘还有多远，要扣掉
+            one = hands._Round(Port(field, self.CARDS), None, plan.Target("它", special="特殊"), Eyes(field), NAMES, (), FACTS, plan.Plus(), None, roam=roam, ways=hands.Ways(dodge=True))
+            with patch.object(one, "_press"), patch.object(one, "_until", return_value=True), patch.object(one, "_enter"):
+                one._sidestep()
+            rounds.append(one.roam)
+        self.assertEqual([28. - hands.DUCK_M, 0.], rounds)
+
+    def test_no_stepping_aside_after_a_card(self):
+        """投过一张的，闪开以后照原来的方向认不准是不是它：不闪，照旧接着投或者先脱战。"""
+        field = Field(Kibo(special="异色"), fate="angry")
+        field.on_tick = lambda: setattr(field, "blood", 1. if not field.throws else max(.65, 1. - .05 * int((field.t - field.throws[0]["t"]) / 2.)))
+        port = Port(field, self.CARDS)
+        port.gate = hands.gate(lambda frame: frame["look"], self.CARDS, lambda frame: frame["world"], dodge=True)
+        self.catch(field, ways=hands.Ways(dodge=True), port=port, low=True)
+        self.assertGreater(len(field.throws), 1, self.end.why)
+        self.assertNotIn("dodge", port.names())
+
+    def test_the_same_card_again(self):
+        """算式偏低，画面写的够用：没抓住以后接着用同一种卡，不因为手上没有画面的数就换更好的。投之前照样亲眼读一遍。"""
+        for ways in self.both():
+            field = Field(Kibo(special="异色", level=17), fate="calm")
+            field.rate = lambda key, k: min(1., .82 * 1.1 ** k.cards[key])
+            self.assertLess(plan.chance(FACTS, WHITE_CARD, DUDU, 17, 1., plan.Plus(link=17, survey=0)), .8)
+            self.catch(field, ways=ways, low=True)
+            self.assertEqual([WHITE_CARD] * 3, [t["key"] for t in field.throws], self.end.why)
+            self.assertEqual([.82, .902, .992], [round(row["shown"], 3) for row in self.rows("throw")], "写的是画面上的，不是猜的")
+
+    def test_it_came_back_and_we_never_saw_it(self):
+        """卡退回来了，可是投完一眼都没看到它：也许是碰到了、退了一张。照用掉算，只会少投，不会超。"""
+        for ways in self.both():
+            field = Field(Kibo(special="异色"), fate="caught")
+            field.on_tick = lambda field=field: setattr(field, "slippery", bool(field.throws))        # 真没碰到，三秒后加回来
+            field.spoil["plates"] = lambda got, field=field: [] if field.throws else got
+            field.spoil["marks"] = field.spoil["plates"]
+            end = self.catch(field, ways=ways, low=True)
+            self.assertEqual((1, 1), (len(field.throws), end.thrown), end.why)
+            self.assertEqual(1, self.mine.book.used())
+            self.assertEqual(["escaped"], [row["result"] for row in self.rows("result")])
+            self.assertIn("没看清碰没碰到它", end.why)
+
+    def slow_reader(self, field, times):
+        """识字慢几倍的电脑。"""
+        eyes = Eyes(field)
+        cost = eyes._cost
+        eyes._cost = lambda seconds, reads=False: cost(seconds * times, reads)
+        return eyes
+
+    def test_a_slow_computer(self):
+        """识字慢三倍、五倍：认完名牌那张画面早就过了 0.3 秒，再截一张看弧没断就按。以前一张都投不出去。按下去的那一刻，新的那张还在时限里。"""
+        for ways, times in product(self.both(), (3., 5.)):
+            self.path.unlink(missing_ok=True)
+            field = Field(Kibo(special="异色"), fate="caught")
+            with self.subTest(times=times):
+                self.assertEqual("caught", self.catch(field, ways=ways, low=True, eyes=self.slow_reader(field, times)).how, self.end.why)
+                self.assertEqual([True], [t["special"] for t in field.throws])
+
+    def test_a_slow_computer_and_it_got_away(self):
+        """字认完、再截那一张的时候，弧已经断了、手里换了卡、刚挨了一下：不按。"""
+        field = Field(Kibo(special="异色"))
+        one = hands._Round(Port(field, self.CARDS), None, plan.Target("它", special="特殊"), Eyes(field), NAMES, (), FACTS, plan.Plus(), None, ways=hands.Ways())
+        good = Sight(True, 1, (Slot(WHITE_CARD),), "绿")
+
+        def held(*seen, hit=False, step=.1):
+            seen = list(seen)
+
+            def glance():
+                field.t += step
+                one.seen, one.hit_at = field.t, field.t if hit else one.hit_at
+                return None, seen.pop(0) if len(seen) > 1 else seen[0]
+            one.seen = field.t - .4
+            with patch.object(one, "_glance", glance):
+                return one._held(WHITE_CARD)
+        self.assertTrue(held(good))
+        self.assertTrue(held(Sight(None), good), "看糊的那张不算，再看一张")
+        for name, seen in (("弧断了", replace(good, arc="")), ("换了卡", Sight(True, 1, (Slot(BLUE_CARD),), "绿")), ("一直看不清", Sight(None))):
+            with self.subTest(name):
+                self.assertFalse(held(seen))
+        self.assertFalse(held(Sight(None), good, step=1.), "离认过名牌的那一眼太久了")
+        self.assertFalse(held(good, hit=True))
+        one.slow = True
+        self.assertFalse(held(good), "在路上卡过的，是老早以前的样子")
+
+    def test_another_one_walks_up_while_we_write_it_down(self):
+        """记账的时候硬盘卡了几秒，旁边走来一只：不能还是只看一眼就按，照旧连着三眼。"""
+        looks = {}
+        for comes in (False, True):
+            self.path.unlink(missing_ok=True)
+            field, log = Field(Kibo(special="异色"), Kibo(right=150., metres=15.), fate="caught"), []
+            sure = hands._Round._sure
+
+            def counted(this, frame, sight, key, last=False):
+                got = sure(this, frame, sight, key, last)
+                log.append((this.seen, got[1]))
+                return got
+
+            def stuck(_, field=field, comes=comes, log=log):
+                if comes:
+                    field.kibos[1].x, field.kibos[1].y = 3.2, 8.
+                field.throws or log.clear()         # 只数最后记账以后、按下去以前的
+            with patch.object(plan.os, "fsync", stuck), patch.object(hands._Round, "_sure", counted):
+                self.assertEqual("caught", self.catch(field, ways=hands.Ways(), low=True).how, self.end.why)
+            looks[comes] = sum(fine for t, fine in log if t < field.throws[0]["t"])
+        self.assertEqual(1, looks[False])
+        self.assertGreaterEqual(looks[True], 3)
+
+    def test_looking_down_when_it_was_caught(self):
+        """快做法不放平镜头，抓到的时候可能正低着头：平着转的那一圈看不到旁边另一只特殊的，要抬起头再转一圈。漏了就会接着在这里打，把它打死。"""
+        field = Field(Kibo(special="闪光", low=5.5, metres=7.), Kibo(special="星彩", code=PIG, right=175., metres=7., low=.8), fate="caught", marks=False)
+        field.up = -35.
+        end = self.catch(field, ways=hands.Ways(), low=True)
+        self.assertEqual(1, len(field.throws), end.why)
+        self.assertFalse(end.alone, end.why)
+
+    def shook(self, *others, right=35., level=None, seen=False, ways=None, **more):
+        """头一张没抓住：它挣脱出来，跑到右边这么多度，头上只剩 SPECIAL 和等级，没有名字。接着再投就抓得住。others 是那时候才走过来的别的特殊奇波，seen 是投之前就在眼前。"""
+        self.path.unlink(missing_ok=True)
+        field = Field(Kibo(special="异色", metres=7.), *others, fate="calm")
+        for other in others:
+            other.here = seen
+
+        def tick():
+            if field.throws and field.card is None and field.fate == "calm":
+                it, way = field.kibos[0], math.radians(field.right + right)
+                field.fate, it.x, it.y, it.calm, it.level = "caught", 7. * math.sin(way), 7. * math.cos(way), False, level or it.level
+                for other in others:
+                    other.here = True
+        field.on_tick = tick
+        return field, self.catch(field, ways=ways or hands.Ways(), low=True, **more)
+
+    def test_the_only_one_there_is_still_it(self):
+        """2026-12-27 实机：头一张没抓住，它挣脱出来跑到一边，头上只写 SPECIAL Lv.47，软件说「附近还有一只特殊奇波，看不出是不是它」就收工了；从头到尾只有这一只，第二张的把握是 97%。
+        投之前没见过别的特殊奇波、等级一样、方向也说得过去：就是它，接着投。"""
+        for right, perch in product((24., 35., -40.), (True, False)):
+            with self.subTest(right=right, perch=perch):
+                field, end = self.shook(right=right, riding=perch, perch=perch)
+                self.assertEqual(("caught", 2, 2, 0), (end.how, end.thrown, len(field.throws), end.others), end.why)
+                self.assertTrue(all(row["who"] is field.kibos[0] for row in field.throws))
+
+    def comes(self, right, at, *, text=True, marked=False, crowd=False):
+        """原来那只必中；投完 at 秒，另一只同等级、没写名字的从右边这么多度走过来。marked：投之前它就在旁边十三米，挂着标记。crowd：旁边还站着一只普通的，卡也可能让它挡了。
+        返回 (头一张记成怎么样, 投给它几张)。"""
+        self.path.unlink(missing_ok=True)
+        field = Field(Kibo(special="异色", metres=7.), Kibo(special="异色", right=right, metres=13.), *[Kibo(right=-28., metres=8., code=PIG)] * crowd, fate="caught")
+        other, came = field.kibos[1], []
+        other.here = other.calm = marked
+
+        def tick():
+            if field.throws and not came and field.t - field.throws[0]["t"] >= at:
+                way = math.radians(field.right + right)
+                came.append(vars(other).update(here=True, calm=False, x=9. * math.sin(way), y=9. * math.cos(way), walk=(-math.sin(way), -math.cos(way))))
+            other.walk = (0., 0.) if other.metres < 7. else other.walk
+        field.on_tick = tick
+        if not text:
+            field.spoil["text"] = lambda got: ""
+        self.catch(field, ways=hands.Ways(), low=True, riding=True, perch=True)
+        row = self.rows("result")[0]
+        return "wrong" if row.get("wrong") else row["result"], sum(one["who"] is other for one in field.throws)
+
+    def test_another_one_walks_up_after_it_was_caught(self):
+        """原来那只抓到了，另一只这时候才走过来：写着抓到了的，不能照「只有它一只」改判成「抓到的是旁边那只」，再投一张给它。字没读到的，也不能它一露面就说没抓住。"""
+        ways = [(right, at) for right in (-50., -35., -25., 25., 35., 50.) for at in (1.5, 2.8, 4.)]
+        for (right, at), crowd in product(ways, (False, True)):
+            with self.subTest(right=right, at=at, crowd=crowd):
+                self.assertIn(self.comes(right, at, crowd=crowd), (("unknown", 0), ("wrong", 0)) if crowd and abs(right) < 30. else (("unknown", 0),))         # 旁边还站着别的、它又走到差不多同一个方向上：分不清卡是不是让旁边那只挡了，照旧先脱战，也不投
+        self.assertEqual({("unknown", 0)}, {self.comes(35., at / 10., crowd=True) for at in range(33, 46)}, "正要写字的那一阵露面的：等写字的时候过了再说")
+        for marked in (False, True):
+            thrown = [self.comes(right, at, text=False, marked=marked)[1] for right, at in ways]
+            with self.subTest(marked=marked):
+                self.assertEqual(0, sum(thrown), "字没读到的：它早早就露面，那时候投中的还在卡里，就是另一只")
+
+    def test_a_mark_beside_its_plate_is_another_one(self):
+        """它的名牌看得见的时候，自己头上没有标记：画面上哪怕只有一个标记，也是另一只的，挣脱以后不能就当是它。外面说旁边还有一只的也一样。"""
+        for more, fine in (({}, True), (dict(mark=True), False), (dict(paired=True), False)):
+            field = Field(Kibo(special="异色", metres=7.), *[Kibo(special="异色", right=20., metres=14.)] * more.pop("mark", False), fate="caught")
+            self.path.unlink(missing_ok=True)
+            end = self.catch(field, ways=hands.Ways(), low=True, **more)
+            self.assertEqual((not fine, 1), (end.paired, len(field.throws)))
+        field = Field(Kibo(special="异色", metres=7.), Kibo(special="异色", right=20., metres=14.), fate="caught")
+        field.on_tick = lambda: setattr(field.kibos[1], "here", field.t < 103.5)
+        self.path.unlink(missing_ok=True)
+        end = self.catch(field, ways=hands.Ways(), low=True)
+        self.assertGreater(field.throws[0]["t"], 103.6)
+        self.assertTrue(end.paired, "瞄的时候见过一眼，投的那一刻它没了，也算")
+
+    def test_when_it_may_be_another_one(self):
+        """等级不一样、投之前就见过另一只、眼前一下有两只：照旧小心，不投第二张。慢的那一套照旧。"""
+        for name, others, more in (("等级不一样", (), dict(level=15)), ("投之前就有两只", (Kibo(right=-20., metres=8., special="星彩", code=PIG),), dict(seen=True)),
+                                   ("冒出来两只", (Kibo(right=52., metres=7., special="异色", code=PIG),), {}), ("慢的那一套", (), dict(ways=hands.SLOW))):
+            for other in others:
+                other.calm = more.get("seen", False)
+            with self.subTest(name):
+                field, end = self.shook(*others, **more)
+                self.assertEqual(1, len(field.throws), end.why)
+                self.assertNotIn(end.how, ("caught", "gone"))
+
+    def below(self, metres, low, *, glide=lambda *_: 40., right=0., walk=(0., 0.), fate="caught", speed=9., slant=False, tick=None, hidden=False, **more):
+        """骑着悬在半空，它在平着 metres 米外、低 low 米的地方，会飞、会走。坐骑快；低着头按前进会往下扎，按后退会往上升。hidden：低头超过三十三度去套它，名牌就被成功率盖住。post 是进来的地方钉着的一根桩：人挪到哪了照它看。"""
+        self.path.unlink(missing_ok=True)
+        field = Field(Kibo(special="异色", right=right, metres=metres, low=low, walk=walk), Kibo(metres=0., low=50.), fate=fate, slant=slant)
+        field.speed, field.back, field.dive, self.post = speed, 1., True, field.kibos[1]
+        self.post.here, self.trail = False, []
+        if hidden:
+            field.spoil["plates"] = lambda tags: [] if field.under() and field.up < -33. else tags
+        field.on_tick = lambda: (self.trail.append((-self.post.x, -self.post.y, self.post.low - 50.)), tick and tick(field))
+        return field, self.catch(field, ways=hands.Ways(), riding=True, perch=True, low=True, glide=glide, **more)
+
+    def test_it_is_right_below_us(self):
+        """2026-12-27 实机六次没成的：会飞的那只凑到人脚底下，名牌出了画面，或者被成功率挡住，软件只会转圈、往前走。首席每次往后退十来米，马上就能投。
+        站位本来就比它高四米半到六米，镜头还要再高一点，所以低六七米才是平常的：平着转多少圈都看不到它。"""
+        for metres, low in product((.5, 1., 1.5, 2.), (5., 6., 7.)):
+            for right, slant in ((0., True), (60., False), (180., True)):
+                with self.subTest(metres=metres, low=low, right=right, slant=slant):
+                    field, end = self.below(metres, low, right=right, facing=right, slant=slant)
+                    self.assertEqual(("caught", 1), (end.how, len(field.throws)), end.why)
+                    self.assertLess(field.throws[0]["t"], 125.)
+                    self.assertLess(abs(self.post.low - 50.), 1., "挪以前先放平镜头：低着头退是往上升")
+
+    def test_backing_off_is_what_does_it(self):
+        """看得太陡、名牌被成功率盖住的：退了才投得成，一步不许退就投不成。"""
+        for metres, low in ((1., 5.), (1.5, 6.), (2., 5.)):
+            thrown = []
+            for stands in (3, 0):
+                with self.subTest(metres=metres, low=low, stands=stands), patch.object(hands, "STANDS", stands):
+                    field, end = self.below(metres, low, slant=True, hidden=True)
+                    self.assertEqual(bool(stands), "back" in self.port.names())
+                    thrown.append(len(field.throws))
+            self.assertEqual([1, 0], thrown, self.end.why)
+        field, end = self.below(1., 8., slant=True, hidden=True)
+        self.assertTrue(end.restand and end.away and end.below > 5., "退开了、走近又太陡：是停高了，出去停低一点，不来回退")
+
+    def test_far_below_with_its_mark_stuck_to_the_bottom(self):
+        """2026-12-27 实机 052026：它在正下方，标记一直贴在画面底边，写着 16、17 米，转了三十秒说没看到。头低下去量清楚：在脚底下、低这么多，出去停低一点。"""
+        for metres, low in ((1., 16.), (3., 17.)):
+            with self.subTest(metres=metres, low=low):
+                field, end = self.below(metres, low, slant=True, facing=0.)
+                self.assertEqual(("escaped", True), (end.how, end.restand), end.why)
+                self.assertAlmostEqual(low, end.below, delta=2.5)
+                self.assertLess(field.t, 118., "不耗到时候")
+
+    def test_backs_off_when_its_plate_is_hidden_from_above(self):
+        """从上面看下去，它的名牌正好被准心上面的成功率盖住：套着它也认不出来。退开、看得平一点就露出来了。"""
+        for metres in (2., 3.5):
+            with self.subTest(metres=metres):
+                field, end = self.below(metres, 5., hidden=True)
+                self.assertEqual("caught", end.how, end.why)
+                self.assertIn("back", self.port.names())
+                self.assertLess(field.throws[0]["t"], 120.)
+
+    def test_it_comes_after_us_again_and_again(self):
+        """退开了它又凑过来，准心一直压不住它：退几次有数，不会没完没了。坐骑比算的快一半，退三次就差出去十来米，身后有墙的不能退进墙里。"""
+        def follows(field):
+            it, field.slippery = field.kibos[0], True
+            it.walk = (-5. * it.x / it.metres, -5. * it.y / it.metres) if it.metres > 2.5 else (0., 0.)
+        for wall, speed, backs in ((99., 9., hands.STANDS), (99., 13., hands.STANDS), (18., 13., 1), (14., 13., 0), (24., 13., 1), (18., 9., 1)):
+            def glide(way, went, far, sway):
+                """身后 wall 米是墙，人四周要空出两米。went、way 照进来时的镜头方向。"""
+                back = -math.cos(math.radians(way))
+                return far if back <= .01 else max(0., min(far, (wall - 2. + went[1]) / back))
+            with self.subTest(wall=wall, speed=speed):
+                field, end = self.below(2., 5., glide=glide, speed=speed, tick=follows)
+                count = self.port.names().count("back")
+                self.assertTrue(backs <= count <= hands.STANDS, count)
+                self.assertLess(-min(y for _, y, _ in self.trail), wall - 1., "没退进墙里")
+                self.assertEqual([], field.throws)
+                self.assertLess(field.t, 100. + hands.HANG_S + 5.)
+
+    def test_a_press_that_was_held_too_long(self):
+        """电脑慢，松开晚了半秒：照真按了多久记退了多远。"""
+        field = Field(Kibo(special="异色", metres=2., low=5.))
+        one = hands._Round(Port(field, self.CARDS), None, plan.Target("它", special="特殊"), Eyes(field), NAMES, (), FACTS, plan.Plus(), None, riding=True, ways=hands.Ways(), perch=True, glide=lambda *_: 40.)
+        up = one.port.up
+        field.inside = True
+        one.port.shot(-1., 1.)
+        one._sail(-1., .5)
+        usual = one.went[1]
+        one.port.shot(field.t, 1.)
+        one.port.up = lambda name: (field.run(field.t + .5), up(name))
+        one._sail(-1., .5)
+        self.assertLess(one.went[1] - usual, usual - 3.)
+
+    def test_what_is_in_front_is_asked_too(self):
+        """站在城边的、岩壁旁边的：往前挪也先问前面有没有东西，不撞上去；过不去的换个站位。问的时候照最快的算。"""
+        def glide(way, went, far, sway):
+            asked.append((round(way), far))
+            ahead = math.cos(math.radians(way))
+            return far if ahead <= .01 else max(0., min(far, 4. - went[1]))
+        asked = []
+        field, end = self.below(18., 4., glide=glide, speed=13.)
+        self.assertEqual(("escaped", True, []), (end.how, end.restand, field.throws), end.why)
+        self.assertIn("前面有东西挡着", end.why)
+        self.assertLess(max(y for _, y, _ in self.trail), 5.)
+        self.assertTrue(asked)
+        field, end = self.below(18., 4., glide=lambda way, went, far, sway: None)
+        self.assertEqual("caught", end.how, "看不出来有没有东西的地图，往前照旧")
+
+    def test_it_does_not_dive_while_moving_up(self):
+        """低着头看它、又要往前挪：先放平再按，走完再低头。不然每挪一步往下扎一截，退路、换站位都从错的高度查起。"""
+        for metres, low in ((18., 7.), (14., 6.)):
+            field, end = self.below(metres, low, slant=True)
+            with self.subTest(metres=metres, low=low):
+                self.assertIn("forward", self.port.names())
+                self.assertEqual("caught", end.how, end.why)
+                self.assertLess(max(abs(z) for *_, z in self.trail), .8)
+                self.assertGreater(end.sway, 0.)
+                self.assertLess(end.sway, 3.)
+
+    def test_nothing_behind_us_is_asked_first(self):
+        """往后退以前先问外面：照地形、障碍最多退得了几米。没地方退的不退，说清楚要换个站位，不算没投成的那一回。"""
+        asked = []
+        field, end = self.below(2., 5., hidden=True, glide=lambda *ask: asked.append(ask) or 1.)
+        self.assertTrue(asked)
+        self.assertEqual(([], "escaped", True), ([name for name in self.port.names() if name == "back"], end.how, end.restand), end.why)
+        field, end = self.below(2., 5., hidden=True, glide=lambda *_: 7.)
+        self.assertLess(field.walked, 7.)
+        field, end = self.below(2., 5., hidden=True, glide=None)
+        self.assertNotIn("back", self.port.names(), "外面没给怎么问的，不退")
+        self.assertFalse(end.restand)
+
+    def test_too_high_above_it(self):
+        """比它高太多的，退到哪都陡：不在星结界面里降（飞行那边不知道降了几米），说清它在哪、低几米，外面停低一点再来。"""
+        for metres, low in ((12., 20.), (14., 22.)):
+            field, end = self.below(metres, low)
+            with self.subTest(metres=metres, low=low):
+                self.assertEqual(("escaped", True, []), (end.how, end.restand, field.throws), end.why)
+                self.assertIsNotNone(end.away)
+                self.assertGreater(end.below, hands.OVER_M)
+                self.assertLess(field.t, 115., "看清了就说，不耗到时候")
+        self.assertFalse(self.below(12., 5.)[1].restand)
+
+    def test_what_was_seen_long_ago_does_not_say_where_it_is(self):
+        """看到过它，后来转了几圈都没再看到：要换个站位，可是那时候量的方向、米数早过期了，不拿去算它在哪。"""
+        field = Field(Kibo(special="异色", metres=14., low=4.))
+        field.on_tick = lambda: field.t > 106. and vars(field.kibos[0]).update(here=False)
+        end = self.catch(field, ways=hands.Ways(), riding=True, perch=True, low=True, glide=lambda *_: 40.)
+        self.assertEqual((None, None, False), (end.away, end.below, end.restand), end.why)
+
+    def test_which_way_it_was_when_we_give_up_this_place(self):
+        """换站位报的是最后看清它在哪边。以前标记离画面正中远一点、又没认出过名牌的，报的是刚进来时镜头朝的那边，下一回停到反方向去了。"""
+        field = Field(Kibo(special="异色"))
+        one = hands._Round(Port(field, self.CARDS), None, plan.Target("它", special="特殊"), Eyes(field), NAMES, (), FACTS, plan.Plus(), None, riding=True, ways=hands.Ways(), perch=True, glide=lambda *_: 40.)
+        one.seen, one.heading, one.restand = 100., 120., True
+        one._marked([Mark(14., -6., 17, False)])
+        self.assertAlmostEqual(137., one._away()[0], delta=1., msg="镜头在人身后，从人身上看还要再偏一点")
+        self.assertEqual(17, one._away()[1])
+        one.tilt = -60.
+        one._marked([Mark(10., -20., 16, True)])
+        self.assertGreater(one._away()[0], 130.)
+        self.assertAlmostEqual(16., one._below(), delta=.5, msg="头低成这样了还贴在底边：就在正下方，写着几米就低几米")
+
+    def test_the_way_on_foot_is_counted_from_where_we_stand_now(self):
+        """往前挪的那十二米从新站位重新算；挪完了还没走到看得清的地方，换个站位再来。首领的圈照旧从进去的地方算。"""
+        field, end = self.below(18., 4., walk=(0., 1.4))
+        self.assertEqual(("escaped", True), (end.how, end.restand), end.why)
+        self.assertLessEqual(field.walked, 1.5 * hands.PERCH_M, "假坐骑比算的快一半")
+        field, end = self.below(18., 4., roam=3.)
+        self.assertLessEqual(field.walked, 1.5 * 3. + .1)
+
+    def test_stopped_while_backing_off(self):
+        """退到一半他点了停止：当场松开，不等退完。"""
+        field = Field(Kibo(special="异色", metres=2., low=5.))
+        field.speed, field.back, field.slippery = 9., 1., True
+        port = Port(field, self.CARDS)
+        down = port.down
+
+        def pressed(name, within=None):
+            ok = down(name, within)
+            if name == "back" and ok:
+                port.stop_at = field.t + .2
+            return ok
+        port.down = pressed
+        self.catch(field, port=port, ways=hands.Ways(), riding=True, perch=True, low=True, glide=lambda *_: 40.)
+        self.assertIn("停止", self.end.why)
+        self.assertLess(field.walked, 4.)
+
+    def test_hanging_in_the_air_ends(self):
+        """perch：瞄了又走开、再瞄，加起来悬够了就下来，不是每回重新数。投中了、它又挣脱出来的，从那一刻起另给一次瞄准的时间。"""
+        field = Field(Kibo(special="异色", low=6.), fate="angry")
+        field.on_tick = lambda: setattr(field, "slippery", len(field.throws) == 1 and field.card is None)
+        with patch.object(hands, "HANG_S", 12.):
+            end = self.catch(field, ways=hands.Ways(), riding=True, perch=True)
+        self.assertEqual(("escaped", 1), (end.how, len(field.throws)), end.why)
+        self.assertLess(field.t, field.throws[0]["t"] + hands.FAILED_S + hands.PERCH_S + 5.)
+        one = hands._Round(Port(field, self.CARDS), None, plan.Target("它", special="特殊"), Eyes(field), NAMES, (), FACTS, plan.Plus(), None, riding=True, ways=hands.Ways(), perch=True)
+        one.hang_until = field.t - 1.
+        with self.assertRaisesRegex(hands._Done, "停得够久"):
+            one._aim(WHITE_CARD)
+
+    def test_the_second_card_has_time_too(self):
+        """045723 那只：头一张进去四十秒才投出去，看结果又花了好几秒，它挣脱出来只剩十来秒，第二张多半赶不上。看结果的时间不算它的。"""
+        field = Field(Kibo(special="异色", metres=7.), fate="calm")
+        hid = []
+
+        def tick():
+            busy = field.t < 140. if not field.throws else field.card is None and field.t < hid[0] + 14. if hid else False
+            if field.throws and field.card is None and field.fate == "calm":
+                field.fate = "caught"
+                hid.append(field.t)
+            field.slippery = bool(busy)
+        field.on_tick = tick
+        with patch.object(hands, "PERCH_S", 45.):
+            end = self.catch(field, ways=hands.Ways(), riding=True, perch=True, low=True)
+        self.assertEqual(("caught", 2), (end.how, len(field.throws)), end.why)
+        self.assertGreater(field.throws[1]["t"], 160.)
+
+    def test_what_the_throw_looked_like(self):
+        """实机要量的几样记在投的那一行里：它跑多快、偏几度、最后那张画面到按下去隔了几秒。"""
+        rows, field = [], Field(Kibo(special="异色"), fate="caught")
+        purse = self.purse(field)
+        hands.catch(Port(field, self.CARDS), purse, plan.Target("它", special="特殊"), Eyes(field), names=NAMES, facts=FACTS, plus=plan.Plus(survey=0), low=True, diary=SimpleNamespace(row=lambda **row: rows.append(row), picture=lambda *_: None))
+        row, = [row for row in rows if "throw" in row]
+        self.assertLess(0., row["late"])
+        self.assertLessEqual(row["late"], row["named"])
+        self.assertLess(row["named"], hands.LATE_S + .1)
+        self.assertEqual((float, 2), (type(row["pace"]), len(row["off"])))
+
+    def test_a_try_from_the_saddle(self):
+        """perch：骑着弹回来一张就下来，不接着丢；瞄不上的十来秒就算了。"""
+        field = Field(Kibo(special="异色", low=6.), fate="caught")
+        field.on_tick = lambda: setattr(field, "slippery", bool(field.throws))
+        end = self.catch(field, ways=hands.Ways(), riding=True, perch=True)
+        self.assertEqual(("escaped", 0, 1), (end.how, end.thrown, len(field.throws)), end.why)
+        self.assertEqual("骑着投没碰到它，卡退回来了。", end.why)
+        self.assertEqual(0, self.mine.book.used())
+        field = Field(Kibo(special="异色", low=6.))
+        field.slippery = True
+        self.path.unlink()
+        self.assertEqual("escaped", self.catch(field, ways=hands.Ways(), riding=True, perch=True).how)
+        self.assertLess(field.t, 100. + hands.PERCH_S + 8.)
+
+    def shiny(self, *others, rim=None, blocked=False, low=True, **more):
+        """头一次抓到的闪光：介绍页上只写「嘟噜」。rim：介绍页上那只身上有没有亮黄的一圈；blocked：卡被旁边那只挡了。"""
+        self.path.unlink(missing_ok=True)
+        field = Field(Kibo(special="闪光", metres=7.), *others, fate="caught", new=True)
+        eyes, left_button = Eyes(field), field.left_button
+        if rim is not None:
+            eyes.rimmed = lambda frame: rim and frame["page"]
+        if blocked:
+            field.left_button = lambda: left_button() or len(field.throws) == 1 and field.card.update(who=field.kibos[1])
+        return field, self.catch(field, eyes=eyes, low=low, ways=hands.Ways(), **more)
+
+    def test_a_shiny_one_caught_for_the_first_time(self):
+        """2026-12-27 实机：闪光木兜兜抓到了，介绍页不写「闪光」，软件说没看清。投之前认清过 SPECIAL 和名字、投完它没了、页上是同一种，就算抓到的是它。"""
+        _, end = self.shiny()
+        self.assertEqual(("caught", ("闪光",)), (end.how, end.kinds), end.why)
+        self.assertEqual("caught", self.rows("result")[0]["result"])
+
+    def test_a_plain_one_of_the_same_kind_beside_it(self):
+        """那天它旁边就挨着一只普通的木兜兜：要看到那一圈亮黄的描边才算；没有的、看不出来的，照旧请他看一眼。"""
+        beside = lambda: Kibo(right=18., metres=9.)
+        for rim, how in ((True, "caught"), (False, "left"), (None, "left")):
+            with self.subTest(rim=rim):
+                self.assertEqual(how, self.shiny(beside(), rim=rim)[1].how, self.end.why)
+        self.assertEqual("left", self.shiny(low=False)[1].how, "附近可能有大个子：它还在也看不到名牌")
+        self.assertEqual("caught", self.shiny(low=False, rim=True)[1].how)
+
+    def test_the_plain_one_took_the_card(self):
+        """普通的那只挡了卡，闪光的还在那里：有没有描边都不能说抓到了它。"""
+        for right, rim in product((11., -11., 25.), (True, False, None)):
+            with self.subTest(right=right, rim=rim):
+                field, end = self.shiny(Kibo(right=right, metres=8.), rim=rim, blocked=True, purse=None)
+                self.assertTrue(field.kibos[0].here)
+                self.assertNotEqual("caught", end.how, end.why)
+
+    def test_a_card_picked_by_what_the_book_says(self):
+        """2026-12-27 实机：对着 57 级的先拿白卡瞄了好几秒，写着 0.73% 才去换。资料里写着几级的，一进去就拿够用的那张；名牌上写的不一样，照名牌的再挑。"""
+        def first(level, expect, **more):
+            self.path.unlink(missing_ok=True)
+            field = Field(Kibo(special="异色", level=level, metres=7.), fate="caught")
+            self.catch(field, ways=hands.Ways(), low=True, expect=expect, **more)
+            self.assertEqual("caught", self.end.how, self.end.why)
+            return field.throws[0]["key"], sum(name.startswith("slot") for name in self.port.names()), field.throws[0]["t"]
+        plain, told = first(20, None), first(20, ([DUDU], 20))
+        self.assertEqual((BLUE_CARD, BLUE_CARD), (plain[0], told[0]))
+        self.assertLess(told[1:], plain[1:], "少换一次卡，也投得早")
+        self.assertEqual(WHITE_CARD, first(2, ([DUDU, PIG], 20))[0], "资料说高了：认出名牌以后换回便宜的")
+        self.assertEqual(BLUE_CARD, first(20, ([DUDU], 2))[0], "资料说低了")
+
+    def test_the_book_says_too_high_and_its_level_is_never_read(self):
+        """资料的等级说高了（记着的档位过期），名牌上几级又一直没认出来：不能照资料说便宜的不够、拿着好卡就投，要一张张看画面写多少。"""
+        def first(expect):
+            self.path.unlink(missing_ok=True)
+            field = Field(Kibo(special="异色", level=2, metres=7.), fate="caught")
+            eyes = Eyes(field)
+            eyes.tags = lambda frame, around=None, real=eyes.tags: [tag._replace(level=None) for tag in real(frame, around)]
+            self.catch(field, eyes=eyes, ways=hands.Ways(), low=True, expect=expect)
+            self.assertEqual("caught", self.end.how, self.end.why)
+            return field.throws[0]["key"]
+        self.assertEqual(WHITE_CARD, first(None))
+        self.assertEqual(WHITE_CARD, first(([DUDU], 20)))
+
+    def test_the_page_says_it_was_another_special_one(self):
+        """要抓的认清了是闪光，介绍页上写着「异色」：抓到的是旁边另一只，不能说抓到了它。"""
+        for page, how in (("异色", "left"), ("闪光", "caught")):
+            self.path.unlink(missing_ok=True)
+            field = Field(Kibo(special="闪光", metres=7.), fate="caught", new=True)
+            field.on_tick = lambda field=field, page=page: field.throws and field.t > field.throws[0]["t"] + 2.5 and setattr(field.kibos[0], "special", page)
+            with self.subTest(page):
+                self.assertEqual(how, self.catch(field, low=True, ways=hands.Ways()).how, self.end.why)
+                self.assertTrue(self.end.page)
+
+    def test_how_far_the_camera_has_turned(self):
+        """骑着的，镜头转了几度要告诉飞行那边：它自己不知道。"""
+        field = Field(Kibo(special="异色", right=70., metres=33., low=3.))
+        was = field.right
+        self.catch(field, ways=hands.Ways(), riding=True, perch=True, low=True, facing=60.)
+        self.assertGreater(abs(self.end.turned), 30.)
+        self.assertAlmostEqual(field.right - was, self.end.turned, delta=5.)
+
+    def test_says_where_it_measured_it(self):
+        """离得远的不投，可是要说清楚它在哪边、几米：外面照它再飞近（2026-12-27 实机，32 米、34 米，两回都直接放弃了）。"""
+        for perch in (True, False):
+            field = Field(Kibo(special="异色", right=70., metres=33., low=3.))
+            end = self.refused(field, "escaped", "33 米", ways=hands.Ways(), riding=perch, perch=perch, low=True, facing=60.)
+            with self.subTest(perch=perch):
+                self.assertAlmostEqual(70., end.away[0], delta=4.)
+                self.assertAlmostEqual(33., end.away[1], delta=1.)
+        self.assertIsNone(self.catch(Field(fate="caught"), ways=hands.Ways()).away, "走到跟前的不用")
+
+    def test_a_marker_on_the_rim_is_not_measured(self):
+        """贴在画面边上的，指的方向不准：不转到画面里就不拿来算。"""
+        field = Field(Kibo(special="异色", metres=33.))
+        field.spoil["marks"] = [Mark(33., 5., 33., True)]
+        self.assertIsNone(self.catch(field, ways=hands.Ways(), riding=True, perch=True).away)
+
+    def test_never_drifts_over_its_head(self):
+        """2026-12-27 实机头一只：名牌一没了就往前跟一步，越跟越近，飞到它头顶，四十秒没投成。悬着的时候看丢了只转头找。"""
+        for perch in (True, False):
+            field = Field(Kibo(special="异色", metres=8., low=4.))
+            field.slippery = True                           # 怎么都压不住，好一直瞄着
+            field.on_tick = lambda field=field: field.spoil.update(plates=[]) if field.t > 104. else None
+            self.path.unlink(missing_ok=True)
+            self.refused(field, "escaped", ways=hands.Ways(), riding=perch, perch=perch, low=True)
+            with self.subTest(perch=perch):
+                self.assertEqual(not perch, any(name == "forward" for t, name in self.port.keys if t > 104.))
+
+    def test_how_far_a_short_tap_drifts(self):
+        """悬着点一下前进走多远，照实机那四只的记录对：点 0.25 到 0.31 秒，标记上的米数一下少一到两米（22、21、19；21、20、18）。原来按一秒十三米半算，一两下就当走到头了。"""
+        for hold, low, high in ((.25, 1., 1.6), (.31, 1.5, 2.2), (1., 7.5, 9.5)):
+            with self.subTest(hold=hold):
+                self.assertTrue(low <= hands._drifts(hold) <= high, hands._drifts(hold))
+        self.assertAlmostEqual(6., hands._drifts(hands.press_seconds(6.)), places=6)
+        self.assertGreaterEqual(hands.PERCH_M / hands._drifts(.3), 6, "走得完六下")
+
+    def test_the_name_could_not_be_read(self):
+        """没点名只抓哪几种的，不能说「不在你点过头的清单上」。"""
+        field = Field(Kibo(special="闪光"))
+        field.kibos[0].calm = False
+        self.refused(field, "escaped", "名字没看清", ways=hands.Ways(), low=True)
+        self.assertNotIn("清单", self.end.why)
+
+    def volley(self, *kibos, **more):
+        field = ManyField(*kibos, fate="caught")
+        return field, self.catch(field, ways=hands.Ways(volley=True), special="", low=True, codes=(DUDU,), **more)
+
+    def test_several_ordinary_ones(self):
+        """普通的三只，一张出去就瞄下一只：一只一张，不等结果。没开的时候照旧只投一张。"""
+        three = lambda: [Kibo(right=right, metres=7.) for right in (-35., 0., 35.)]
+        field, end = self.volley(*three())
+        self.assertEqual(("caught", 3, 3), (end.how, end.thrown, self.mine.book.used()), end.why)
+        self.assertEqual(3, len({id(t["hit"]) for t in field.throws}))
+        self.assertTrue(all(after["t"] - one["t"] < 6. for one, after in zip(field.throws, field.throws[1:])), [t["t"] for t in field.throws])
+        self.assertEqual(3, len({row["target"] for row in self.rows("throw")}))
+        self.path.unlink()
+        field, end = self.volley(*three(), purse=self.purse(ManyField(), most=2))
+        self.assertEqual((2, 2), (end.thrown, len(field.throws)), "这一回说好最多几张，一张不多")
+        self.path.unlink()
+        self.catch(field := ManyField(*three(), fate="caught"), special="", codes=(DUDU,))
+        self.assertEqual(1, len(field.throws))
+
+    def test_no_volley_next_to_a_special_one(self):
+        """特殊的在旁边：看见它的名牌、它的标记，后面的都不投。"""
+        for metres in (8., 14.):
+            self.path.unlink(missing_ok=True)
+            field, end = self.volley(Kibo(right=0., metres=7.), Kibo(right=25., metres=7.), Kibo(right=12., metres=metres, special="异色"))
+            with self.subTest(metres=metres):
+                self.assertLessEqual(len(field.throws), 1)
+                self.assertFalse(any(t["special"] or t["hit"] and t["hit"].special for t in field.throws))
+                self.assertIn("特殊", end.why)
 
 
 class SimulationTests(unittest.TestCase):
@@ -3725,7 +4552,7 @@ class SimulationTests(unittest.TestCase):
         return total
 
     def test_as_seen_on_the_pictures(self):
-        total = self.run_trips(range(15))
+        total = self.run_trips(range(30))
         self.assertGreater(total["caught"], .25 * total["只"])
         self.assertGreater(total["碰到了特殊的"], .75 * total["按了左键"])         # 准心会被吸住的那一半，跟得慢，空的多一点
 
@@ -3738,6 +4565,14 @@ class SimulationTests(unittest.TestCase):
         total = self.run_trips(range(300, 315), skips=Skips(rows=(Row(DUDU, "嘟噜", frozenset(NamedTests.RARE)),)))
         self.assertGreater(total["点过名没投"], 10)
         self.assertGreater(total["caught"], 3)
+
+    def test_the_slow_way_still_works(self):
+        """整个退回去的那一套，照样一张不错。"""
+        self.assertGreater(self.run_trips(range(6), ways=hands.SLOW)["按了左键"], 0)
+
+    def test_with_what_the_recording_showed(self):
+        """主人那段录像里看到的都加上：碰到了退一张、数字先低后高。"""
+        self.assertGreater(self.run_trips(range(400, 410), refund=.2, roll=.3, facing=True)["caught"], 8)
 
     def test_when_everything_is_blurry(self):
         self.run_trips(range(200, 208), fuzz=2., trouble=.03)

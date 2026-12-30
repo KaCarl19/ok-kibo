@@ -204,6 +204,13 @@ class Fits(Board):
         self.assertIn("贴着地面飞", panel.high.text())
         self.assertFalse(self.feed(self.panel, running()).high.isVisible())
 
+    def test_a_cell_with_no_number_is_empty(self):
+        """去一个地方只有三样数字：第四格清空，不留着上一趟跑图的。"""
+        self.assertEqual(4, sum(bool(value.text()) for value, _ in self.feed(self.panel, running()).numbers))
+        panel = self.feed(self.panel, cases()["goto"])
+        self.assertEqual([bool(k < len(panel.view.numbers)) for k in range(4)], [bool(value.text()) for value, _ in panel.numbers])
+        self.assertLess(len(panel.view.numbers), 4)
+
     def test_narrowest_column_still_shows_the_big_button_whole(self):
         """最窄的一栏可以滚，但大按钮一直在，字一个都不切。"""
         self.panel.setGeometry(0, 0, 408, 452)              # 最窄 420，这一栏要滚的时候再让出 12 给滚动条

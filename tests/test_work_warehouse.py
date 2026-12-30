@@ -10,7 +10,7 @@ from unittest import mock
 
 from src.kibo import nod
 from src.kibo.channel import work
-from src.kibo.petbox import data, hands as moves, plan, read, store
+from src.kibo.petbox import data, hands as moves, plan, read, rules, store
 from tests import test_petbox_hands as fake
 from tests.test_work import FakeHands
 
@@ -52,6 +52,7 @@ class WarehouseErrandTests(unittest.TestCase):
         self.real = real
         for patch in (mock.patch.object(work, "go", lambda hands, need: self.went.append(need)),
                       mock.patch.object(work, "_unsift", lambda hands: self.sieve),
+                      mock.patch.object(plan, "home_first", return_value=fake.kit.ready()), mock.patch.object(work, "saved_home", return_value=None),
                       mock.patch.object(moves, "NOTES", self.folder / "hands.json"), mock.patch.object(moves, "PROVEN", True),
                       mock.patch.object(data, "load", lambda: fake.BOOK), mock.patch.object(read, "load_icons", lambda: fake.ICONS),
                       mock.patch.object(store, "Store", lambda facts=None: real(self.path, facts)),
@@ -66,7 +67,7 @@ class WarehouseErrandTests(unittest.TestCase):
         self.addCleanup(box.close)
         box.wipe()
         fake.kit.fill(box, *(fake.kit.sight(*place, duty=one.duty or "idle", **one.cells()) for place, one in homes.items()), at=now)
-        self.box, self.sheet = box, plan.make(box.snapshot(), fake.BOOK, fake.OFF if op == "release" else fake.GOOD)[op]
+        self.box, self.sheet = box, plan.make(box.snapshot(), fake.BOOK, fake.OFF if op == "release" else fake.GOOD, fake.kit.ready())[op]
         self.game = fake.FakeBox(homes, random.Random(3))
         self.game.box, self.game.quirk = 1, SimpleNamespace(**fake.CALM)
         return self.game
@@ -101,7 +102,7 @@ class WarehouseErrandTests(unittest.TestCase):
         self.assertEqual((True, [(1, 3)], []), (report.ok, list(game.homes), game.bad))
         self.assertIn("放掉 2 只", report.text)
         self.assertEqual((2, [(1, 3)]), (self.box.released_today(), [(pet.box, pet.slot) for pet in self.box.pets()]))
-        self.assertIn("数量对不上", plan.make(self.box.snapshot(), fake.BOOK, fake.OFF)["release"].note)          # 重新看过仓库，才出得了下一张
+        self.assertIn("数量对不上", plan.make(self.box.snapshot(), fake.BOOK, fake.OFF, fake.kit.ready())["release"].note)          # 重新看过仓库，才出得了下一张
 
     def test_not_yet_past_the_last_sheet(self):
         """最后那张单子还没核对过的时候：走到那里退出来，名额还回去。"""
@@ -109,7 +110,13 @@ class WarehouseErrandTests(unittest.TestCase):
         with mock.patch.object(moves, "PROVEN", False):
             hands, report = self.go()
         self.assertEqual((False, 3, 0, ["kibo_house", "world"]), (report.ok, len(self.game.homes), self.box.released_today(), self.went))
-        self.assertIn("还没拿真图核对过", report.text)
+        self.assertIn("放生还没开放", report.text)
+
+    def test_the_home_is_looked_up_again_before_going(self):
+        """点头以后又看过一遍家园，还有更好的没换：不进游戏，名额也不占。"""
+        self.house("release", self.PLAIN)
+        with mock.patch.object(plan, "home_first", return_value=rules.Needs(first="家园还有 3 只换上去更好")):
+            self.assertIn("家园还有 3 只换上去更好", self.untouched(*self.go()))
 
     def test_nothing_moves_without_a_nod(self):
         self.house("lock", self.RARE)
@@ -191,7 +198,7 @@ class WarehouseErrandTests(unittest.TestCase):
     def test_stopped_while_choosing(self):
         self.house("release", self.PLAIN)
         hands, report = self.go(stop=lambda: len(self.game.picked) == 2)
-        self.assertEqual((False, "一只都没放。游戏里还选着 2 只，不想放就点右下角的「离开」。", ["kibo_house"]), (report.ok, hands.ends, self.went))
+        self.assertEqual((False, "一只都没放。游戏里还选着 2 只，不想放就点右下角的叉退出来。", ["kibo_house"]), (report.ok, hands.ends, self.went))
         self.assertEqual((0, 3), (self.box.released_today(), len(self.box.pets())))
 
     def test_stopped_right_after_the_last_click(self):

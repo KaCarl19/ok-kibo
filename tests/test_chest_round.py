@@ -695,7 +695,7 @@ class SideTests(VisitCase):
         self.assertGreaterEqual(got, 48)
 
     def test_nothing_there_is_never_called_empty(self):
-        """没看到字，可能是没有，也可能差一两步：只说没看清，这一趟不再来，也不占今天的名额。"""
+        """没看到字，可能是没有，也可能差一两步：只说没看清，也不占今天的名额。照名额那里一定有的才再来一次。"""
         said = set()
         for seed in range(12):
             miss = self.lost(SideWorld(seed, chest=False))
@@ -1305,7 +1305,7 @@ class RoundTests(unittest.TestCase):
         self.clock = at("2026-12-24 09:00")
         self.enterContext(patch.object(chest_book, "now", lambda: self.clock))
         self.spots, self.quota = [spot(1), spot(2, 1200.), spot(3, 5000., 5000.)], {}
-        self.enterContext(patch.object(chest_book, "_shipped", lambda region: ({one.group: self.quota.get(one.group, 9) for one in self.spots}, tuple(self.spots) if region == "xysg" else ())))
+        self.enterContext(patch.object(chest_book, "_shipped", lambda region, _able=None: ({one.group: self.quota.get(one.group, 9) for one in self.spots}, tuple(self.spots) if region == "xysg" else ())))
         self.enterContext(patch.object(chest_book, "READY", True))
         self.enterContext(patch.object(chest_hands, "eyes", lambda: Eyes()))
         self.enterContext(patch.object(KiboRouteTask, "_exact_ready", return_value=True))
@@ -1391,6 +1391,38 @@ class RoundTests(unittest.TestCase):
         self.go()
         self.assertEqual([("xysg", 1)], [*self.task._chest_pressed], "过了凌晨 4 点，账上没有了也还记得")
 
+    def test_the_first_one_on_another_server_ends_the_round(self):
+        """外服先试一个：按过的那一处做完就停，成不成都不再来第二回；是宝箱怪的，照样传送走开。"""
+        from src.kibo import game_version, server_trial, servers
+        self.enterContext(patch.object(server_trial, "STORE", chest_book.FILE.with_name("trial.json")))
+        self.enterContext(patch.object(game_version, "chosen", return_value=""))
+        self.task._game_lang = self.task._screen_lang = servers.JA
+        self.task._server_proof = servers.Proof(servers.JA, "试的", True)
+        real = self.visit
+
+        def pressing(port, eyes, one, *rest):
+            if one.id == 2:
+                server_trial.begin(self.task, servers.JA, servers.CHEST)
+            end = real(port, eyes, one, *rest)
+            self.here.mounted = end != MIMIC            # 它跳出来的时候人站在地上
+            return end
+        self.visit = pressing
+        for got in (OPENED, chest_hands.Miss("按了几次 F 都没反应", FAILED), MIMIC):
+            for left in (server_trial.STORE, chest_book.FILE):
+                left.unlink(missing_ok=True)
+            self.flown.clear()
+            self.here.x, self.here.y = 1010., 1000.
+            self.results, self.task._trial, self.task._trial_missed = {2: [got]}, None, 0
+            with patch.object(chest_hands, "_leave") as leave:
+                self.assertIn("做完了，停在这里", self.go())
+            self.assertEqual([1, 2], self.visited(), "头一处今天没有，不算；第二处按过就停")
+            self.assertEqual(got == MIMIC, leave.called)
+        self.assertIn("还没说做对没有", server_trial.why(self.task, servers.CHEST))
+        self.flown.clear()
+        with patch.object(chest_book, "todo", return_value=self.spots):
+            self.assertIn("还没说做对没有", self.go())
+        self.assertEqual([], self.flown)
+
     def test_those_out_of_reach_are_counted(self):
         self.spots.append(spot(4, 1300., closed="在山洞里"))
         self.go()
@@ -1416,6 +1448,20 @@ class RoundTests(unittest.TestCase):
             seen.clear()
             chest_book.FILE.unlink()
             self.here.x = 1010.
+
+    def test_owed_on_the_side(self):
+        """照名额那里一定有一个：从旁边没飞进去的，里头已经试过两回，不再去；进去了没看到字的，可能只差一两步，一圈完了再去一次。"""
+        def fly(region, point, label, direct):
+            self.here.x, self.here.y, self.here.mounted = point.x, point.y, True
+            return True, "已到达"
+        for why, times in (("旁边有东西挡着，进不去", 1), ("头顶有东西挡着，进不去", 1), ("和它对不到一样高，没有进去", 1), ("绕来绕去，没飞进去", 1), (chest_hands.ASIDE_NONE, 2)):
+            with self.subTest(why=why):
+                self.quota_of(1, [NONE], [NONE])
+                self.spots[1] = replace(self.spots[1], side=SIDED.side)
+                with patch.object(chest_hands, "visit", self.visit), patch.object(chest_hands, "visit_side", side_effect=chest_hands.Miss(why, again=False)) as aside:
+                    chest_hands.trip(self.task, ["xysg"], self.nav, lambda: self.here, fly)
+                self.assertEqual(times, aside.call_count)
+                self.assertEqual((2, UNSURE, f"{why}。{chest_hands.OWED}"), self.rows()[-1])
 
     def test_without_eyes_it_never_takes_off(self):
         with patch.object(chest_hands, "eyes", lambda: None):

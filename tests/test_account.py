@@ -1007,6 +1007,40 @@ class MeetTest(KeeperCase):
         self.assertEqual(self.book.id_of(BIG)[:8], self.keeper.meet(self.nap))
         self.assertLessEqual(sum(self.naps), account.MEET_S + 1)
 
+    def test_going_on_as_before_is_not_proof(self):
+        """认不出来、当还是上次那个的：记记录可以将就，动他的编队不行（docs/spec/outfit.md）。"""
+        with mock.patch.object(account, "_keeper", self.keeper):
+            self.assertEqual("", account.proven())
+            self.tick(BIG, times=account.NEW)
+            self.assertEqual(self.book.tag, account.proven())
+            self.tick("", here=False, times=account.AWAY_S + 1)
+            self.assertEqual("", account.proven())
+            self.keeper.meet(self.nap)
+            self.assertEqual(("", True), (account.proven(), self.keeper.sure))
+        with mock.patch.object(account, "_keeper", None):
+            self.assertEqual("", account.proven())
+
+    def test_logged_in_again_halfway(self):
+        """跑到一半掉线重新登进去的：记录照旧算开始那个号的，动编队的要重新认准。还是同一个号才还给它；是别的号、一直看不清的不给，也不换过去。"""
+        for uid, good in ((BIG, True), (SMALL, False), ("", False)):
+            self.keeper = self.make()
+            with self.subTest(uid=len(uid), good=good), mock.patch.object(account, "_keeper", self.keeper):
+                self.tick(BIG, times=account.NEW)
+                self.tick(BIG, busy=True)
+                self.assertEqual(self.book.tag, account.proven())
+                now = self.book.now
+                with mock.patch("src.kibo.swept.flying", return_value=object()):
+                    account.entered(self.nap)
+                self.assertEqual(("", True, []), (account.proven(), self.keeper.sure, self.naps))
+                self.tick(uid, here=False, times=5, busy=True)
+                self.assertEqual("", account.proven(), "还没回到大世界的不看")
+                self.tick(uid, times=account.KNOWN, busy=True)
+                self.assertEqual((self.book.tag if good else "", now), (account.proven(), self.book.now))
+                if not uid:                         # 看了两分钟都看不清：这一趟不再看
+                    self.tick("", times=account.AGAIN_LOOKS, busy=True)
+                    self.tick(BIG, times=5, busy=True)
+                    self.assertEqual("", account.proven())
+
     def test_never_known_leaves_the_run_without_a_name(self):
         self.assertEqual("", self.keeper.meet(self.nap))
         self.assertLessEqual(sum(self.naps), account.FIRST_S + 1)        # 每次开跑都白等，等短一点

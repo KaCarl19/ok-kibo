@@ -1,6 +1,6 @@
 """给一张图自动排整图路线：能出特殊奇波的刷新点全扫到，总用时尽量短。写进 user_data/routes/staging，不动现用的路线。
 
-    .venv/Scripts/python.exe -X utf8 tools/design_routes.py --region xysg              照软件「按传送点分块跑」的规矩分块
+    .venv/Scripts/python.exe -X utf8 tools/design_routes.py --region xysg              一块飞过 2.5 公里、又经过传送点附近才切
     加 --long：不限块长，少传送几次，写进 staging/long。飞得越久高度推算漂得越多，太长的块没有实飞过
     加 --flat 70：扫到的标准改成水平 70 米、高差 100 米，写进 staging/flat70
     加 --seed 2：换一个种子。同一个种子、同一份数据，每次排出来都一样
@@ -30,13 +30,12 @@ STAGING = ROOT / "user_data/routes/staging"
 LAND_M = 8.              # 传送落地离登记的落脚处最远这么远（实飞 3 到 7 米）
 
 
-def pilot(region, whole=False):
-    """给 design 用的三样：在模拟里飞一块；软件从那里起飞会不会选这个传送点、连线合不合法；太长的块照「按传送点分块跑」的规矩该在哪里切开。
-    whole：太长也不切。"""
+def pilot(region, max_m=Options.block_m):
+    """给 design 用的三样：在模拟里飞一块；软件从那里起飞会不会选这个传送点、连线合不合法；比 max_m 米长的块该在哪里切开（0 是不切）。"""
     soft = cr.software(region)
 
     def cut(points):
-        cuts = () if whole else cr.cuts_of(Route("block", region, [Waypoint(*p) for p in points]), soft)
+        cuts = cr.cuts_of(Route("block", region, [Waypoint(*p) for p in points]), soft, max_m) if max_m else ()
         return [(i, soft.gate(*points[i], near=True)) for i in cuts]
 
     def fly(points, station, seed):
@@ -94,7 +93,7 @@ def main():
         raise SystemExit("本机没有这张图的数据包，排不了")
     spots = cr.spots_of(args.region)
     say(f"{cr.NAMES[args.region]}：必扫 {len({s.key for s in spots})} 个刷新点、{len(spots)} 个站位；{rule.words()}")
-    plan = design(sky, spots, options, *pilot(args.region, whole=args.long), say)
+    plan = design(sky, spots, options, *pilot(args.region, options.block_m), say)
     folder.mkdir(parents=True, exist_ok=True)
     for path in old:
         path.unlink(missing_ok=True)

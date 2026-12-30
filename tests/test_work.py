@@ -569,7 +569,7 @@ class HomeTests(unittest.TestCase):
                 if step.until == self.read.LABOR:
                     seen.crews.append("名单")
             return done
-        with patch.object(self.read, "plan_walk", lambda seen, boxes: tuple(left)), patch.object(self.read.Seen, "take", took), \
+        with patch.object(self.read, "plan_walk", lambda seen, boxes, inside=True: tuple(left)), patch.object(self.read.Seen, "take", took), \
                 patch.object(self.read.Seen, "give_up", lambda *args: left.pop(0) if skip else None):
             return work.begin("home_read", self.hands, {})
 

@@ -778,6 +778,36 @@ class LineTests(unittest.TestCase):
         self.trace(*(points or ((150, 512), (300, 512), (450, 512), (650, 512))))
         self.until(lambda: self.tab.line.line is not None)
 
+    def test_what_the_line_goes_round_can_be_seen_while_drawing(self):
+        """审查 2026-12-27：清单写「绕开禁飞区」，图上那里什么都没有。画着、看着路线的时候淡淡地画上，平时不画。"""
+        from src.kibo import no_go
+        from tests.test_line_route import P
+        x, y = P(850, 300)
+        old = dict(name="岩壁", polygon=[(x - 9, y - 9), (x + 9, y - 9), (x + 9, y + 9), (x - 9, y + 9)], margin_m=25)
+        gone = self.enterContext(patch.object(no_go, "left_out", side_effect=lambda region: [old] if region == "xysg" else []))
+        tab, middle = self.tab, self.tab.canvas.center
+        tab.canvas.center = x, y
+
+        def red():
+            return tab.canvas.grab().toImage().pixelColor(tab.canvas._screen(x, y).toPoint()).red()
+        plain = red()
+        self.assertNotIn("淡红", tab.legend.toolTip())
+        tab.draw_route.setChecked(True)
+        faint = red()
+        self.assertGreater(faint, plain + 10)
+        self.assertIn("淡红", tab.legend.toolTip())
+        tab.draw_route.setChecked(False)
+        self.assertEqual(plain, red())
+        tab.canvas.center = middle
+        self.drawn()
+        tab.draw_route.setChecked(False)
+        tab.canvas.center = x, y
+        self.assertEqual(faint, red())                       # 不画了，路线还在图上，清单里还写着绕开了哪里
+        self.assertIn("淡红", tab.legend.toolTip())
+        gone.side_effect = lambda region: []
+        tab.service.no_go.return_value = [old]
+        self.assertGreater(red(), faint + 20)                # 真去不了的还是照旧那么红
+
     def test_drawing_opens_the_page_and_the_answer_shows_up(self):
         tab = self.tab
         self.assertFalse(tab.line_bar.isVisible())

@@ -361,6 +361,10 @@ class PanelTests(home.Board):
             self.assertIn(text, said)
         for text in ("控制", "其他", "对决邀请"):
             self.assertNotIn(text, said, "上面写日文原名，下面又是国服的名字，对不上")
+        said = "".join(words(self.feed(self.panel, facts(**(second | dict(server="繁中服"))))))
+        for text in ("空中騎乘快捷操作，选「長按跳躍」", "移動方向視角輔助", "选「關閉」"):
+            self.assertIn(text, said)
+        self.assertNotIn("快捷操作，选「长按跳跃」", said)
         self.assertEqual([], clipped(self.panel))
         self.assertEqual(0, self.panel.area.verticalScrollBar().maximum(), "要滚才看得完")
 
@@ -788,6 +792,21 @@ class HuntTests(home.Board):
             self.assertEqual(("", False), p_hunt.unfit(True))
             book[AHEAD] = "e"
             self.assertIn("往前走的键不是 W", p_hunt.unfit(False)[0])
+
+
+class TongueTests(unittest.TestCase):
+    def test_the_open_game_comes_before_last_time(self):
+        """台服的程序名和国服一样，靠文件认。国服的就是国服；认不出、韩服的，还是看他选的和上回认出来的。"""
+        from types import SimpleNamespace as NS
+        from src.kibo.servers import Proof
+        from src.ui.panels import p_tested
+        manager = NS(hwnd_window=NS(exe_full_path="X:/装在哪/AzurPromilia.exe"))
+        for proof, last, want in (("zh-TW", None, "zh-TW"), ("ja", "zh-TW", "ja"), ("zh-CN", None, ""), ("zh-CN", "zh-TW", ""), (None, "ja", "ja"), ("ko", None, "")):
+            with self.subTest(proof=proof, last=last), patch.object(p_tested, "of_game", return_value=Proof(proof, "", True)) as asked, \
+                    patch.object(p_tested.game_version, "server", return_value=last):
+                self.assertEqual(want, p_tested.tongue(manager))
+                asked.assert_called_once_with("X:/装在哪/AzurPromilia.exe")
+                self.assertEqual(last or "", p_tested.tongue(NS()), "没开着游戏的不问文件")
 
 
 if __name__ == "__main__":

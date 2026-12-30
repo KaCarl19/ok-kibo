@@ -329,8 +329,10 @@ class Room(unittest.TestCase):
         builder.build(harvest(cls.root / "harvest"), cls.packs, log=lambda *_: None)
         for name, raw in (("battle.json", battle_sample()), ("home.json", HOME), ("petbox.json", kit.raw())):
             (cls.packs / VERSION / name).write_text(json.dumps(raw, ensure_ascii=False), encoding="utf-8")
+        kit.library(cls.packs / VERSION)
 
     def setUp(self):
+        self.first = self.enterContext(patch.object(t.petbox_plan, "home_first", return_value=kit.ready()))             # 家园当作已经换好了
         same = patch.object(knowledge.game_version, "outdated", return_value=None)
         same.start()
         self.addCleanup(same.stop)
@@ -587,6 +589,10 @@ class BoxToolTests(Room):
         got = self.ask("list_warehouse", desk=self.fill(*many, total=99), show="可以放生").text
         self.assertIn("今天最多放 0 只", got)
         self.assertIn("重新读一遍", got)
+        self.first.return_value = replace(kit.ready(), first="家园还有 2 只换上去更好")
+        got = self.ask("list_warehouse", desk=replace(self.fill(*many), home=lambda: {"level": 1}), show="可以放生").text
+        self.assertIn("今天最多放 0 只。家园还有 2 只换上去更好", got)
+        self.assertEqual({"level": 1}, self.first.call_args.args[0])
 
     def test_nicknames_stay_home(self):
         desk = self.fill(kit.sight(1, 1, nickname="我的真名叫小明"))

@@ -28,19 +28,18 @@ for folder in (ROOT / "tools", ROOT / "apmap", ROOT):
     if str(folder) not in sys.path:
         sys.path.insert(0, str(folder))
 import sim_terrain_flight as sim  # noqa: E402
-from src.kibo import snap, swept  # noqa: E402
+from src.kibo import caves, snap, swept  # noqa: E402
 from src.kibo.colliders import Table  # noqa: E402
 from src.kibo.coverage import Coverage  # noqa: E402
 from src.kibo.exact_ground import ExactGround  # noqa: E402
 from src.kibo.game_data import NODATA, UNIT_M, Grid  # noqa: E402
-from src.kibo.route import Route, Stuck, TransferRemainder, Waypoint  # noqa: E402
-from src.kibo.route_cost import open_sky  # noqa: E402
+from src.kibo.route import BLOCK_MAX_M, Route, Stuck, TransferRemainder, Waypoint  # noqa: E402
+from src.kibo.route_cost import open_sky, transfer_s  # noqa: E402
 from src.kibo.route_design import catch_up, flown_room, shut_in, spots_at  # noqa: E402
 from src.kibo.swept import RULE, Rule  # noqa: E402
 
 NAMES = {"xysg": "新芽山谷", "fls": "弗利斯城邦"}
-TRANSFER_S = 26.         # 传送一次，从上一块飞完到重新骑好：12-22 两趟实飞 18 次，平均 26.7 秒，最短 15、最长 53
-MOUNT_S = 8.             # 模拟里传送、骑乘占的时间，算总用时的时候换成上面那个数
+MOUNT_S = 8.             # 模拟里传送、骑乘占的时间，算总用时的时候换成 route_cost.transfer_s
 CHAIN_M = 60.            # 下一段的起点离得这么近，软件不传送，直接接着飞
 GIVE_UP_S = 3600.
 
@@ -136,7 +135,7 @@ def fly(region, ground, points, spot, seed, *, lost=sim.World.LOST_PER_MIN, hang
     passed, stuck, jumps, tried, begin, transfers = np.full(len(points), np.nan), [], [], {}, 0, 0
     while begin < len(points) and world.t < GIVE_UP_S:
         if begin in cuts:
-            jumps.append((world.t, TRANSFER_S - MOUNT_S))
+            jumps.append((world.t, transfer_s(region) - MOUNT_S))
         if transfers:
             world.forward(False)
             world.place(*(landings(*points[begin]) if landings else spot))
@@ -161,7 +160,7 @@ def fly(region, ground, points, spot, seed, *, lost=sim.World.LOST_PER_MIN, hang
     track, looks = np.array(world.track), np.array(looks).reshape(-1, 5)
     track[:, 0] -= MOUNT_S
     looks[:, 0] -= MOUNT_S
-    return Flight(end - MOUNT_S + (transfers - 1) * (TRANSFER_S - MOUNT_S), metres, transfers, track, looks, passed - MOUNT_S,
+    return Flight(end - MOUNT_S + (transfers - 1) * (transfer_s(region) - MOUNT_S), metres, transfers, track, looks, passed - MOUNT_S,
                   [(t - MOUNT_S, x, y) for t, x, y in world.bumps], [(t - MOUNT_S, x, y) for t, x, y in stuck],
                   [(t - MOUNT_S, more) for t, more in jumps], np.array(world.agl))
 
@@ -186,7 +185,7 @@ def software(region):
     ground, data = ground_for(region, 15.), susu.load()
     if ground is None:
         raise SystemExit(f"{NAMES[region]}没有本机数据包，不能模拟")
-    scale, legal, areas = ground.scale, flight_edge_check(region, ground.scale), zones(region, ground.scale)
+    scale, legal, areas = ground.scale, flight_edge_check(region, ground.scale), zones(region, ground.scale, True)
     points = region_index(data, region).points
     table = boss_territory.load(ROOT / "user_data" / "boss_territory.json")
     bosses = [(p.x, p.y, boss_territory.radius(table, region, (p.x, p.y))) for p in points if p.category == "地区首领"]
@@ -232,7 +231,7 @@ def _off_hills(route, soft):
     task._avoid_hills(route, None, limits.ok_point, limits.ok_leg, limits.keep_out, limits.keep_near, ground=soft.ground)
 
 
-def cuts_of(route, soft):
+def cuts_of(route, soft, max_m=BLOCK_MAX_M):
     """「按传送点分块跑」开着时，太长的路线会在哪几个航点之前切开。软件另外还算飞回来要翻多高的坡，这里没算；
     实飞记录里两张图分成 14 块和 13 块，和这里算出来的一样。"""
     from src.kibo.route import block_cuts
@@ -240,7 +239,7 @@ def cuts_of(route, soft):
     def near(w):
         station = soft.gate(w.x, w.y, near=True)
         return station and SimpleNamespace(x=station.icon[0], y=station.icon[1])
-    return [i for _, i in block_cuts(route, soft.data, soft.scale, station=near)]
+    return [i for _, i in block_cuts(route, soft.data, soft.scale, station=near, max_m=max_m)]
 
 
 def as_flown(files, shift=True):
@@ -298,7 +297,7 @@ def ledgers(region, soft, flights):
     book = swept.Book(region, "", swept.Cells(region, data.version, soft.scale, none, none, none, none, data), places)       # 只数登记点，不记格子
     stands = [snap.Stand(k, name, x, y, None if math.isnan(z) else z)
               for k, name, x, y, z in zip(places.ids, places.names, *(v.tolist() for v in (places.x, places.y, places.base)))]
-    again = Coverage(stands)
+    again = Coverage(stands, region=region)
     for f in flights:
         book.begin()
         for t, x, y, z, sigma in f.looks.tolist():
@@ -321,6 +320,7 @@ def judge(region, blocks, spots, seed, rule=RULE, lost=sim.World.LOST_PER_MIN, h
         flights.append(fly(region, soft.ground, points, station.spot, seed * 1000 + k, lost=lost, hang=hang, allowed=soft.allowed,
                            landings=lambda x, y: (soft.gate(x, y, recorded) or station).spot))
     left = flown_room(rule, spots, soft.scale, [f.looks for f in flights])
+    left[[bool(caves.room(region, s.x, s.y, s.z)) for s in spots]] = -math.inf      # 隔着洞顶飞过不算看过
     wrong = {}
     for f in flights:
         t = np.arange(0., f.track[-1, 0], .5)            # 每半秒看一眼
@@ -328,7 +328,7 @@ def judge(region, blocks, spots, seed, rule=RULE, lost=sim.World.LOST_PER_MIN, h
             if why := soft.trespass(x, y):
                 wrong[why] = wrong.get(why, 0.) + .5
     unseen, again, places = ledgers(region, soft, flights)
-    minutes = (sum(f.seconds for f in flights) + TRANSFER_S * len(flights)) / 60
+    minutes = (sum(f.seconds for f in flights) + transfer_s(region) * len(flights)) / 60
     return dict(minutes=minutes, total=minutes + flown_again(region, again) / 60, km=sum(f.metres for f in flights) / 1000,
                 transfers=sum(f.transfers for f in flights), blocks=len(blocks), seen=int((left >= 0).sum()), spots=len(spots),
                 points=len({s.key for s in spots}) - len({s.key for s, r in zip(spots, left) if r < 0}), all_points=len({s.key for s in spots}),

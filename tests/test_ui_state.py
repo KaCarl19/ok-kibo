@@ -839,7 +839,9 @@ class DailyViewTests(unittest.TestCase):
         self.assertEqual("捡宝箱（49 处没看）、捡蛋（14 处）", rest(where="desk"))
         self.assertEqual("捡宝箱（20 处没看）、捡蛋（8 处）", rest(bare=("fls",)))
         self.assertEqual("", rest(bare=("xysg", "fls")))
-        self.assertEqual("", rest(server="日服"))
+        self.assertEqual("捡宝箱（49 处没看）、捡蛋（14 处）", rest(server="日服"))
+        with patch.dict("src.kibo.servers.CAN", {"ja": {"run": "open", "chest": "try"}}):
+            self.assertEqual("捡宝箱（49 处没看）", rest(server="日服"), "还没做好的不算")
         from src.kibo import chest_book
         with patch.object(chest_book, "READY", False):
             self.assertEqual("捡蛋（14 处）", rest())
@@ -908,7 +910,10 @@ class DailyViewTests(unittest.TestCase):
         self.assertEqual("跑图时没看到蛋。蛋巢周三凌晨 4 点换一批。", said(("egg",), **today(xysg=0, fls=0)))
         self.assertEqual("跑图凌晨 4 点以后再来。跑图时没看到蛋。蛋巢周三凌晨 4 点换一批。", said(("run", "egg"), **today(xysg=0, fls=0)))
         self.assertEqual("这台电脑没有弗利斯城邦的地形资料，捡蛋先用不了。", said(("egg",), bare=("fls",), **today(eggs=((0, 8), (6, 0)))))
-        self.assertEqual("日服现在只能跑图，别的还没做好。不是日服的，到「设置」里「是哪个服」选。", said(("chest", "egg"), server="日服", **today()))
+        with patch.dict("src.kibo.servers.CAN", {"ja": {"run": "open", "chest": "try"}}):
+            self.assertEqual("日服现在只能跑图、捡每日宝箱，别的还没做好。不是日服的，到「设置」里「是哪个服」选。", said(("egg",), server="日服", **today()))
+        with patch.object(ui_state.server_trial, "wrong", lambda lang, job: job == "egg"):
+            self.assertEqual("你说过繁中服上回没做对，这一样先关着，等软件更新了再试。", said(("egg",), server="繁中服", **today()))
         self.assertEqual("", ui_state.barred_words(facts(where="desk", **today()), "chest", BOTH), "自己的桌面上也捡得了")
         self.assertEqual("勾着的都做完了。", said(("egg",), **today(eggs=((8, 0), (0, 0)))), "按下去的那一刻账刚变，说不出更多的")
         from src.kibo import chest_book

@@ -132,6 +132,19 @@ class TitleTests(unittest.TestCase):
         source = inspect.getsource(KiboRouteTask._run_route)
         self.assertLess(source.index("_leave_title("), source.index("_meet_account("))
 
+    def test_korean_on_his_own_desktop_stops_first(self):
+        """韩服软件没有做：开在自己的桌面上，标题页都不看就停。"""
+        import inspect
+        from src.kibo import game_launcher as launch
+        from src.kibo.servers import Proof
+        source = inspect.getsource(KiboRouteTask._run_route)
+        self.assertLess(source.index("korean_here()"), source.index("_leave_title("))
+        for proof, said in ((Proof("ko", "", True), "这是韩服，软件没有做韩服。请改开国服、日服或者繁中服的游戏，再点开始。"), (Proof("ko", "", False), "这是韩服，软件没有做韩服。请改开国服、日服或者繁中服的游戏，再点开始。"),
+                            (Proof("zh-CN", "", True), ""), (Proof("ja", "", True), ""), (None, "")):
+            with mock.patch.object(launch, "running", return_value=proof) as asked, mock.patch("ok.child_session.win_api.current_session_id", return_value=3):
+                self.assertEqual(said, launch.korean_here())
+            asked.assert_called_once_with(3)
+
 
 class LoadingTests(unittest.TestCase):
     """刚点完启动器的「启动游戏」就点了开始：等到标题页再替他进去。时间是假的，照画面和等的动作往前走。"""

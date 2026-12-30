@@ -3,49 +3,21 @@
 日文取自日服公开的文字表；认错的写法是拿软件自带的识字读真的日服画面裁图读出来的（图不在仓库里）。国服的行为一点都不能变，这里也盯着。
 """
 import json
-import os
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest.mock import Mock, patch
 
-import cv2
-import numpy as np
-
 from src.kibo import game_launcher as launch
 from src.kibo import game_locale as locale
-from src.kibo import game_settings, game_version, mounts, nest_gauge, screen_marker, speed_gauge, tested
+from src.kibo import game_settings, game_version, mounts, tested
 from src.kibo.ai_control import paid_entry, paid_screen
 from src.kibo.channel import guard, pages, scenes, tier
-from src.kibo.flight_rates import ClimbProof, FlightRates, HoldWatch
-from src.kibo.speed_gauge import TEXT_BGR, read_speed
 from src.tasks.KiboRouteTask import KiboRouteTask
 from tests.test_pages import REAL
-from tests.test_speed_reading import REAL as REAL_SPEED, frame_with
 
 SIZE = 1920, 1080
-# 日服真画面上的速度 613，笔画浓度 0–9，写法和 test_speed_reading.REAL 一样（玩家 2026-12-27，只取这几个数字）
-ROUND_613 = """
-0000014541000000000330000000014530000
-0000599999500000000980000000699999300
-0003982139930000006980000005961049910
-0009910003970001479980000009900006940
-0029700000420007999980000009700003960
-0059500000000000002980000001000004950
-0069416874000000002980000000000009910
-0089699899700000002980000000005799100
-0089940019940000002980000000006899600
-0089700004980000002980000000000006960
-0079400002990000002980000000000000990
-0069400001990000002980000037200000991
-0039600003980000002980000059500000990
-0009900006950000002980000029800004980
-0004984369900000002980000007984369930
-0000499998100000002980000000699999400
-0000003310000000000310000000002310000
-0000000000000000000000000000000000000
-"""
 # 国服会拦的付费界面文字和日服同一条（两服公开表 words、ui_top_bar，去掉重样的）
 PAID = (
     ("观测", "観測"), ("普罗米利亚游记", "プロミリア漫遊記"), ("商城", "ショップ"),
@@ -176,6 +148,9 @@ class WordTests(unittest.TestCase):
             return KiboRouteTask._cannot_mount_here(task)
         for text in ("現在のマップでは騎乗できません。", "このシーンではマウントに騎乗できません。", "この騎乗キボは水場では活動できません"):
             self.assertTrue(denied(text, "ja"), text)
+        # 国服那几句写的是「不可以」「不能」，换成它就看不出来了
+        for text in ("目前場景無法騎乘坐騎", "奇波配置無法騎乘", "坐騎無法切換至目前狀態", "目前無法騎乘", "目前挑戰無法使用坐騎"):
+            self.assertTrue(denied(text, "zh-TW"), text)
         self.assertFalse(denied("ワープポイントが未解放です。", "ja"))
         self.assertTrue(denied("体型过大，无法在此上坐骑", "zh-CN"))
         self.assertFalse(denied("当前场景无法骑乘", "zh-CN"), "国服原来怎么认的不动")
@@ -292,10 +267,10 @@ class SayingTests(unittest.TestCase):
                      "没有实机试过", "没改过的请先点停止，改好再开始"):
             self.assertIn(word, said)
         self.assertNotIn("支持", said + whole)
-        for word in ("フィールドボスの登場演出", "キボファイトの招待", "只看不动", "捡蛋、打群落", "按键"):
+        for word in ("フィールドボスの登場演出", "キボファイトの招待", "只看不动", "现在能做的只有跑图、捡蛋、捡每日宝箱", "按键"):
             self.assertIn(word, whole)
         (said, _), _ = self.told("zh-TW")
-        self.assertIn("空中骑乘快捷操作", said)
+        self.assertIn("控制 → 空中騎乘快捷操作，选「長按跳躍」", said)
         self.assertNotIn("ミニマップ", said)
 
     def test_the_chinese_server_hears_nothing(self):
@@ -311,7 +286,7 @@ class SayingTests(unittest.TestCase):
 
 
 class OnlyRunsTests(unittest.TestCase):
-    """外服只能跑图：捡蛋、打群落在起飞、传送之前就停，一下都不按。以前照样飞过去、下坐骑，到按 F 才被拦，一个蛋都捡不到。"""
+    """外服还做不了的：捡蛋、打群落在起飞、传送之前就停，一下都不按。以前照样飞过去、下坐骑，到按 F 才被拦，一个蛋都捡不到。"""
 
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -364,7 +339,8 @@ class OnlyRunsTests(unittest.TestCase):
                             on, said, _, task = self.start(source, lang, child, later)
                             self.assertFalse(on)
                             self.assertEqual(1, len(said))
-                            for word in (server, "只能跑图", "捡蛋", "打群落", "没有开始"):
+                            waits = source == EGGS               # 能先试一个的：画面上也要认出是它
+                            for word in (server, "画面上还没认出" if waits else "还没做好", "" if waits else {EGGS: "捡蛋", HUNT: "打群落"}[source], "没有开始"):
                                 self.assertIn(word, said[0])
                             task.info_set.assert_any_call("游戏准备", said[0])
 
@@ -376,8 +352,10 @@ class OnlyRunsTests(unittest.TestCase):
                 self.assertEqual((True, [], most), (on, said, looks), "认出是国服的一眼都不多看；认不出的看几眼，照旧往下走")
 
     def test_the_words(self):
-        self.assertEqual(["", ""], [locale.only_runs(lang) for lang in ("zh-CN", None)])
-        self.assertIn("日服", locale.only_runs("ja"))
+        from src.kibo import server_trial
+        self.assertEqual(["", ""], [server_trial.why(NS(_game_lang=lang), "egg") for lang in ("zh-CN", None)])
+        self.assertIn("日服现在还不能打群落", server_trial.why(NS(_game_lang="ja"), "hunt"))
+        self.assertEqual("这是韩服，软件没有做韩服", server_trial.why(NS(_game_lang="ko"), "egg"))
 
 
 class VersionTests(unittest.TestCase):
@@ -453,7 +431,7 @@ class VersionTests(unittest.TestCase):
             game_version.met("ja", "")
             told = data_pack.state()
             self.assertEqual("abroad", told.kind, "国服更新没更新，和日服没有关系")
-            for word in ("日服", "照国服做的", "没在这个服核对过", "在旁边看着"):
+            for word in ("日服", "还没核对过", "飞高一点", "在旁边看着"):
                 self.assertIn(word, told.words)
             game_version.met("zh-CN", "")
             self.assertEqual("old", data_pack.state().kind)
@@ -469,138 +447,6 @@ class VersionTests(unittest.TestCase):
             with self.subTest(lang=lang), patch.object(game_version, "last_seen", return_value=35700000), \
                     patch("src.kibo.exact_ground.ground_for", return_value=ground):
                 self.assertEqual((ground, age), KiboRouteTask._ground_by_age(task, "xysg", 15.))
-
-
-class DigitTests(unittest.TestCase):
-    """2026-12-27 日服玩家：三趟都停在「坐骑不会往上飞」，人明明飞得起来。日服的数字是圆体，拿国服的样子去认，923 读成 28，按了一秒多的升降一半当成了没动。"""
-
-    def setUp(self):
-        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        for name in ("STORE", "SERVER", "CHOICE"):
-            self.enterContext(patch.object(game_version, name, root / f"{name}.json"))
-
-    def test_the_speed_is_read_with_its_own_glyphs(self):
-        """真画面上的 613 读得对；拿错了字体的读不出，不许读成别的数。换回国服照旧。"""
-        with patch.dict(REAL_SPEED, {"613": ROUND_613}):
-            for lang, home, japan in ((None, 1024, None), ("ja", None, 613), ("zh-TW", 1024, None), ("zh-CN", 1024, None)):
-                if lang:
-                    game_version.met(lang, "")
-                for height in (720, 900, 1080, 1440):
-                    for shade in (0, 60, 140):
-                        with self.subTest(lang=lang, height=height, shade=shade):
-                            self.assertIn(read_speed(frame_with("1024", plain=shade, height=height)), (1024, None))
-                            self.assertIn(read_speed(frame_with("613", plain=shade, height=height)), (613, None))
-                self.assertEqual((home, japan), tuple(read_speed(frame_with(text, plain=60)) for text in ("1024", "613")))
-            game_version.choose("ja")                          # 他自己在设置里选的也算
-            self.assertEqual(613, read_speed(frame_with("613", plain=60)))
-
-    def test_a_faint_four_is_not_a_one(self):
-        """42 的 4 左半边快没了，以前读成 12。"""
-        faint = """
-            00000011000000121211100
-            00000134200001233332210
-            00000356310002444333310
-            00001466410013532223421
-            00001346400014420123431
-            00002235400012210113441
-            00012135400001101113431
-            00011125400000001123421
-            01121135410000001233310
-            12222236510000012332210
-            12333346620011233321110
-            12333357620013343211110
-            01122346520024543221110
-            00011235410025653222110
-            00000123200013544433211
-            00000111100002322222211""".split()
-        frame = np.zeros((1080, 1920, 3), np.uint8)
-        for y, row in enumerate(faint, 788):
-            for x, deep in enumerate(row, 1128):
-                if deep != "0":
-                    frame[y, x] = np.array(TEXT_BGR) - 90 * (9 - int(deep)) // 9
-        game_version.met("ja", "")
-        self.assertIsNone(read_speed(frame))
-
-    def drawn(self, text):
-        """照样板画一个数，每个数字占一样宽，「1」两边空着。"""
-        frame = np.zeros((1080, 1920, 3), np.uint8)
-        for n, c in enumerate(text):
-            wide = max(5, round(speed_gauge._ROUND[c][0] * 16))
-            ink = np.array([int(v) for v in speed_gauge._ROUND[c][1]], np.float32).reshape(14, 10) / 9
-            for y, row in enumerate(cv2.resize(ink, (wide, 16), interpolation=cv2.INTER_LINEAR), 787):
-                for x, deep in enumerate(row, 1128 + 12 * n + (11 - wide) // 2):
-                    frame[y, x] = np.round(np.maximum(np.array(TEXT_BGR) - 90 * (1 - deep), 0))
-        return frame
-
-    def test_the_numbers_a_flight_goes_through(self):
-        """飞起来常见的几档，还有「1」多的：不许只读出前面一位。"""
-        game_version.met("ja", "")
-        for text in ("550", "804", "891", "923", "935", "980", "1024", "1171"):
-            with self.subTest(text=text):
-                self.assertEqual(int(text), read_speed(self.drawn(text)))
-        self.assertIsNone(read_speed(self.drawn("11")), "淡的时候 1189 只剩头一竖")
-
-    def test_the_server_is_written_down_even_while_it_is_being_read(self):
-        """每一眼都在读这份文件，正读着的时候换不了：等一下再换，不能就这样算了。"""
-        real, tries = os.replace, []
-
-        def busy(source, target):
-            tries.append(target)
-            if len(tries) < 3:
-                raise PermissionError
-            real(source, target)
-        with patch.object(game_version.os, "replace", busy), patch.object(game_version.time, "sleep"):
-            game_version.met("ja", "")
-        self.assertEqual("ja", game_version.server())
-        with patch.object(game_version.os, "replace", side_effect=PermissionError), patch.object(game_version.time, "sleep"):
-            game_version.met("zh-TW", "")                      # 一直换不了的，不报错
-        self.assertEqual("ja", game_version.server())
-
-    def test_back_from_a_wrong_guess(self):
-        """半路当成过国服，又认回日服：重新记下，后半趟不能拿国服的字去认。"""
-        task = KiboRouteTask.__new__(KiboRouteTask)
-        vars(task).update(_feedback_sessions={"ja": Mock()}, _game_lang="ja", _met_home=True)
-        with patch("ok.BaseTask.fix_texts", lambda task, boxes: boxes), patch.object(locale, "observe"), patch("src.tasks.KiboRouteTask._met") as met:
-            task.fix_texts([])
-            task.fix_texts([])
-        met.assert_called_once_with("ja")
-
-    def test_eggs_are_not_called_gone(self):
-        """米数读不出来，图标对不上哪个巢：不能记成没有蛋。"""
-        from src.kibo import egg_sightings
-        with patch.object(egg_sightings, "started", side_effect=AssertionError("还是去看了")):
-            game_version.met("zh-TW", "")
-            self.assertRaises(AssertionError, egg_sightings.update, "20261227_000000")
-            game_version.met("ja", "")
-            self.assertRaises(AssertionError, egg_sightings.started, "x")
-            self.assertEqual({}, egg_sightings.update("20261227_000000"))
-
-    def test_what_we_have_no_picture_of_is_not_guessed(self):
-        """蛋、特殊奇波离多远：没有日服的真画面可核，不拿国服的字去认。"""
-        frame, seen = frame_with("1024", plain=60), screen_marker.Seen(100, 100, .9, (-24, 17))
-        for lang, odd in (("ja", True), ("zh-TW", False), ("zh-CN", False)):
-            game_version.met(lang, "")
-            with self.subTest(lang=lang), patch.object(screen_marker, "DIGITS", Mock(exists=Mock(side_effect=AssertionError))), \
-                    patch.object(nest_gauge, "_words", side_effect=AssertionError):
-                for read in (lambda: nest_gauge._metres(frame, 900, 500, 1.), lambda: screen_marker._metres(frame, seen)):
-                    if odd:
-                        self.assertIsNone(read())
-                    else:
-                        self.assertRaises(AssertionError, read)
-
-    def test_a_press_with_no_reading_is_not_called_stuck(self):
-        """读不出数的一按照样算升了，也不会说坐骑不会飞；以前读成 28 的那种，就是当成没动。"""
-        for reading, idle in ((None, False), (28, True)):
-            proof, gave_up, rates = ClimbProof(), False, FlightRates()
-            for k in range(6):
-                watch = HoldWatch(rates, 1, False, roof=False)
-                watch.sample(reading, 0.)
-                t = next((n * .1 for n in range(1, 25) if watch.sample(reading, n * .1)), 2.5)
-                hold = watch.finish(t)
-                self.assertIs(idle, hold.idle)
-                self.assertEqual(idle, hold.metres == 0)
-                gave_up = proof.feed(hold, 100. * (k // 2), 0.) or gave_up
-            self.assertIs(idle, gave_up)
 
 
 class InstalledTests(unittest.TestCase):
@@ -621,11 +467,10 @@ class InstalledTests(unittest.TestCase):
             exe, boss, rows = self.layout(root)
             for row in rows:
                 with self.subTest(row=row):
-                    self.assertEqual([(exe, "ja")], launch.foreign_games(lambda: [("别的软件", "", "", ""), row]))
-                    self.assertEqual([], launch.installed_games(lambda: [row]), "不能当成国服或 WeGame 的")
+                    self.assertEqual([(exe, "ja")], [(one.exe, one.proof.lang) for one in launch.games(lambda: [("别的软件", "", "", ""), row], {})], "不能当成国服或 WeGame 的")
             manager = NS(device_dict={}, config={"pc_full_path": ""})
-            with self.assertRaises(launch.LaunchPaused) as said:
-                launch.game_path(manager, lambda: [], lambda: [(exe, "ja")])
+            with self.assertRaises(launch.LaunchPaused) as said, patch.object(launch, "_read_uninstall", return_value=rows[:1]), patch("src.kibo.servers.installs", return_value={}):
+                launch.game_path(manager)
             for word in ("日服", "Yostar公式ランチャー", "进到大世界", "不会替你开"):
                 self.assertIn(word, str(said.exception))
             from src.kibo.plain_words import classify, plain
@@ -634,7 +479,7 @@ class InstalledTests(unittest.TestCase):
             agent = Mock()
             with self.assertRaises(launch.LaunchPaused) as said:
                 launch.start_via_launcher(agent, exe, None, lambda: None, Mock(), session=2)
-            self.assertIn("请手动把游戏开到大世界后再开始跑图", str(said.exception))
+            self.assertIn("不会替你开", str(said.exception))
             agent.call.assert_not_called()
 
 

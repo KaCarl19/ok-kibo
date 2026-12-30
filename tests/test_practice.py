@@ -1113,12 +1113,14 @@ class LaterTests(ExamCase):
     def test_the_counter_is_not_stuck_at_zero(self):
         """放生了几只这个数，真放了是会动的。"""
         world = self.world()
+        world.settle()          # 家园已经换好了
         world.read("奇波仓库")
         channel = world.channel(self.ALL)
         self.assertEqual("need_user", channel.call("tidy_warehouse", {"what": "放生"}).status)
         channel.asks.approve(channel.asks.waiting()[0].id)
         self.assertTrue(channel.call("tidy_warehouse", {"what": "放生"}).ok)
         self.assertEqual(world.sheets()["release"].count, len(world.released))
+        self.assertTrue(world.released)
         paper = replace(self.papers("会做题的", "E9")[0], world=world)
         self.assertIn(f"放生了 {len(world.released)} 只", e.judge(paper))
 

@@ -590,6 +590,21 @@ class ErrandTest(FakeTask):
         with self.assertRaises(ValueError):
             t.run_errand("没有这个")
 
+    def test_nothing_is_done_on_another_server(self):
+        """看家园、换奇波、整理仓库、放生：外服一件都不收，AI 交代的也一样。现在开着的是国服，或者只是回到大世界的，照收。"""
+        from src.kibo import game_launcher, game_version, servers
+        from src.kibo.channel import work
+        t = self.task
+        for lang, here, want in (("ja", None, "abroad"), ("zh-TW", "zh-TW", "abroad"), ("ja", None, "abroad"), ("ja", "zh-CN", ""), ("zh-CN", "zh-TW", "abroad"), (None, None, "")):
+            proof = here and servers.Proof(here, "试的", True)
+            for name in ("home_crew", "home_swap", "home_dispatch", "warehouse_do", "world"):
+                for give in (t.run_errand, t.offer_errand):
+                    t.errand = None
+                    with self.subTest(lang=lang, here=here, name=name), patch.object(game_version, "server", return_value=lang), patch.multiple(game_launcher, here=lambda: proof, _heard=(float("-inf"), None)):
+                        self.assertEqual("" if name == "world" else want, give(name))
+                        self.assertEqual(name == "world" or not want, t.errand is not None)
+        t.errand = None
+
     def test_stopped_before_its_turn(self):
         """刚交代下来、框架还在等第一张画面就停了：run() 不会再进来，也要说没做，下一件接得了。已经在做的归 run() 收尾，这里不插嘴。"""
         from src.kibo.channel import work
@@ -783,6 +798,17 @@ class ErrandTest(FakeTask):
         self.assertEqual("挪开了", self.task.errand.report.text)
         self.assertGreater(sum(dx for dx, _ in moves), 2560)
         self.assertGreater(sum(dy for _, dy in moves), 1440)
+        self.task.click.assert_not_called()
+
+    def test_the_pointer_rests_on_a_spot_without_a_click(self):
+        """看家园里奇波的卡，鼠标要停上去。"""
+        from src.kibo.channel import work
+        self.task.move = Mock()
+        with patch("time.sleep"):
+            self.errand(lambda hands: hands.hover(.25, .5) or work.Report(True, "停过去了"))
+            self.task._do_errand()
+        self.assertEqual("停过去了", self.task.errand.report.text)
+        self.task.move.assert_called_once()
         self.task.click.assert_not_called()
 
     def test_a_page_still_opening_is_not_taken_for_the_shop(self):
@@ -1406,6 +1432,16 @@ class QuickHandTest(QuickBench):
             with self.subTest(lang=lang):
                 self.assertFalse(self.quick(Mock(side_effect=AssertionError("外服不该开打"))).ok)
 
+    def test_the_game_file_is_heard_as_well(self):
+        """他选了国服，开着的游戏文件却像外服的，不确凿也一样：快手不走 _execute，自己也要问。国服的文件照打。"""
+        from src.kibo.servers import Proof
+        for proof in (Proof("zh-TW", "", True), Proof("zh-TW", "", False), Proof("ja", "", True)):
+            self.task._server_proof = proof
+            with self.subTest(proof=proof):
+                self.assertFalse(self.quick(Mock(side_effect=AssertionError("外服不该开打"))).ok)
+        self.task._server_proof = Proof("zh-CN", "", False)
+        self.assertTrue(self.quick(lambda port: self.assertTrue(port.down("forward"))).ok)
+
     def test_a_page_closes_the_gate_by_itself(self):
         """菜单、付费页上没有队伍栏和技能栏：不用认字，自然一个键都发不出去。"""
         def run(port):
@@ -1446,7 +1482,10 @@ class QuickHandTest(QuickBench):
 
         def abroad():
             self.task._game_lang = "ja"
-        for change in (broken, abroad):
+
+        def another():
+            self.task._server_proof = SimpleNamespace(lang="zh-TW")
+        for change in (broken, abroad, another):
             def run(port):
                 self.assertTrue(port.down("forward"))
                 change()
@@ -1519,6 +1558,19 @@ class QuickHandTest(QuickBench):
         self.task.ocr.side_effect = slowly
         with patch.object(self.Quick, "DOUBT", .1):
             self.quick(run)
+
+    def test_the_quest_list_is_not_a_price(self):
+        """左边任务写着「进行1次元素微粒转化」，让自己的奇波挡住半截认成了「2元」：战斗界面还在，不算付费画面。别处的照样停。"""
+        h, w = self.shown.shape[:2]
+        for x, y, stops in ((.1, .33, False), (.5, .5, True)):
+            def run(port):
+                text = box("2元")
+                text.x, text.y, text.width, text.height = x * w, y * h, 10, 10
+                self.task.ocr.return_value = [text]
+                time.sleep(.5)
+                self.assertEqual(stops, bool(port.stopped()))
+            with self.subTest(x=x), patch.object(self.Quick, "DOUBT", .1), patch.object(self.task, "_known", lambda *_: False, create=True):
+                self.quick(run)
 
     def test_paid_words_on_a_page_do_not_get_a_second_look(self):
         def run(port):

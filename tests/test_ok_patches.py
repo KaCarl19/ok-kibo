@@ -965,8 +965,8 @@ class DressTest(unittest.TestCase):
         from src.ui import ok_patches
         window, later, began, done = SimpleNamespace(exit_event=Event()), [], [], Event()
 
-        def watch(manager, leaving):
-            began.append((manager(), leaving, current_thread() is main_thread()))
+        def watch(manager, leaving, each):
+            began.append((manager(), leaving, each, current_thread() is main_thread()))
             done.set()
         with patch("PySide6.QtCore.QTimer.singleShot", lambda ms, _window, call: later.append((ms, call))), patch.object(og, "device_manager", "设备", create=True), \
                 patch("src.ui.mode.install", return_value=None), patch("src.ui.window_fixes.install"), patch("src.ui.account_watch.install"), \
@@ -977,7 +977,8 @@ class DressTest(unittest.TestCase):
                 self.assertGreater(ms, 0)
                 call()
             self.assertTrue(done.wait(5))
-        self.assertEqual([("设备", window.exit_event, False)], began)
+        from src.tasks.AIControlTask import rest_digits
+        self.assertEqual([("设备", window.exit_event, rest_digits, False)], began)
 
 
 class SmallBoxTests(unittest.TestCase):

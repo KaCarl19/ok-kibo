@@ -105,7 +105,7 @@ class Fly(unittest.TestCase):
             flight = cr.fly("test", ground(), points, P(100, 512), 1, lost=0., landings=lambda x, y: (x, y))
         self.assertEqual(starts, [(100, 3), (300, 2), (400, 1)])
         self.assertEqual((flight.transfers, len(flight.stuck)), (3, 2))
-        self.assertAlmostEqual(flight.seconds, 4 * 5. + 2 * cr.TRANSFER_S, delta=.2)
+        self.assertAlmostEqual(flight.seconds, 4 * 5. + 2 * cr.transfer_s("test"), delta=.2)
         self.assertAlmostEqual(flight.passed[0], 5., delta=.1)
 
 
@@ -113,7 +113,7 @@ class Fly(unittest.TestCase):
         points = line((140, 512), (340, 512)) + line((640, 512), (840, 512))
         flight = cr.fly("test", ground(), points, P(100, 512), 1, lost=0., landings=lambda x, y: P(600, 512), cuts=(len(points) // 2,))
         self.assertEqual((flight.transfers, flight.stuck, len(flight.jumps)), (2, [], 1))
-        self.assertAlmostEqual(flight.seconds, 2 * (240 / 9.2 + 3.) + cr.TRANSFER_S, delta=9.)
+        self.assertAlmostEqual(flight.seconds, 2 * (240 / 9.2 + 3.) + cr.transfer_s("test"), delta=9.)
         self.assertAlmostEqual(flight.passed[-1] + flight.jumps[0][1], flight.seconds, delta=.6)      # 航点时刻按模拟的钟，少算的那几秒记在 jumps 里
         self.assertLess(flight.metres, 520.)
         half = flight.passed[len(points) // 2 - 1]                          # 切口前最后一个点，是飞到那里的时刻，不是传送以后
@@ -198,7 +198,7 @@ class Judge(unittest.TestCase):
         self.assertAlmostEqual(result["total"], result["minutes"] + 1.5)                                           # 加上补飞
         self.assertEqual((result["seen"], result["spots"], result["points"], result["all_points"]), (2, 3, 1, 2))   # 有一个站位没扫到，那个刷新点就不算扫全
         self.assertEqual((result["transfers"], result["blocks"], result["hits"], result["stuck"]), (2, 2, 0, 0))
-        self.assertAlmostEqual(result["minutes"] * 60, sum(f.seconds for f in result["flights"]) + 2 * cr.TRANSFER_S)
+        self.assertAlmostEqual(result["minutes"] * 60, sum(f.seconds for f in result["flights"]) + 2 * cr.transfer_s("test"))
         self.assertGreater(result["wrong"]["禁飞区"], 1.)
         text = cr.row("甲路线", [result, result])
         self.assertEqual(text.count("|"), cr.HEAD.count("|"))

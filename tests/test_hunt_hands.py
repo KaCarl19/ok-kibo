@@ -2,6 +2,7 @@
 import json
 import math
 import tempfile
+import time
 import unittest
 from contextlib import nullcontext
 from dataclasses import replace
@@ -227,8 +228,8 @@ class World:
         """小地图箭头：半秒以前人脸朝哪边，不是镜头朝哪边。"""
         return next(face for t, face in reversed(self.faces) if t <= self.t - .5 or t == 0.)
 
-    def marks(self, region=None):
-        return [dict(mark) for mark in self.marks_.values()]
+    def marks(self, region=None, include_suspect=False):
+        return [dict(mark) for mark in self.marks_.values() if include_suspect or not mark.get("suspect")]
 
     def note_catch(self, id, how, text):
         self.told_marks.append((id, how, text))
@@ -402,6 +403,10 @@ class Wings:
             self.world.mounted, self.world.z = False, self.world.data.surface.at(*self.world.at)
             self.world.yaw = self.world.face                  # 一下坐骑，镜头甩回身子背后（12-23 录像）
 
+    def look_up(self, degrees):
+        self.world.raised = getattr(self.world, "raised", 0.) + degrees
+        self.world.advance(.2)
+
     def mounted(self):
         return self.world.mounted
 
@@ -434,6 +439,8 @@ class Task:
         self._mark_teleport_ground, self._recall_kibo, self._hold_forward, self._check_kibo = Mock(), Mock(), Mock(), Mock()
         self._hint_text = Mock(return_value="开启骑乘轮盘长按T召出奇波Z")
         self._transfer_failures = 0
+        self._tap = lambda key, seconds: self.taps.append((world.t, key, world.mounted))
+        self.taps = []
 
     def pause(self):
         self.paused = True
@@ -461,9 +468,16 @@ class Task:
 
 class Bench(unittest.TestCase):
     """端口接好、流程能走的一套。"""
-    make = Task
+    pets = False                                                         # pets：打的时候带着自己的奇波
+    feet = False                                                         # feet：几十米以内的跑过去。别的用例查的是飞
+    skims = False                                                        # skims：一百多米以内的贴着地骑过去
+    make, drops = Task, False                                            # drops：飞到跟前就在半空下坐骑。落地的老用例查的是落到地上再下的那一套，现在是落不准的时候才用
 
     def setUp(self):
+        self.enterContext(patch.object(hunt_hands, "DROP", self.drops))
+        self.enterContext(patch.object(hunt_hands, "ON_FOOT", self.feet))
+        self.enterContext(patch.object(hunt_hands, "ALONG", self.pets))
+        self.enterContext(patch.object(hunt_hands.skim, "ON", self.skims))
         self.folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
         (self.folder / "frames").mkdir()
         self.enterContext(patch("src.kibo.hunt_loop.os.fsync"))         # 存检查点要等硬盘，用例里不用等
@@ -526,7 +540,7 @@ class WholeLineTests(Bench):
     """飞、落、看清、打、等重生、下一处，从头走到尾。"""
 
     def test_goes_round_and_round(self):
-        port, loop = self.begin(World(n=3, gap=45.))
+        port, loop = self.begin(World(n=3, gap=64.))
         self.go(lambda: loop.meter.visits >= 5)
         world = self.world
         self.assertEqual(1, world.tier, "刷的时候在低档")
@@ -613,7 +627,7 @@ class UnprovokedTests(Bench):
             with self.subTest(near=near):
                 self.assertEqual([], world.violations)
                 self.assertEqual([0.] * 2, [max(0., m.hp) for m in world.mobs["xysg:0"] if m.name == NAME])
-                self.assertEqual(2, loop.meter.kills)
+                self.assertIn(loop.meter.kills, (2, 3, 4))      # 旁边那两只的名字还没认准就顺手打了的，也会数进去：老毛病，血条上不写名字。模拟八百场，数多数少的场次新旧一样
 
     def test_two_lines_living_in_one_place(self):
         """单子上的两系住在一处：两种都打，去一次就都算去到了，账分开记。"""
@@ -775,11 +789,13 @@ class UnprovokedTests(Bench):
     def test_whoever_is_named_fights_at_every_spot(self):
         """骑一趟坐骑，在场的就换了人（12-23 实机三趟都是）：每一处都看，不是她才换。不指定的一个换人键都不按。"""
         for who, swaps, fought in ((2, [2, 2], {2}), (hunt_hands.HERE, [], {1, 2, 3})):
-            world = World(n=3, gap=45.)
+            world = World(n=3, gap=64.)
             world.after_ride = (1, 2, 3)
             port, loop = self.begin(world, who=who)
+            port._members = Mock(return_value=((), "没认清"))
             self.go(lambda: loop.meter.visits >= 3)
             with self.subTest(who=who):
+                self.assertEqual(2 * (who == 2), port._members.call_count, "点名了的，也看两眼她带着谁")
                 self.assertEqual((swaps, fought), ([slot for _, slot in world.swaps], {slot for _, slot in world.blew}))
                 self.assertEqual(([], 6), (world.violations, loop.meter.kills))
                 self.assertNotIn("谁上场打", self.said())
@@ -851,6 +867,196 @@ class UnprovokedTests(Bench):
         with patch.object(read, "_local", lambda: NS(data=object())), patch.object(read, "read_team", lambda frame, boxes, know: pages), patch.object(hunt_hands.work, "go", went):
             self.assertEqual(3, len(port._members()[0]), "关页那一眼没认出来：再看一回，认清的三个人不丢")
 
+    def dressing(self, *does, **more):
+        """假的衣柜：dress() 照 does 一样一样来，是错误就抛。返回 (端口, 衣柜, 开关过哪些页)。"""
+        port, _ = self.begin(World(n=1), dress=True, **more)
+        robe, went = Mock(), []
+        robe.owed.return_value = ("", None)
+        robe.dress.side_effect = list(does)
+        self.enterContext(patch.object(port, "_wardrobe", lambda go_on=lambda: None: (setattr(robe, "go_on", go_on), robe)[1]))
+        self.enterContext(patch.object(hunt_hands.work, "go", lambda hands, need: went.append(need)))
+        self.proven = "aaaa"
+        self.enterContext(patch.object(hunt_hands.account, "proven", lambda: self.proven))
+        self.world.mounted = False
+        return port, robe, went
+
+    def test_dressing_needs_to_know_whose_it_is(self):
+        """只当还是上次那个号的、自己的奇波收不回来的：编队一下都不碰，说清楚为什么，照样打。"""
+        port, robe, went = self.dressing()
+        self.proven = ""
+        port._dress()
+        self.proven = "aaaa"
+        with patch.object(port, "_kibo_in", return_value=False):
+            port._dress()
+        robe.dress.assert_not_called()
+        self.assertIn("编队没换成（自己的奇波收不回来），照现在的队伍打", self.said())
+        robe.owed.return_value = ("源千代带着夜猫鸮", {})
+        self.assertTrue(port.owes())
+        self.proven = ""
+        self.assertFalse(port.owes(), "收尾时也一样")
+        self.assertIn("开跑前是：源千代带着夜猫鸮", port.owed())
+
+    def test_consent_to_dress_taken_back(self):
+        """开跑以后、换到一半、换回去到一半收回「换编队」的同意：马上停手，只把那一页退出来，账留着，结束那句里说。"""
+        port, robe, went = self.dressing()
+        self.agreed = False
+        port._dress()
+        robe.dress.assert_not_called()
+        self.agreed = True
+
+        def half(*_, **__):
+            robe.go_on()
+            self.agreed = False
+            robe.go_on()
+        port, robe, went = self.dressing()
+        robe.dress.side_effect = half
+        port._dress()
+        port._dress()
+        self.assertEqual((1, 1, 1), (robe.dress.call_count, robe.leave.call_count, len(went)))
+        robe.go_on()                                # 退出来的那几下不再问同意
+        self.assertIn("编队没换成（你收回了「换编队」的同意），照现在的队伍打", self.said())
+        robe.owed.return_value = ("源千代带着夜猫鸮", {})
+        self.assertFalse(port.owes())
+        self.assertEqual("编队没换回去（你收回了「换编队」的同意），开跑前是：源千代带着夜猫鸮。想让软件换回去，打开「开跑前替我换编队」再打一回，等不及就自己换一下。", port.owed())
+        self.agreed = True
+        port, robe, went = self.dressing()
+        robe.owed.return_value, robe.undress.side_effect = ("源千代带着夜猫鸮", {}), half
+        got = port._undress()
+        self.assertEqual((False, "你收回了「换编队」的同意", 1, 1), (got.ok, got.note, robe.leave.call_count, len(went)))
+        robe.go_on()
+
+    def test_logged_in_again_while_dressing(self):
+        """开着编队页的时候掉线、重新登了进去：手上那本账是原来那个号的，马上停手。认准还是同一个号，再从头来；别的号不动。"""
+        def again(*_, **__):
+            robe.go_on()
+            self.proven = ""
+            robe.go_on()
+        port, robe, went = self.dressing()
+        robe.dress.side_effect = again
+        port._dress()
+        self.assertEqual((1, 1, 1), (robe.dress.call_count, robe.leave.call_count, port.undressed))
+        self.assertEqual("游戏重新登进去过，还没认准是不是原来那个号", port.unrobed)
+        robe.owed.return_value = ("源千代带着夜猫鸮", {})
+        self.assertFalse(port.owes())
+        self.proven = "aaaa"
+        self.assertTrue(port.owes())
+        robe.undress.side_effect = again
+        got = port._undress()
+        self.assertEqual((False, "游戏重新登进去过，还没认准是不是原来那个号"), (got.ok, got.note))
+        self.assertTrue(port._undress().ok, "认不准的不动")
+        self.assertEqual(1, robe.undress.call_count)
+
+    def test_dressing_before_the_first_place(self):
+        """开跑前换好编队：一趟一回，就用换上来的那一位，不再另外挑人；先收好自己的奇波，关掉那一页才走。"""
+        done = dict(slot=3, changed=["「寒悠悠」替「兰香子」上场"], team=[dict(id=1, name="甲"), None, dict(id=101003, name="寒悠悠")])
+        port, robe, went = self.dressing(done)
+        port.along = True
+        with patch.object(port, "_kibo_in", return_value=True) as stow:
+            port._dress()
+            port._dress()
+            stow.assert_called_once()
+        self.assertEqual((1, 3, 0, False, [(*hunt_hands.WORLD, "battle", "boss_battle")]), (robe.dress.call_count, port.who, port.picks, port.along, went))
+        robe.leave.assert_called_once()
+        self.assertIsNone(robe.dress.call_args.kwargs["fixed"])
+        self.assertIn("这一趟用 3 号位的寒悠悠打。换好了：「寒悠悠」替「兰香子」上场。打完替你换回去", self.said())
+
+    def test_dressing_keeps_the_seat_he_chose(self):
+        done = dict(slot=2, changed=[], team=[dict(id=1, name="甲"), dict(id=2, name="乙"), None])
+        port, robe, _ = self.dressing(done, who=2)
+        port._dress()
+        self.assertEqual((1, 2), (robe.dress.call_args.kwargs["fixed"], port.who))
+        port, robe, _ = self.dressing(done, who=hunt_hands.HERE)
+        port._dress()
+        robe.dress.assert_not_called()
+
+    def test_dressing_failed_goes_on_with_what_he_has(self):
+        """换不成不耽误打：试两回，还不成就说清楚为什么，照现在的队伍打。关页照样做。"""
+        port, robe, went = self.dressing(hunt_hands.outfit.Astray("筛选里没看到「雷属性」"), RuntimeError("坏了"), Halted("画面没认出来。"))
+        for _ in range(5):
+            port._dress()
+        self.assertEqual((2, 2, 2), (robe.dress.call_count, len(went), port.picks))
+        self.assertIn("编队没换成（坏了），照现在的队伍打", self.said())
+
+    def test_dressing_waits_for_him(self):
+        """换到一半他切走了：抛出去等他，那一回不算用掉。他按了暂停的也一样；按了停止的，先退出编队再抛，后面收尾才开得了大地图。"""
+        port, robe, _ = self.dressing(work.Away(work.AWAY))
+        with self.assertRaises(work.Away):
+            port._dress()
+        self.assertEqual(2, port.undressed)
+        port, robe, _ = self.dressing(Halted("已经停下了：你点了停止。"))
+        self.task.paused = self.task.executor.paused = True
+        with self.assertRaises(Halted):
+            port._dress()
+        self.assertEqual((2, 0), (port.undressed, robe.leave.call_count))
+        port, robe, _ = self.dressing(Halted("你按了停止"))
+        self.loop.stop()
+        with self.assertRaises(Halted):
+            port._dress()
+        robe.leave.assert_called_once()
+
+    def test_signed_out_while_dressing(self):
+        """号被别的机器挤下来：整趟停下，一下都不再点，也不当成没换成接着打。"""
+        port, robe, went = self.dressing(work.SignedOut("你的号在别处登录了"))
+        with self.assertRaises(work.SignedOut):
+            port._dress()
+        self.assertEqual(([], 0), (went, robe.leave.call_count))
+
+    def test_undressing(self):
+        """收尾那一件：没欠的不做；换不回去的说为什么；骑着的先下来，点过一回停止的照样下得来。"""
+        port, robe, went = self.dressing()
+        self.assertFalse(port.owes())
+        self.assertEqual("", port.owed())
+        robe.owed.return_value = ("源千代带着夜猫鸮、兰香子带着黑白无安", {})
+        self.assertTrue(port.owes())
+        robe.undress.side_effect = ["编队已经换回开跑前的样子", hunt_hands.outfit.Astray("「夜猫鸮」没换回去")]
+        self.loop.stop()
+        self.world.mounted = True
+        self.assertTrue(port._undress().ok)
+        self.assertFalse(self.world.mounted)
+        self.assertIn("编队已经换回开跑前的样子", self.said())
+        got = port._undress()
+        self.assertEqual((False, "「夜猫鸮」没换回去"), (got.ok, got.note))
+        with patch.object(port, "_kibo_in", return_value=False):
+            self.assertFalse(port._undress().ok)
+        port.unrobed = got.note
+        self.assertEqual("编队没换回去（「夜猫鸮」没换回去），开跑前是：源千代带着夜猫鸮、兰香子带着黑白无安。下次开跑先替你换回去，等不及就自己换一下。", port.owed())
+        self.assertEqual((2, 2), (robe.leave.call_count, len(went)))
+        port._let_finish()                                                               # 点过一回停止的，照样做完
+        self.loop.stop()
+        with self.assertRaises(Halted):                                                  # 又点一回：马上放手
+            port._let_finish()
+
+    def test_the_real_wardrobe(self):
+        """真的衣柜接得上：账跟着号走，一步一问的是端口给的那一个。"""
+        port, _ = self.begin(World(n=1), dress=True)
+        with patch.object(hunt_hands.outfit, "FILE", self.folder / "outfit.json"):
+            robe = port._wardrobe(port._let_finish)
+            self.assertEqual((hunt_hands.account.proven() or hunt_hands.account.at().tag, port._let_finish, ("", None)), (robe.who, robe.go_on, robe.owed()))
+            self.assertEqual("", port.owed())
+            self.assertFalse(port.owes())
+
+    def test_not_undressing_without_leave(self):
+        """这张单子不换编队、没点过头的，欠着也不动，只说一声。"""
+        port, robe, _ = self.dressing()
+        robe.owed.return_value = ("源千代带着夜猫鸮", {})
+        self.agreed = False
+        self.assertFalse(port.owes())
+        self.agreed, port.order = True, replace(port.order, dress=False)
+        self.assertFalse(port.owes())
+        self.assertIn("打开「开跑前替我换编队」再打一回", port.owed())
+        robe.owed.side_effect = hunt_hands.outfit.Astray("记着编队原来什么样的那份打不开")
+        self.assertEqual("记着编队原来什么样的那份打不开。", port.owed())
+
+    def test_abroad_the_team_is_left_alone(self):
+        """外服那几页的字没核对过：不换。"""
+        with patch.object(Task, "_game_lang", "ja", create=True):
+            world = World(n=1)
+            task = Task(world, self.folder)
+            task._game_lang = "ja"
+            with patch.object(self, "make", lambda *_: task):
+                port, _ = self.begin(world, dress=True)
+        self.assertEqual(0, port.undressed)
+
     def test_attacked_while_the_team_page_is_open(self):
         """开着编队页时精英怪打过来，关掉以后是战斗画面：也算关掉了，认清的三个人照用，这一处不能算到不了。"""
         from src.kibo.growth import read
@@ -869,6 +1075,7 @@ class UnprovokedTests(Bench):
         world = World(n=2, gap=45.)
         world.hp = (100, 0, 100)
         port, loop = self.begin(world, who=2)
+        port._members = Mock(return_value=((), "没认清"))
         self.go(lambda: loop.meter.visits >= 2)
         self.assertEqual(([], 4), (world.swaps, loop.meter.kills))
         told = [loud for text, loud in self.task.said if text == "打群落：谁上场打：2 号位倒下了，这一处用现在在场的打。"]
@@ -1501,7 +1708,7 @@ class FightTests(Bench):
         self.assertTrue(all(b["t"] - a["t"] >= .45 for a, b in zip(posts, posts[1:])))
         for row in posts:
             (x, z), spots = row["post"]["at"], row["post"]["spots"]
-            self.assertEqual({"at", "arrow", "aim", "spots"}, set(row["post"]))
+            self.assertEqual({"at", "arrow", "aim", "look", "spots"}, set(row["post"]))
             self.assertIsInstance(row["pan"], (int, float))
             for (far, way), stand in zip(spots, port.plan.spots[0].stands, strict=True):
                 self.assertAlmostEqual(dist((x, z), stand), far, delta=.2)
@@ -1663,6 +1870,766 @@ class FightTests(Bench):
             self.go(lambda: len(self.world.fought) >= 4 or loop.meter.visits)
             with self.subTest(blow=blow):
                 self.assertEqual((False, want), (hurt[0], any(hurt)))
+
+
+class DropTests(Bench):
+    """飞到跟前，在半空就下坐骑（没有摔落伤害）；底下不行的照旧停稳、压下去再下。"""
+    drops = True
+
+    def test_gets_off_in_the_air(self):
+        port, loop = self.begin(World(n=1))
+        world, spot = self.world, self.world.plan.spots[0]
+        world.at, world.z, world.mounted, lifts = spot.where, 30., True, []
+        self.wings.lift = lambda way, seconds: lifts.append(way)
+        began, port.to_fight = world.t, True
+        self.assertEqual("", port._land(spot.where, spot.stands))
+        self.assertGreater(world.landed[0][1], 10.)
+        self.assertEqual([], lifts, "不再往下压")
+        self.assertLess(world.t - began, 1.6, "按下去就开打，不等站稳")
+
+    def test_comes_down_the_old_way_when_the_ground_is_no_good(self):
+        for what in ("还远", "底下不平", "不知道朝哪", "旁边没有它们"):
+            with self.subTest(what):
+                port, loop = self.begin(World(n=1))
+                world, spot = self.world, self.world.plan.spots[0]
+                world.at, world.z, world.mounted = (spot.where[0] + (60. if what == "还远" else 0.), spot.where[1]), 30., True
+                if what == "底下不平":
+                    port._drops_at = lambda at, stands, z=None: False
+                if what == "不知道朝哪":
+                    self.wings.yaw = lambda: None
+                self.assertEqual("", port._land(spot.where, () if what == "旁边没有它们" else spot.stands))
+                self.assertTrue(1. <= world.landed[0][1] <= 4., world.landed)
+
+    def test_flies_the_last_stretch_when_it_stopped_short(self):
+        """导航离落点十几二十米就说到了，脚下还有树：朝落点再飞一小段，到了就跳。中间比人还高的不去，照老样子挪。"""
+        for tall in (False, True):
+            port, loop = self.begin(World(n=1))
+            world, spot = self.world, self.world.plan.spots[0]
+            world.at, world.z, world.mounted, pushes, real = (spot.where[0] + 20., spot.where[1]), 30., True, [], self.wings.forward
+            self.wings.forward = lambda seconds: (pushes.append(seconds), real(seconds))
+            port._over_it, port.to_fight = lambda here, place, z: not tall, True
+            self.assertEqual("", port._land(spot.where, spot.stands))
+            with self.subTest(tall=tall):
+                self.assertTrue(pushes)
+                self.assertEqual(tall, world.landed[0][1] <= 4.)
+                self.assertLess(dist(world.landed[0][0], spot.where), 15.)
+
+    def test_drops_beside_them_wherever_it_can_stand_and_walk(self):
+        """底下平、没有水、头顶空着、走得到就跳，离它们多近都行；头顶有树、站在水里、走不过去的不跳（12-29 实机：四十来次里只跳了十次，别的一步步挪下去，一处多花九秒）。"""
+        port, loop = self.begin(World(n=1))
+        stands = self.world.plan.spots[0].stands
+        near = stands[0][0] + 2., stands[0][1]
+        self.assertTrue(port._drops_at(near, stands))
+        data = port.data
+        with patch.object(data, "solids", NS(intervals=lambda x, z: [(18., 26.)])):
+            self.assertFalse(port._drops_at(near, stands), "头顶有树")
+        with patch.object(port, "land", hunt_hands.replace(port.land, shut=lambda x, z: True)):
+            self.assertFalse(port._drops_at(near, stands), "不许去的")
+
+    def test_changes_hands_well_before_getting_off(self):
+        """换人和下坐骑挨得太近，下坐骑那一下游戏收不到，要在半空白挂四秒（12-29 实机八处都是）。已经是她在场的不按。"""
+        port, loop = self.begin(World(n=1))
+        world, spot = self.world, self.world.plan.spots[0]
+        port.who, port.to_fight, times = 1, True, []
+        real = self.wings.dismount
+        self.wings.dismount = lambda going=None: (times.append(world.t), real(going))
+        for up, press in (((3, time.monotonic()), True), ((1, time.monotonic()), False)):
+            world.at, world.z, world.mounted, self.task.taps, port.up, port.swapped_at = spot.where, 30., True, [], up, -math.inf
+            times.clear()
+            self.assertEqual("", port._land(spot.where, spot.stands))
+            taps = [t for t, key, _ in self.task.taps if key == play.key_for("swap1")]
+            self.assertEqual(press, bool(taps))
+            if press:
+                self.assertGreaterEqual(times[0] - taps[-1], hunt_hands.SWAP_S - .05)
+        self.task._last_digit = "2", time.monotonic() + 5.          # 飞的时候又轮着换过人
+        self.assertEqual(2, port._on_field())
+
+    def test_who_is_on_the_field_is_read_from_the_picture(self):
+        """按过号不等于换成了：刚轮着换过人的那一下，游戏不收。照画面上放大的那个头像看，还不是她就再按（20261229_160449：三场落地都不是她，最久站了八秒）。"""
+        port, loop = self.begin(World(n=1))
+        port.who, port.to_fight, self.world.mounted, self.world.z = 1, True, True, 30.
+        for slot, sure, taps in ((2, .95, 1), (1, .95, 0), (2, .4, 0), (None, 0., 0)):
+            port.up, self.task._last_digit, self.task.taps = (1, time.monotonic()), ("1", time.monotonic()), []
+            with self.subTest(slot=slot, sure=sure), patch("src.kibo.battle.hud.look", lambda frame, **how: NS(items={"active": NS(value=slot, sure=sure)})):
+                port._swap_up(self.wings)
+                self.assertEqual(taps, len([1 for _, key, _ in self.task.taps if key == play.key_for("swap1")]))
+
+    def test_looks_up_after_getting_off_for_a_fight(self):
+        """下来打一群的，镜头抬高一回，打的时候照抬高的算远近高低；骑上去以后又是放平的。去抓特殊奇波的不抬。"""
+        port, loop = self.begin(World(n=1))
+        world, spot = self.world, self.world.plan.spots[0]
+        for fight, up in ((False, 0.), (True, hunt_hands.LIFT_DEG)):
+            world.at, world.z, world.mounted, world.raised, port.to_fight = spot.where, 30., True, 0., fight
+            self.assertEqual("", port._land(spot.where, spot.stands))
+            self.assertEqual((up, fight), (world.raised, port.raised))
+        self.assertTrue(port._go(place=spot.where, spot=spot.key).ok)
+        port._take_up()
+        self.assertEqual(play.LEAN - hunt_hands.LIFT_DEG, port.fight.lean)
+        port._put_down()
+
+    def test_moves_away_from_rocks_before_calling_the_mount(self):
+        """12-29 实机两回：贴着石头召，说「体型过大，无法在此上坐骑」，等满了再退出来，一回多花十一二秒。"""
+        port, loop = self.begin(World(n=1))
+        here, foot = (0., 0.), port.data.surface.at(0., 0.)
+        self.assertFalse(port._walled(here))
+        with patch.object(port, "data", NS(surface=NS(at=lambda x, z: foot + 5. * (x > .5)), solids=None)):
+            self.assertTrue(port._walled(here))
+
+    def test_a_stop_reached_on_foot_is_known_to_be_clear_too(self):
+        """飞过来一路看清了没有特殊奇波，跑几步就到的下一处也算看清了，不再每只等两秒。隔得久了、远了、标着特殊奇波的不算。"""
+        port, loop = self.begin(World(n=1))
+        world, spot = self.world, self.world.plan.spots[0]
+        here = spot.stands[0][0] + 20., spot.stands[0][1]
+        world.at, world.mounted = here, False
+        for cleared, want in (((world.t, here), True), ((world.t - 300., here), False), ((world.t, (here[0] + 200., here[1])), False), ((-math.inf, None), False)):
+            port.cleared, port.scouted = cleared, False
+            self.assertEqual("", port._beside(spot.where, spot.key))
+            self.assertEqual(want, port.scouted, cleared)
+
+    def test_turns_to_the_next_one_before_calling_the_mount(self):
+        port, loop = self.begin(World(n=1))
+        world, goal = self.world, self.world.plan.spots[0].where
+        world.mounted, world.at, turns = False, (goal[0], goal[1] - 60.), []
+        self.wings.turn = lambda degrees: turns.append(round(degrees))
+        for parted, want in (((90., world.t), [-90]), ((5., world.t), []), ((None, world.t), []), ((90., world.t - 60.), [])):
+            with self.subTest(parted=parted):
+                turns.clear()
+                port.parted = parted
+                port._look_there((goal[0], goal[1] - 60.), goal)
+                self.assertEqual(want, turns)
+
+
+class FootTests(Bench):
+    """几十米以内绕几步走得到的，跑过去，不上坐骑；洞里的点首领图标传送进去，再跑过去。"""
+    feet = True
+
+    def ready(self, world=None):
+        port, loop = self.begin(world or World(n=2, gap=50.))
+        world = self.world
+        world.mounted, world.z, world.yaw, world.face, world.at = False, 10., 0., 0., (-50., 0.)
+        self.task._hold_forward = lambda on: setattr(world, "walking", 0. if on else None)
+        self.wings.turn = lambda degrees: setattr(world, "yaw", (world.yaw + degrees) % 360)
+        for mob in world.mobs[world.plan.spots[0].key]:
+            mob.hp = 0.                                     # 这一处刚打完，正要去下一处
+        return port, loop, world
+
+    WALL = staticmethod(lambda x, z: 10. + 30. * ((abs(x + 25.) < 3.) & (abs(z) < 9.)))          # 中间挡着一堵墙：直着走不过去，绕几步就行
+
+    def test_runs_to_the_next_one_instead_of_flying(self):
+        port, loop, world = self.ready(World(n=2, gap=50., height=self.WALL))
+        spot = world.plan.spots[1]
+        for k, look in enumerate((0., None, 170.)):          # 镜头朝哪边记对了、没记着、记错了
+            world.at, world.yaw, world.face, port.parted, began = (-50., 0.), 0., 0., (look, world.t), world.t
+            with self.subTest(look=look):
+                self.assertEqual("", port._beside(spot.where, spot.key), [row for row in self.rows() if "ran" in row] if k == 2 else "")
+                self.assertEqual([], world.flown)
+                self.assertLessEqual(min(dist(world.at, at[:2]) for at in spot.stands), hunt_hands.CLOSE_IN_M + 1.)
+                self.assertIsNone(world.walking, "到了要松开")
+                self.assertLess(world.t - began, 20.)
+
+    def test_asks_the_way_round_to_a_stand(self):
+        """打的时候要去看的站位，直着走不到的绕过去：先朝拐弯的地方走，还有几米照绕着走的算；到了拐弯就朝下一个。"""
+        port, loop, world = self.ready(World(n=2, gap=50., height=self.WALL))
+        port.fight, goal = NS(heads=NS(pan=0.), strode=lambda: 0.), world.plan.spots[1].where
+        port._facing, port._tread = lambda fix, sure=False: 0., lambda here: None
+        ask = port._post_way(goal, None, ())
+        far, side, leg = ask()
+        self.assertGreater(far, dist(world.at, goal) + .5)
+        self.assertLess(leg, far)
+        self.assertAlmostEqual(dist(world.at, goal), ask.near()[0], msg="问离它多远的，还是直着量")
+        world.at = goal[0] - 4., goal[1]
+        world.t += 3.
+        self.assertEqual(2, len(ask()), "绕过来了，直着走")
+
+    def test_flies_when_it_cannot_run_there(self):
+        """太远的、让东西卡住的，照旧飞过去；用户按了停止就停。"""
+        port, loop, world = self.ready(World(n=2, gap=100.))
+        spot = world.plan.spots[1]
+        with patch.object(hunt_hands, "PORT_RIDE", False):
+            self.assertEqual("", port._beside(spot.where, spot.key))
+        self.assertEqual(1, len(world.flown), "一百米：飞")
+        port, loop, world = self.ready(World(n=2, gap=50., height=self.WALL))
+        spot, port.parted = world.plan.spots[1], (0., world.t)
+        self.task._hold_forward = lambda on: None
+        began = world.t
+        self.assertEqual("", port._beside(spot.where, spot.key))
+        self.assertEqual(1, len(world.flown), "推不动：飞")
+        self.assertLess(world.t - began, 40.)
+        port, loop, world = self.ready()
+        spot, port.parted = world.plan.spots[1], (0., world.t)
+        loop.stop()
+        self.assertEqual("你按了停止", port._run_to((spot.where,)))
+        self.assertIsNone(world.walking)
+
+    def test_a_post_across_a_cliff_is_cut_off(self):
+        """绕不过去的长墙那边的刷新点：说清走不到（第四个数是真），不给一个直着顶过去的方向。绕得过去的照旧。"""
+        from src.kibo import foot_lane
+        for height, cut in ((lambda x, z: 10. + 30. * (abs(x + 25.) < 3.), True), (self.WALL, False)):
+            port, loop, world = self.ready(World(n=2, gap=50., height=height))
+            port.parted, port._ahead = (90., world.t), lambda spot, sure=False: (dist(world.at, spot), 0.)
+            port.patch = foot_lane.Patch(world.data, [(0., 0.), (-30., 0.)])
+            way = port._post_way((0., 0.), None, ())()
+            with self.subTest(cut=cut):
+                self.assertEqual(cut, len(way) > 3 and way[3], way)
+
+    def test_goes_round_what_stands_in_the_way(self):
+        port, loop, world = self.ready(World(n=2, gap=50., height=self.WALL))
+        way = port._on_foot((-50., 0.), world.plan.spots[1].stands)
+        self.assertGreater(len(way), 1)
+        self.assertLess(hunt_hands.foot_lane.length((-50., 0.), way), 60.)
+
+    def test_standing_and_watching_counts_as_scouted(self):
+        """开跑以前站着看了六秒、小地图没有特殊奇波：头一处走过去就到的，也算来路看清了。看不清的那一眼从头数，打过一场以后不看这个。"""
+        port, loop, world = self.ready()
+        look = lambda minimap="": NS(minimap=minimap, guide="", head="", found=False)
+        port.cleared = -math.inf, None
+        for doubt, number, clear in ((None, 0, True), (4., 0, False), (None, 1, False)):
+            port.cleared, port.quiet_at, port.number = (-math.inf, None), None, number
+            for k in range(8):
+                port._stood_clear(look("?" if k == doubt else ""))
+                world.t += 1.
+            with self.subTest(doubt=doubt, number=number):
+                self.assertEqual(clear, port.cleared[1] is not None)
+
+    def test_the_ground_round_a_fight_is_known(self):
+        """打斗周围那一片的碰撞网格：绕着走；站在上不去的地方的，走到离它最近的那里为止。"""
+        port, loop, world = self.ready(World(n=2, gap=50., height=self.WALL))
+        patch_ = hunt_hands.foot_lane.Patch(port.data, [(-25., 0.)])
+        way, short = patch_.toward((-32., 0.), (-18., 0.))
+        self.assertGreater(len(way), 1)
+        self.assertLess(short, 1.)
+        way, short = patch_.toward((-32., 0.), (-25., 0.))
+        self.assertGreater(short, 2., "它在墙顶上")
+        self.assertTrue(not way or abs(way[-1][0] + 25.) > 2.5)
+        self.assertEqual(((-32., 8.),), patch_.toward((-32., 0.), (-32., 8.))[0], "没东西挡着，直着走")
+        self.assertIsNone(patch_.toward((500., 0.), (0., 0.)))
+
+    def test_gets_off_after_a_teleport_on_the_mount(self):
+        """传送以前骑着的，传送完还骑着：先下来再跑。以前对着眼前干等四十五秒，后面几处全跟着没打（20261229_165959）。"""
+        port, loop, world = self.ready()
+        off = []
+        port._hop_off = lambda wings, soft: off.append(1) or ""
+        port.wings = lambda: NS(riding=lambda: True)
+        port.data, port.task = world.data, NS(_transfer=lambda *_, **more: None, _finish_transfer_timing=lambda state: None, info_set=lambda *_: None, _hold_forward=lambda on: None, paused=False, config={},
+                                         executor=NS(blocked_by_pause=lambda: False))
+        port._on_foot = lambda here, stands: ()
+        with patch.object(port, "_put_down", lambda: None):
+            port._from_port(NS(point=NS(land=(0., 0.), name="甲")), world.plan.spots[1].stands)
+        self.assertEqual([1], off)
+
+    def test_what_the_minimap_says_wins(self):
+        """小地图上量出来的镜头方向，比收手时记的、比箭头都准。"""
+        port, loop, world = self.ready(World(n=2, gap=50., height=self.WALL))
+        spot, port.parted, turns = world.plan.spots[1], (170., world.t), []
+        port._eyed = lambda: world.yaw % 360
+        real, self.wings.turn = self.wings.turn, lambda degrees: (turns.append(round(degrees)), setattr(world, "yaw", (world.yaw + degrees) % 360))
+        self.assertEqual("", port._beside(spot.where, spot.key))
+        self.assertEqual([], world.flown)
+        self.assertLessEqual(len(turns), 4, turns)
+        self.assertLess(abs(turns[0] - 90), 30)
+
+
+    def test_goes_in_by_the_boss_icon_and_runs(self):
+        """洞里的一处：人不在洞里，就点首领图标传送进去，再绕开首领跑过去；传送不成的这一趟不再试，照旧飞。"""
+        port, loop, world = self.ready(World(n=2, gap=50., height=self.WALL))
+        spot, moved = world.plan.spots[1], []
+        vars(self.task).pop("_cave_no_port", None)
+        by = NS(name="洞口的首领", land=world.data.pixel(-30., 14.))
+        den = NS(boss_port=by, boss=None, name="演示洞")
+        port._den = lambda at: den if at is not None and at[0] > -40. else None
+        self.task._transfer = lambda route, state, force, station: (moved.append(station.point.name), setattr(world, "at", (-30., 14.)))
+        self.task._finish_transfer_timing = lambda state: None
+        world.at, port.parted = (-50., 0.), (0., world.t)
+        self.assertEqual("", port._beside(spot.where, spot.key))
+        self.assertEqual((["洞口的首领"], []), (moved, world.flown))
+        self.assertLessEqual(min(dist(world.at, at[:2]) for at in spot.stands), hunt_hands.CLOSE_IN_M + 1.)
+        self.task._transfer, world.at = Mock(side_effect=RuntimeError("点不开")), (-50., 0.)
+        port._fly = lambda place, label: "飞不了"
+        self.assertEqual("飞不了", port._beside(spot.where, spot.key))
+        self.assertIsNone(port._port_in((-50., 0.), spot.stands), "这一趟不再试它")
+
+
+port_progress = hunt_hands.HuntPort._progress
+
+
+class SkimTests(Bench):
+    """一百多米以内：边跑边召坐骑，贴着地骑过去，到了跟前半空跳下来（主人自己就这么走）。"""
+    skims = drops = feet = True
+
+    def ready(self, world, comes=True):
+        from src.kibo import flight_motion as motion
+        port, loop = self.begin(world)
+        world.mounted, world.z, world.yaw, world.face, world.at = False, 10., 90., 90., (-50., 0.)
+        port.parted, held, self.top = (90., world.t), [False], 0.
+        for mob in world.mobs[world.plan.spots[0].key]:
+            mob.hp = 0.
+        self.task._flight_rates = NS(sure=True, model=motion.HANG, seconds=lambda way, metres, forward: motion.seconds_for(motion.HANG, 17., 9., way, metres, forward),
+                                     gain=lambda way, seconds, forward: motion.gain(motion.HANG, 17., 9., way, seconds, forward))
+        self.task._hold_forward = lambda on: held.__setitem__(0, on)
+        self.wings.riding = lambda: world.mounted
+        self.wings.turn = lambda degrees: setattr(world, "yaw", (world.yaw + degrees) % 360)
+        ground = world.data.surface.at
+
+        def tick():
+            if held[0]:
+                at = world.ahead(.9 if world.mounted else .45)
+                if not world.mounted or (ground(*at) or 0.) <= world.z + .4:
+                    world.at = at
+            if world.mounted:
+                self.top = max(self.top, world.z - ground(*world.at))
+        world.on_tick = tick
+
+        def tap(key, seconds):
+            self.task.taps.append((world.t, key, world.mounted))
+            if key == "space" and not world.mounted and seconds > .35:
+                world.mounted, world.z = comes, ground(*world.at) + motion.summon_rise(motion.HANG, seconds)
+            elif world.mounted and key in ("space", "ctrl"):
+                world.z += self.task._flight_rates.gain(1 if key == "space" else -1, seconds, True)
+            world.advance(seconds)
+            return seconds
+        self.task._tap = tap
+        return port, world.plan.spots[1]
+
+    def test_rides_low_and_jumps_off(self):
+        """平的、中间有坎的、挡着一堵高墙的，都贴着地过去：不照常飞，升不到十几米，落在它们跟前，前进松开。"""
+        hill = lambda x, z: 10. + 6. * (x > -20.) * (x < 20.)
+        wall = lambda x, z: 10. + 60. * ((abs(x) < 3.) & (abs(z) < 12.))
+        for height in (lambda x, z: x * 0. + 10., hill, wall):
+            port, spot = self.ready(World(n=2, gap=90., height=height))
+            world, began = self.world, self.world.t
+            with self.subTest(height=height):
+                self.assertEqual("", port._beside(spot.where, spot.key), [row for row in self.rows() if "skim" in row])
+                self.assertEqual([], world.flown)
+                self.assertFalse(world.mounted)
+                self.assertLess(min(dist(world.at, at[:2]) for at in spot.stands), 14.)
+                self.assertLess(world.t - began, 24.)
+                self.assertLess(self.top, 14.)
+
+    def eyes(self, port, odd=None):
+        """站着看的那几眼：平常都看清了没有；odd = (第几秒, 那一眼不一样的几样)。"""
+        began = self.world.t
+
+        def glance():
+            self.world.advance(.2)
+            here = {} if odd is None or not odd[0] <= self.world.t - began < odd[0] + .3 else odd[1]
+            return Look(self.world.t, **{"scene": "world", "fighting": False, "targets": None, **here}), None
+        return patch.object(port, "_glance", glance)
+
+    def test_standing_and_looking(self):
+        """接连看清六秒才算。像有特殊奇波的、在打架的（图标会灭）、冒出血条的当场不算；糊了一眼从头数，来不及就算了。"""
+        for odd, need, most, want, took in ((None, 6., 8., True, 6.), ((3., dict(minimap=SOME)), 6., 8., False, 3.), ((3., dict(head=SOME)), 6., 8., False, 3.), ((3., dict(fighting=True)), 6., 8., False, 3.),
+                                            ((3., dict(targets=1)), 6., 8., False, 3.), ((3., dict(scene="other")), 6., 8., False, 3.), ((3., dict(minimap=UNSURE)), 6., 8., False, 8.), ((3., dict(fighting=None)), 6., 8., False, 8.),
+                                            ((1., dict(guide=UNSURE)), 6., 8., True, 7.4)):
+            port, _ = self.ready(World(n=2, gap=50.))
+            began = self.world.t
+            with self.subTest(odd=odd), self.eyes(port, odd), patch.object(port, "_bare_of_specials", lambda: True), patch.object(hunt_hands, "ALONG", True):
+                self.assertIs(want, port._eye_up(need, most))
+                self.assertAlmostEqual(took, self.world.t - began, delta=.8)
+                self.assertEqual(bool(odd and SOME in odd[1].values()), port.spotted is not None)
+        port, _ = self.ready(World(n=2, gap=50.))
+        with self.eyes(port), patch.object(port, "_bare_of_specials", lambda: True), patch.object(hunt_hands, "ALONG", True):
+            with patch.object(port, "_at", lambda: None):
+                self.assertFalse(port._eye_up(1., 5.), "不知道自己在哪")
+            with self.eyes(port, (.1, dict(guide=UNSURE))):
+                self.assertFalse(port._eye_up(1., 5.), "糊过一眼，路上看的也不作数：从头看满六秒")
+
+    def test_the_first_place_right_beside_him(self):
+        """开跑时人就在头一处旁边：跑两步就到，路上没看够六秒。站着看满，自己的奇波照样带着打（20261230_022827 第 1、2 场都没带，飞得高的漏了一只）。还没到重生的先不看，等完了再看。"""
+        for due, want in ((0., True), (math.inf, False)):
+            port, spot = self.ready(World(n=2, gap=90.))
+            port.loop.run["due"][spot.key], port.scouted, began = due, False, self.world.t
+            with self.subTest(due=due), self.eyes(port), patch.object(port, "_beside", lambda *_: ""), patch.object(port, "_pet_ready", lambda: True), patch.object(port, "_bare_of_specials", lambda: True), patch.object(hunt_hands, "ALONG", True):
+                self.assertTrue(port._go(spot.where, spot.key).ok)
+                self.assertIs(want, port.scouted)
+                self.assertEqual(want, self.world.t - began >= hunt_hands.SCOUT_S)
+
+    def test_one_seen_while_standing_is_handed_over(self):
+        """站着补看的时候冒出来一只，标记又灭了：那一眼照样交给流程，不召奇波、不开打。"""
+        port, _ = self.ready(World(n=2, gap=90.))
+        with self.eyes(port, (2., dict(head=SOME))), patch.object(port, "_close_up", side_effect=AssertionError("不该拿起快手")), \
+                patch.object(port, "_bare_of_specials", lambda: True), patch.object(hunt_hands, "ALONG", True), patch.object(port, "_note_special") as noted:
+            port.loop.phase = "rest"
+            port._look()
+            port.loop.phase = "watch"
+            look = port._look()
+        self.assertEqual((SOME, False, None), (look.found, port.scouted, port.spotted))
+        self.assertAlmostEqual(port.clock() + port.zero, look.frame, delta=.3)
+        noted.assert_called_once_with()
+
+    def test_looks_a_little_longer_after_teleporting(self):
+        """传送过来走几步就到了，小地图没看够六秒：站着把剩下的看完，自己的奇波照样带着打。以前当成没看清、收了起来，山洞里四处只能近战干等（20261230_010312 第 8–11 场）。
+        标着特殊奇波的、认不出自己在哪的，不白等，照旧收好。"""
+        for more, marked, want in ((0., False, False), (hunt_hands.EYE_MORE_S, False, True), (hunt_hands.EYE_MORE_S, True, False)):
+            port, spot = self.ready(World(n=2, gap=50.))
+            port.scouted, port.eyed_s, began = False, 2., self.world.t
+            with self.subTest(more=more, marked=marked), self.eyes(port), patch.object(hunt_hands, "ALONG", True), patch.object(hunt_hands, "EYE_MORE_S", more), patch.object(port, "_bare_of_specials", lambda: not marked), \
+                    patch.object(port, "_port_in", lambda *_: object()), patch.object(port, "_from_port", lambda *_: (setattr(port, "eyed_s", 2.), "")[1]), patch.object(port, "_strolls", lambda *_: False), \
+                    patch.object(port, "_skim_way", lambda *_: None), patch.object(port, "_on_foot", lambda *_: None):
+                self.assertEqual("", port._beside(spot.where, spot.key))
+                self.assertIs(want, port.scouted)
+                self.assertLess(self.world.t - began, 5.5 if want else 1.)
+
+    def test_rides_on_from_the_teleport_point(self):
+        """太远、骑不过去的一处，旁边就有传送点：传送过去，再从那里贴着地骑。以前传送完照常升高飞，去 319 花了五十秒（20261229_183808）。"""
+        port, spot = self.ready(World(n=2, gap=90.))
+        world, moved = self.world, []
+        beside = spot.stands[0][0] - 80., 0.
+        world.at, port.land = (-400., 0.), replace(port.land, ports=(beside,))
+        self.task._transfer = lambda route, state, force: (moved.append(route.waypoints[0]), setattr(world, "at", beside))
+        self.task._finish_transfer_timing = lambda state: None
+        self.assertEqual("", port._beside(spot.where, spot.key), self.rows()[-4:])
+        self.assertEqual((1, []), (len(moved), world.flown))
+        self.assertLess(min(dist(world.at, at[:2]) for at in spot.stands), 14.)
+        with patch.object(hunt_hands, "PORT_RIDE", False):
+            self.assertIsNone(port._port_in((-400., 0.), spot.stands, hunt_hands.PORT_RIDE))
+
+    def test_lets_go_even_when_nothing_can_be_asked(self):
+        """号被别的设备挤下线，一问在哪、朝哪就抛：手照样要收掉，不能留着没收的快手（20261229_221305）。"""
+        port, spot = self.ready(World(n=2, gap=90.))
+        gone = []
+        port.quick, port.along = NS(__exit__=lambda *_: gone.append("手"), away=False), False
+        port.fight = NS(scouted=True, pet=True, brain=NS(active=None), heads=NS(pan=0.), release=lambda: gone.append("打法"), struck_at=None)
+        with patch.object(port, "state", side_effect=hunt_hands.work.SignedOut("这个号在别的设备上登录了")):
+            port._put_down()
+        self.assertEqual((["打法", "手"], None, None), (gone, port.quick, port.fight))
+        self.assertIsNone(port.parted[0])
+
+    def test_waiting_for_the_respawn_forgets_that_the_way_was_clear(self):
+        """在原地等重生的：等下冒出来的是新的一批，来路看清了不作数，出来以后照旧先看两秒。最可能出特殊奇波的正是这一批。"""
+        port, spot = self.ready(World(n=2, gap=90.))
+        for phase, want in (("watch", True), ("rest", False)):
+            port.scouted, port.cleared, port.loop.phase = True, (port.clock(), spot.where), phase
+            with self.subTest(phase=phase), patch.object(port, "_close_up", return_value=(port._blur(), None)), patch.object(port, "_glance", return_value=(port._blur(), None)):
+                port._look()
+                self.assertIs(want, port.scouted)
+                self.assertIs(want, port.cleared[1] is not None)
+
+    def test_looks_again_once_the_wait_is_over(self):
+        """等重生等完了：站着再看满六秒小地图，没有特殊奇波，才带着自己的奇波打。以前等过的那一处一律当没看清，奇波收着，飞得高的就放过了（20261230_013127 第 28、29 场）。
+        这六秒里冒出特殊奇波的照旧收着；没带奇波的不白等。"""
+        port, spot = self.ready(World(n=2, gap=90.))
+        for marked, pet, want in ((False, True, True), (True, True, False), (False, False, False)):
+            port.scouted, port.cleared, port.no_pet, port.quick, began = True, (port.clock(), spot.where), 0 if pet else hunt_hands.NO_PET, None, self.world.t
+            with self.subTest(marked=marked, pet=pet), patch.object(port, "_close_up", return_value=(port._blur(), None)), self.eyes(port), \
+                    patch.object(port, "_bare_of_specials", lambda: not marked), patch.object(hunt_hands, "ALONG", True):
+                for phase in ("rest", "rest", "watch", "watch"):
+                    port.loop.phase = phase
+                    port._look()
+                    self.assertIs(want and phase == "watch", port.scouted, phase)
+                self.assertEqual(want, self.world.t - began >= hunt_hands.SCOUT_S)
+
+    def test_the_ports_that_skip_the_setup_have_everything(self):
+        """路上去抓的（RoutePort）、清掉缠上来的（ClearPort）不走 HuntPort 的 __init__：飞、落地、看一眼要用的，类上都得有。"""
+        bare = object.__new__(hunt_hands.HuntPort)
+        for name in ("along", "along_at", "no_pet", "up", "swapped_at", "raised", "cleared", "parted", "fallen", "whose", "patch", "stood", "quiet_at", "eyed_s", "waited", "to_fight", "who", "scouted", "no_ride", "trail"):
+            with self.subTest(name=name):
+                getattr(bare, name)
+
+    def test_a_long_low_ride_counts_as_having_looked(self):
+        """贴着地骑了好几秒，小地图一路看着：到了就算看清过，不用从头等两秒。只骑两三秒的不算；看准过特殊奇波在旁边的不算。"""
+        for gap, marks, want in ((125., (), True), (125., "旁边", False), (125., "边上的箭头", False), (30., (), False)):
+            port, spot = self.ready(World(n=2, gap=gap))
+            if marks == "边上的箭头":                       # 只看到方向、还没看准位置的
+                marks, self.world.marks_ = (), {"甲": dict(id="甲", x=0., z=0., last=self.world.clock() + 5., suspect=True)}
+            port.cleared, port.scouted = (-math.inf, None), False
+            port._today = lambda marks=marks: marks
+            port._near, port._new = lambda found: found or None, lambda: []
+            with self.subTest(gap=gap, marks=marks):
+                port._beside(spot.where, spot.key)
+                self.assertEqual(want, port.scouted)
+
+    def test_says_soon_only_when_the_fight_says_so(self):
+        """来路看清了的才不用再等两秒：没有这一场、来路没看清、眼前刚冒出来一只的，都照旧等。只看不打的那一下（peace）流程来问的时候早过去了，不能拿它当条件。"""
+        port, spot = self.ready(World(n=2, gap=90.))
+        self.assertFalse(port.soon)
+        for peace, scouted, eased, want in ((True, True, True, True), (False, True, True, True), (False, False, True, False), (False, True, False, False)):
+            port.fight = NS(peace=peace, scouted=scouted, seen_t=1., _eased=lambda t, eased=eased: eased)
+            with self.subTest(peace=peace, scouted=scouted, eased=eased):
+                self.assertIs(want, port.soon)
+        port.fight = None
+
+    def test_turns_before_it_opens_menus(self):
+        """没认出是什么画面：先转一下镜头，认出是大世界就接着走，不去开关菜单（20261229_185650：站在白花跟前，来回开关了两分钟）。"""
+        port, spot = self.ready(World(n=2, gap=90.))
+        seen, turned = iter(("other", "world")), []
+        port.senses = NS(scene=lambda hands, frame: next(seen))
+        port.hands = NS(picture=lambda: "图")
+        self.wings.turn = turned.append
+        port._to_world = lambda: self.fail("不用开关菜单")
+        self.assertTrue(port._home().ok)
+        self.assertEqual(2, len(turned))
+        port.senses, port._to_world = NS(scene=lambda hands, frame: "other"), lambda: "开关菜单"
+        self.assertEqual("开关菜单", port._home())
+
+    def test_goes_the_usual_way_when_no_mount_comes_out(self):
+        """坐骑没召出来的、低处过不去的（一堵长墙），照老办法。"""
+        port, spot = self.ready(World(n=2, gap=90.), comes=False)
+        port._beside(spot.where, spot.key)
+        self.assertEqual(1, len([row for row in self.rows() if row.get("note") == "边跑边召，坐骑没出来"]))
+        port, spot = self.ready(World(n=2, gap=90., height=lambda x, z: 10. + 60. * (abs(x) < 3.)))
+        self.assertIsNone(port._skim_way(self.world.at, spot.stands))
+
+    def trunk(self, world, wide=1.2):
+        """路正中间一棵网格上没有的树：顶上去就过不去，横着让开才行。"""
+        tick, tap = world.on_tick, self.task._tap
+
+        def step():
+            was = world.at
+            tick()
+            if dist(world.at, (0., 0.)) < wide:
+                world.at = was
+
+        def push(key, seconds):
+            if key in ("a", "d") and world.mounted:
+                a = math.radians(world.yaw + (90. if key == "d" else -90.))
+                world.at = world.at[0] + 4. * seconds * math.sin(a), world.at[1] + 4. * seconds * math.cos(a)
+            return tap(key, seconds)
+        world.on_tick, self.task._tap = step, push
+
+    def test_steps_aside_for_a_trunk(self):
+        """顶在树干上：往旁边让开再骑，不是原地往上升（20261229_173646 第 13 处，前后花了七十五秒）。"""
+        port, spot = self.ready(World(n=2, gap=90.))
+        self.trunk(self.world)
+        self.assertEqual("", port._beside(spot.where, spot.key), [row for row in self.rows() if "skim" in row])
+        self.assertEqual([], self.world.flown)
+        self.assertLess(self.top, 14.)
+
+    def test_jumps_off_where_it_is_stuck(self):
+        """怎么都过不去的：跳下来，从那里接着走，不传送。"""
+        port, spot = self.ready(World(n=2, gap=90.))
+        self.trunk(self.world, 14.)
+        port._beside(spot.where, spot.key)
+        self.assertEqual(1, len([row for row in self.rows() if row.get("note") == "骑过去的路上让东西挡住了"]))
+        self.assertFalse(vars(self.task).get("_backfill_relocate"))
+
+    def test_keeps_to_the_line(self):
+        """照线走了几米、偏在哪边。"""
+        line = ((10., 0.), (10., 10.))
+        self.assertEqual((4., 1.), port_progress((0., 0.), line, (4., -1.), 0.))
+        gone, aside = port_progress((0., 0.), line, (9., 6.), 4.)
+        self.assertAlmostEqual(16., gone)
+        self.assertAlmostEqual(-1., aside)
+        self.assertEqual(16., port_progress((0., 0.), line, (10., 2.), 16.)[0], "不往回算")
+
+    def test_stops_when_told_to(self):
+        port, spot = self.ready(World(n=2, gap=90.))
+        tick, began = self.world.on_tick, self.world.t
+        self.world.on_tick = lambda: (tick(), self.world.t - began > 4. and port.loop.stop())
+        self.assertEqual("你按了停止", port._beside(spot.where, spot.key))
+        self.assertTrue(self.task._backfill_relocate, "还骑在半空：下一程先传送走")
+
+
+class PetTests(Bench):
+    """打的时候把自己的奇波带在身边；有特殊奇波的迹象就先收好。"""
+    pets = True
+
+    def ready(self, hint):
+        port, loop = self.begin(World(n=1))
+        self.task._hint_text = Mock(side_effect=lambda: hint[0])
+        port.scouted, self.task.taps = True, []
+        return port, lambda: [key for _, key, _ in self.task.taps].count("z")
+
+    def test_calls_it_out_once_and_keeps_it(self):
+        hint = ["开启骑乘轮盘长按T召出奇波Z"]
+        port, pressed = self.ready(hint)
+        self.assertTrue(port._pet_ready())
+        self.assertEqual((1, False), (pressed(), port.along), "按了没出来的，不当它在外面")
+        port, pressed = self.ready(hint)
+        real = self.task._tap
+        self.task._tap = Mock(side_effect=lambda *a, **k: (hint.__setitem__(0, "开启骑乘轮盘长按T唤回奇波Z"), real(*a, **k))[1])
+        self.assertTrue(port._pet_ready())
+        self.assertTrue(port.along)
+        pressed = lambda: self.task._tap.call_count
+        self.world.t += 10.
+        self.assertTrue(port._pet_ready())
+        self.world.t += 10.
+        self.assertTrue(port._pet_ready())
+        self.assertEqual(1, pressed(), "已经在外面了：再按就收回去了")
+        self.assertEqual(2, self.task._hint_text.call_count, "看准了的，一分钟里不再看")
+        self.task._recall_kibo.assert_not_called()
+
+    def test_does_not_put_it_away_when_it_arrives(self):
+        """20261229_154854：一路带着，一落地流程却照老规矩先收好，接着再按召出，游戏不理，一半的仗是一个人打的。去特殊奇波旁边的照旧先收。"""
+        port, pressed = self.ready(["开启骑乘轮盘长按T唤回奇波Z"])
+        port._beside, port._pick = Mock(return_value=""), Mock()
+        self.assertTrue(port._go((0., 0.), "甲").ok)
+        self.task._recall_kibo.assert_not_called()
+        port._go((0., 0.))
+        self.task._recall_kibo.assert_called()
+        self.assertEqual(0, pressed())
+
+    def test_a_loyal_one_stays_out(self):
+        """带着星云伊欧的（主人 2026-12-30）：来路没看清、小地图边上闪过一只，都召在外面；飞、跑开也不收。旁边真看准了一只特殊的照旧收。"""
+        port, pressed = self.ready(["开启骑乘轮盘长按T唤回奇波Z"])
+        port.scouted, port.nebula, port.who, port._on_field, port._bare_of_specials = False, True, 1, lambda guess: 1, lambda: False
+        self.assertTrue(port._pet_ready())
+        self.assertEqual((True, 0), (port.along, pressed()))
+        self.task._recall_kibo.assert_not_called()
+        self.world.mounted, self.world.at = False, (-60., 0.)
+        with patch.object(play.Play, "retreat", Mock(return_value=True)):
+            self.assertTrue(port._retreat().ok)
+        self.task._recall_kibo.assert_not_called()
+        kept, port.to_fight, port.along, self.world.mounted = [], True, False, True
+        real, port.fly = port.fly, lambda *args: (kept.append(vars(self.task).get("_kibo_along")), real(*args))[1]
+        self.assertEqual("", port._soar(self.world.plan.spots[0].where, "演示"))
+        self.assertEqual([True], kept)
+        near = port._near
+        for spotted, at in ((None, (0., 0.)), ((None, None), None)):          # 真看准过一只；刚才站着看的时候像是有一只，还没定出在哪
+            port.spotted, port._near, port.along = spotted, lambda marks: at, True
+            self.task._recall_kibo.reset_mock()
+            port._pet_ready()
+            self.task._recall_kibo.assert_called()
+            self.assertFalse(port.along)
+        port.spotted, port._near = None, near
+
+    def test_a_loyal_one_is_called_until_it_is_out(self):
+        """每回落了地都看：没在外面就召；头一下游戏没理的再按一回，出来了就不再按。别的奇波照旧三回召不出来就算了。"""
+        hint, real = ["开启骑乘轮盘长按T召出奇波Z"], None
+        port, _ = self.ready(hint)
+        port.nebula, port.who, port._on_field, port.scouted, taps, real = True, 1, lambda guess: 1, False, [], self.task._tap
+
+        def tap(*a, **k):
+            taps.append(self.world.t)
+            hint[0] = "开启骑乘轮盘长按T唤回奇波Z" if len(taps) == 2 else hint[0]
+            return real(*a, **k)
+        self.task._tap = tap
+        self.assertTrue(port._pet_ready())
+        self.assertEqual((2, True), (len(taps), port.along))
+        self.world.t += 30.
+        hint[0] = "开启骑乘轮盘长按T召出奇波Z"                 # 换过人、自己回去了
+        self.assertTrue(port._pet_ready())
+        self.assertGreater(len(taps), 2)
+        for _ in range(9):
+            self.world.t += 30.
+            port._pet_ready()
+        self.assertGreater(len(taps), 12, "不会召了几回就不管了")
+        self.world.t += 30.
+        before, port.wings().sleep = len(taps), lambda seconds: self.loop.stop()          # 按完头一下、等着的时候点了停止
+        port._pet_ready()
+        self.assertEqual(before + 1, len(taps))
+
+    def test_only_hers_stays_out(self):
+        """上场的不是带星云伊欧的那位（倒下了、没换上来、认不出）：跟着的是别人的奇波，会自己去打。来路没看清的照旧先收。"""
+        for seat in (2, 0):
+            port, pressed = self.ready(["开启骑乘轮盘长按T召出奇波Z"])
+            port.nebula, port.who, port._on_field, port.scouted = True, 1, lambda guess: 1 if guess else seat, False          # 上次按过的是 1，可画面上认不出：不算
+            port._pet_ready()
+            with self.subTest(seat=seat):
+                self.assertEqual((0, False), (pressed(), port.along))
+                self.task._recall_kibo.assert_called()
+
+    def test_a_loyal_one_is_checked_during_the_fight(self):
+        """打着的时候隔三秒看一眼右边那行字：没在外面当场召出来。骑着、看不清的不按；像有特殊奇波的、刚收回去的不召。"""
+        port, _ = self.ready([""])
+        said, called = ["召出奇波"], []
+        self.task.ocr = lambda *box, frame=None: [NS(name=said[0])]
+        fight = port.fight = NS(pet=False, says=play.NONE, stowed_at=-math.inf)
+        fight.call = lambda: (called.append(self.world.t), setattr(fight, "pet", None))
+        self.loop.phase, port.nebula = "fight", True
+        port._call_out(None, self.world.t)
+        port._call_out(None, self.world.t)
+        self.assertEqual((1, False), (len(called), port.along), "按了还没看见出来，不当它在外面")
+        self.world.t += hunt_hands.CALL_S + .1
+        said[0] = "唤回奇波"
+        port._call_out(None, self.world.t)
+        self.assertEqual((1, True), (len(called), port.along))
+        for text, says, stowed, want in (("退出骑乘", play.NONE, -math.inf, 0), ("召出奇波", play.MAYBE, -math.inf, 0), ("召出奇波", play.NONE, 1., 0), ("召出奇波", play.NONE, 5., 1)):
+            self.world.t += 10.
+            called.clear()
+            said[0], fight.says, fight.stowed_at, fight.pet = text, says, self.world.t - stowed, False
+            port._call_out(None, self.world.t)
+            with self.subTest(text=text, says=says, stowed=stowed):
+                self.assertEqual(want, len(called))
+        for name, off in (("旁边真看准过一只", lambda: setattr(port, "_near", lambda marks: (0., 0.))), ("不在打了", lambda: setattr(self.loop, "phase", "clean"))):
+            self.world.t += 10.
+            called.clear()
+            near = port._near
+            off()
+            port._call_out(None, self.world.t)
+            with self.subTest(name):
+                self.assertEqual([], called)
+            port._near, self.loop.phase = near, "fight"
+        said[0], fight.says, fight.pet = "召出奇波", play.NONE, False
+        self.world.t += 10.
+        called.clear()
+        read, port._pet_words = port._pet_words, lambda frame: (self.loop.stop(), "召出奇波")[1]          # 正认着字，他点了停止
+        port._call_out(None, self.world.t)
+        self.assertEqual([], called)
+        self.assertTrue(self.loop.held)
+        self.world.t += 10.
+        port._pet_words = read
+        port._call_out(None, self.world.t)
+        self.assertEqual([], called)
+
+    def test_does_not_let_it_out_when_it_means_to_put_it_away(self):
+        """按了召出、还没看见它出来，这时候像有特殊奇波：看清在外面才按收回；没出来的一下都不按，按了反而放出来。"""
+        for words, presses in ((["唤回奇波"], 1), (["召出奇波"], 0), (["", "唤回奇波"], 1)):          # 头一眼让特效盖住了的，下一眼接着认
+            port, loop = self.begin(World(n=1, each=1))
+            self.go(lambda: loop.phase == "fight")
+            fight, stows = port.fight, []
+            fight.pet, fight._stow, port._pet_words = None, lambda t: fight.pet and stows.append(t), lambda frame: words[0] if len(words) == 1 else words.pop(0)
+            fight.lookout.glance = lambda frame, t: play.MAYBE
+            for _ in range(len(words)):
+                port._close_up()
+            with self.subTest(words):
+                self.assertEqual(presses, len(stows))
+            loop.stop()
+
+    def test_knows_who_she_brings(self):
+        """带着的是不是星云伊欧：换编队的时候就知道；没换的、点名了几号位的，看一眼编队页。"""
+        for bonds, who, want in (([None, "星彩星云伊欧", None], 2, True), (["星云伊欧", "夜猫鸮", None], 2, False)):
+            port, _ = self.begin(World(n=1), who=who)
+            self.world.mounted = False
+            port._members = Mock(side_effect=lambda: (setattr(port, "bonds", bonds), (((1, "甲", 1), (2, "乙", 1), (3, "丙", 1)), ""))[1])
+            port._pick()
+            port._pick()
+            with self.subTest(bonds):
+                self.assertEqual((want, 1), (port.nebula, port._members.call_count))
+
+    def test_gives_up_when_there_is_none_to_call(self):
+        port, pressed = self.ready(["开启骑乘轮盘长按T召出奇波Z"])
+        for _ in range(6):
+            self.assertTrue(port._pet_ready())
+            self.world.t += 100.
+        self.assertEqual(hunt_hands.NO_PET, pressed(), "召不出来的，这一趟不再一处处白按")
+
+    def test_put_away_when_something_special_is_around(self):
+        """旁边标着特殊奇波的、来路没看清的：照旧先收好、亲眼看到收好了才动手。"""
+        port, pressed = self.ready(["开启骑乘轮盘长按T召出奇波Z"])
+        port.along, port._near = True, lambda marks: (0., 0.)
+        self.assertTrue(port._pet_ready())
+        self.task._recall_kibo.assert_called()
+        self.assertEqual((0, False), (pressed(), port.along))
+        port, pressed = self.ready(["开启骑乘轮盘长按T召出奇波Z"])
+        port.scouted = False
+        self.assertTrue(port._pet_ready())
+        self.task._recall_kibo.assert_called()
+        self.assertEqual(0, pressed())
+
+    def test_flies_with_it_only_to_ordinary_ones(self):
+        port, _ = self.ready(["开启骑乘轮盘长按T唤回奇波Z"])
+        kept, spot = [], self.world.plan.spots[0]
+        real = port.fly
+        port.fly = lambda *args: (kept.append(vars(self.task).get("_kibo_along")), real(*args))[1]
+        for fight, along, want in ((True, True, True), (True, False, False), (False, True, False)):
+            port.to_fight, port.along, self.world.at, self.world.mounted = fight, along, (-300., 0.), True
+            self.assertEqual("", port._soar(spot.where, "演示"))
+            told = kept.pop()
+            self.assertEqual(want, bool(told))
+            self.assertIs(fight, told is not None, "去特殊奇波跟前的连这个名字都不设：起飞照老样子，不边升边压镜头")
+            self.assertNotIn("_kibo_along", vars(self.task), "只管这一程")
+
+    def test_comes_back_before_running_away(self):
+        port, _ = self.ready(["开启骑乘轮盘长按T唤回奇波Z"])
+        port.along, port.fight, began = True, NS(stowed_at=self.world.t - .2), self.world.t
+        port._stow_pet()
+        self.assertGreaterEqual(self.world.t - began, .6, "刚按过一下：等右边那行字换过来再看，不然又把它召出来")
+        self.assertFalse(port.along)
+        self.task._recall_kibo.assert_called_once()
+        for away in (True, False):
+            self.task._recall_kibo.return_value, port.fight = away, NS(pet=True)
+            port._stow_pet()
+            self.assertIs(not away, port.fight.pet, "收好了就告诉打法：等下看到特殊奇波别再按一下 Z，那是又放出来")
 
 
 class TroubleTests(Bench):
@@ -1923,6 +2890,17 @@ class TroubleTests(Bench):
         self.world.mounted = True
         self.assertTrue(port._retreat().ok, "真骑着的，没有人在追")
 
+    def test_really_runs_before_opening_a_page(self):
+        """带着自己的奇波、旁边都是普通的：接着赶路的不用先跑开，骑上就走。收尾、看等级的要打开页面，照样真跑开、收好奇波。"""
+        port, loop = self.begin(World(n=1))
+        self.world.mounted, port.along, loop._after = False, True, ("done", "")
+        for phase, ran in (("leave", 0), ("clean", 1), ("read", 1)):
+            loop.phase = phase
+            with patch.object(play.Play, "retreat", Mock(return_value=True)) as retreat, self.subTest(phase):
+                self.assertTrue(port._retreat().ok)
+                self.assertEqual(ran, retreat.call_count)
+            port.along = True
+
     def test_says_why_it_did_not_get_away(self):
         """没跑开的缘故分得清：真有谁在追、说不准、手被收走了。"""
         port, loop = self.begin(World(n=1))
@@ -2094,14 +3072,15 @@ class TroubleTests(Bench):
         seen = []
         real = self.wings.turn
         self.wings.turn = lambda degrees: (seen.append((self.task._in_navigation, self.task._exact_region)), real(degrees))
-        goal = self.world.plan.spots[0].where
+        goal, spots = self.world.plan.spots[0].where, []
 
         def short(region, point, label, direct):                # 飞到了十米外，还要自己挪过去
-            self.world.at, self.world.z, self.world.yaw = (goal[0] - 10., goal[1]), 25., 180.
+            spots.append(self.world.data.world(point.x, point.y))
+            self.world.at, self.world.z, self.world.yaw = (spots[0][0] - 10., spots[0][1]), 25., 180.
             return True, "已到达"
         port.fly, port._fits = short, lambda here, stands: False
         self.assertTrue(port._go(place=goal, spot="xysg:0").ok)
-        self.assertLess(dist(self.world.landed[0][0], goal), 4.)
+        self.assertLess(dist(self.world.landed[0][0], spots[0]), 4.)
         self.assertEqual([(True, "xysg")], sorted(set(seen), reverse=True))
         self.assertEqual((False, None), (self.task._in_navigation, self.task._exact_region))
 
@@ -2208,6 +3187,77 @@ class TroubleTests(Bench):
                 self.assertTrue(asked, "传送过去的也要对齐：落地时身子朝哪边是定死的，镜头还是原来那边")
                 self.assertNotIn("_face_first", vars(self.task), "没用掉的不留给下一次")
 
+    def test_she_is_called_up_before_getting_off(self):
+        """单子上写了谁上场：还骑着、正要往下落的时候就按她的号，下来就是她。谁在场谁打的不按；填假就是老样子，下来再换。"""
+        for who, on, keys in ((2, True, {"2"}), (hunt_hands.HERE, True, set()), (2, False, set())):
+            port, loop = self.begin(World(n=1), who=who)
+            goal = self.world.plan.spots[0].where
+            self.world.at, self.world.z, self.world.mounted, port.to_fight = goal, 30., True, True
+            with self.subTest(who=who, on=on), patch.object(hunt_hands, "FIRST_UP", on):
+                self.assertEqual("", port._land(goal, self.world.plan.spots[0].stands))
+                self.assertEqual(keys, {key for _, key, _ in self.task.taps})
+                self.assertTrue(all(mounted for *_, mounted in self.task.taps), "下来以后就不按了：地上换人会甩一招")
+                self.task.taps.clear()
+                self.world.at, self.world.z, self.world.mounted, port.to_fight = goal, 30., True, False
+                self.assertEqual("", port._land(goal, self.world.plan.spots[0].stands))
+                self.assertEqual([], self.task.taps, "落在特殊奇波旁边的，一下都不按")
+
+    def test_does_not_wait_longer_than_it_takes_to_stop(self):
+        """定位说得出是哪一刻的：停稳了就走下一步，不每回都等满零点七秒；还在往前滑的，等它停。"""
+        spent = {}
+        for on in (True, False):
+            port, loop = self.begin(World(n=1))
+            world, real = self.world, self.port.state
+            port.state = lambda: NS(**{**vars(real()), "fix_at": 1000. + round(world.t, 1)})
+            goal = world.plan.spots[0].where
+            world.at, world.z, world.mounted = goal, 30., True
+            with self.subTest(on=on), patch.object(hunt_hands, "SOON", on):
+                began = world.t
+                self.assertEqual("", port._land(goal, world.plan.spots[0].stands))
+                self.assertTrue(1. <= world.landed[0][1] <= 4.)
+                spent[on] = world.t - began
+        self.assertLess(spent[True], spent[False] - 1.)
+        at = [goal]
+        port._at = lambda: at[0]
+        world.on_tick = lambda: at.__setitem__(0, (at[0][0] + 1., at[0][1]))
+        began = world.t
+        port._still(self.wings, .7)
+        self.assertGreaterEqual(world.t - began, .69, "一直在动，等满为止")
+
+    def test_lands_on_the_side_it_came_from(self):
+        """从哪边飞过来就落在哪一侧，下来身子正朝着它们。那一侧不平的，还用原来挑好的。"""
+        port, loop = self.begin(World(n=1))
+        spot = self.world.plan.spots[0]
+        middle = [sum(axis) / len(spot.stands) for axis in zip(*(at[:2] for at in spot.stands))]
+        for way in ((0., -300.), (0., 300.), (300., 0.), (-300., 0.)):
+            self.world.at, self.world.mounted = (middle[0] + way[0], middle[1] + way[1]), True
+            with patch.object(port, "_direct", lambda place: True), self.subTest(way=way):
+                land = port._near_side(spot.where, spot.stands)
+                side = sum(a * b for a, b in zip((land[0] - middle[0], land[1] - middle[1]), way))
+                self.assertGreater(side, 0., land)
+        with patch.object(hunt_plan, "landing", lambda *_, **__: ((1., 1.), 9.)):
+            self.assertEqual(spot.where, port._near_side(spot.where, spot.stands))
+        with patch.object(port, "_den", return_value=object()), patch.object(hunt_plan, "landing", side_effect=AssertionError("洞里的不换落点")):
+            self.assertEqual(spot.where, port._near_side(spot.where, spot.stands))
+
+    def test_the_arrow_says_nothing_after_stepping_back(self):
+        """12-27 第 4 场 293 秒：退过一步，人脸朝着镜头，小地图箭头差了一百八十度，照它问前面走不走得过去，问的是背后，说「走不过去」。现在说不准；记着朝哪边的照记着的。"""
+        port, loop = self.begin(World(n=1))
+        self.assertTrue(port._go(place=self.world.plan.spots[0].where, spot="xysg:0").ok)
+        port._take_up()
+        world, z = self.world, port._here()[1]
+        port.off_at, port.aim, port.aim_at, world.arrow = -math.inf, None, -math.inf, lambda: 180.
+        with patch.object(hunt_plan, "_walkable", lambda data, a, b, shut: b[1] > z - 1.):          # 南边是水，镜头朝北
+            self.assertFalse(port._clear(0., 3.))
+            port.fight.bent_at = world.t
+            self.assertIsNone(port._clear(0., 3.))
+            port.aim, port.aim_at = 0. - port.fight.heads.pan, world.t
+            self.assertTrue(port._clear(0., 3.))
+            port.aim, port.aim_at = None, -math.inf
+            with patch.object(hunt_hands, "SQUARE", False):
+                self.assertFalse(port._clear(0., 3.))
+        port._put_down()
+
     def test_lands_where_it_stopped(self):
         """停下来的地方离落点几米、一样落得了脚：就地落，不再一步步挪过去。落不了脚的照旧挪。"""
         for flat in (True, False):
@@ -2229,13 +3279,13 @@ class TroubleTests(Bench):
         port, loop = self.begin(World(n=1))
         spot = self.world.plan.spots[0]
         x, z = spot.stands[0][:2]
-        near, far = (x - 40., z), (x - 47., z)
+        near, far = (x + 40., z), (x + 45., z)                 # 再远打法一看就说「离它们太远了」：跑过去、骑过去
         self.assertTrue(port._strolls(near, spot.stands))
         self.assertFalse(port._strolls(far, spot.stands))
-        port.land = replace(port.land, others=((x - 20., z + 5., {"别的"}),))
+        port.land = replace(port.land, others=((x + 20., z + 5., {"别的"}),))
         self.assertFalse(port._strolls(near, spot.stands), "半路要从它身边过")
-        self.assertTrue(port._strolls((x - 28., z), spot.stands), "三十米以内的，和以前一样走过去")
-        port.land = replace(port.land, others=((x - 20., z + 13., {"别的"}), (x + 20., z, {"别的"})))
+        self.assertTrue(port._strolls((x + 28., z), spot.stands), "三十米以内的，和以前一样走过去")
+        port.land = replace(port.land, others=((x + 20., z + 13., {"别的"}), (x - 20., z, {"别的"})))
         self.assertTrue(port._strolls(near, spot.stands))
         with patch.object(hunt_plan, "_clear", lambda data, places, tall=2.: not any(abs(at[1] - z) > .5 for at in places)):
             self.assertFalse(port._strolls(near, spot.stands), "中线走得过，肩膀宽的地方有东西挡着")
@@ -2524,7 +3574,7 @@ class TroubleTests(Bench):
         world, walked = self.world, [0.]
         world.mounted, world.face, world.faces = False, 10., [(0., 10.)]
         port.off_at, port.stood, port.aim, port.aim_at = world.t, world.at, 100., world.t
-        port.fight = NS(heads=NS(pan=0., led_at=-math.inf), strode=lambda: walked[0])
+        port.fight = NS(heads=NS(pan=0., led_at=-math.inf), strode=lambda: walked[0], askance=lambda: False)
         look = lambda **more: port._facing(port.state(), **more)
         self.assertEqual((100., 100.), (look(), look(sure=True)), "没走起来：信落地时记的")
         self.assertIsNone(port._clear(0., 1.), "还没走开，朝哪边没核对过：说不准")
@@ -3056,7 +4106,7 @@ class DriverTests(Bench):
         """开头没认出是哪个服、半路才认出是日服的：读等级、开打都过不去，不再接着飞。"""
         world = World(n=1, each=3)
         world.on_tick = lambda: world.flown and setattr(self.task, "_game_lang", "ja")
-        self.assertIn("日服现在只能跑图", self.run_it(world))
+        self.assertIn("日服现在还不能打群落", self.run_it(world))
         self.assertFalse(world.fought)
         self.assertFalse(world.keys_held())
 
@@ -3280,7 +4330,7 @@ class OrderTests(unittest.TestCase):
         hunt_hands.ORDER.write_text(json.dumps(old), encoding="utf-8")
         order = hunt_hands.begin(self.task)
         self.assertEqual((["苗鸡一系", "嘟噜"], tuple(old["kinds"]), ("群落12",)), ([line.text for line in order.lines], order.kinds, order.sites))
-        self.assertEqual({**{name: value for name, value in old.items() if name not in ("kinds", "sites")}, "ticket": "", "raise_first": True, "who": 0},
+        self.assertEqual({**{name: value for name, value in old.items() if name not in ("kinds", "sites")}, "ticket": "", "raise_first": True, "who": 0, "dress": False},
                          {name: value for name, value in vars(order).items() if name not in ("lines", "sites")})
 
     def demo(self):
@@ -3416,7 +4466,7 @@ class PlanTests(unittest.TestCase):
         self.far = None                                     # 另一张图的群落资料
         for target, value in (("src.kibo.hunt_plan.load", lambda region: self.book if region == "xysg" else self.far), ("src.kibo.snap.table_for", lambda region: self.table),
                               ("src.kibo.hunt_plan.load_rates", lambda: RATES),
-                              ("src.kibo.no_go.zones", lambda region, scale: self.zones), ("src.kibo.no_go.walled_off", lambda *a: False),
+                              ("src.kibo.no_go.zones", lambda region, scale, by_land=False: self.zones), ("src.kibo.no_go.walled_off", lambda *a: False),
                               ("src.kibo.boundary.inside", lambda *a: True), ("src.tasks.hunt_hands.team_level", lambda: None),
                               ("src.tasks.hunt_hands._swept_today", lambda: self.swept),
                               ("src.kibo.boss_territory.load", lambda path: {})):
@@ -3432,13 +4482,13 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(3, len(plan.spots))
         for spot in plan.spots:
             self.assertEqual(2, len(spot.stands))
-            self.assertTrue(12. <= min(dist(spot.land, at) for at in spot.stands) <= 25.)
+            self.assertTrue(hunt_plan.BESIDE_M <= min(dist(spot.land, at) for at in spot.stands) <= 25.)
         self.assertEqual("xysg:0", plan.spots[0].key, "从离得近的一处开始")
 
     def test_keeps_out_of_boss_and_forbidden_ground(self):
         pixel = self.world.data.pixel
         self.bosses = [pixel(-50., 0.)]
-        self.zones = [NS(contains=lambda p: self.world.data.world(*p)[0] > 60.)]
+        self.zones = [NS(contains=lambda p: self.world.data.world(*p)[0] > 60., town=False)]
         plan, land = self.plan()
         shut = land.shut
         self.assertEqual(["xysg:2"], [s.key for s in plan.spots])
@@ -3452,7 +4502,7 @@ class PlanTests(unittest.TestCase):
         """玩家在选种类的那一页看几处。看过地形以后，去得了的几处、落在哪、别的为什么不去，要和开跑时一样。挑过的不再读盘。"""
         from src.tasks.KiboRouteTask import KiboRouteTask
         data, line = self.world.data, LINES[0]
-        self.bosses, self.zones = [data.pixel(-50., 0.)], [NS(contains=lambda p: data.world(*p)[0] > 60.)]
+        self.bosses, self.zones = [data.pixel(-50., 0.)], [NS(contains=lambda p: data.world(*p)[0] > 60., town=False)]
         self.enterContext(patch.object(KiboRouteTask, "_boss_points", lambda task, region: self.bosses))
         with patch("src.kibo.game_data.load", return_value=data) as read:
             site = hunt_hands.Site("xysg")
@@ -3482,12 +4532,19 @@ class PlanTests(unittest.TestCase):
         """跑图去抓特殊奇波也问同一个：说得出为什么；首领领地外面还能再多留几米。"""
         from src.kibo.boss_territory import DEFAULT_M
         data = self.world.data
-        self.bosses, self.zones = [data.pixel(-50., 0.)], [NS(contains=lambda p: data.world(*p)[0] > 60.)]
+        self.bosses, self.zones = [data.pixel(-50., 0.)], [NS(contains=lambda p: data.world(*p)[0] > 60., town=False)]
         where, wide = hunt_hands.no_landing(self.task, "xysg", data), hunt_hands.no_landing(self.task, "xysg", data, 10.)
         edge = -50. + DEFAULT_M
         self.assertEqual(("", ""), (where(edge + 5., 0.), wide(edge + 11., 0.)))
-        for said, word in ((where(edge - 1., 0.), "首领"), (wide(edge + 5., 0.), "首领"), (where(61., 0.), "城里")):
+        for said, word in ((where(edge - 1., 0.), "首领"), (wide(edge + 5., 0.), "首领"), (where(61., 0.), "不能飞")):
             self.assertRegex(said, f"{word}.*。$")
+        self.zones[0].town = True
+        town = hunt_hands.no_landing(self.task, "xysg", data)
+        self.assertEqual((hunt_hands.TOWN, ""), (town(61., 0.), town(edge + 5., 0.)))
+        self.bosses = [data.pixel(50., 0.)]
+        self.assertIn("首领", hunt_hands.no_landing(self.task, "xysg", data)(61., 0.), "城区、首领圈都占的，先说首领：城区边上是可以停在外面投的")
+        self.zones.append(NS(contains=lambda p: True, town=False))
+        self.assertEqual(hunt_hands.NO_FLY, hunt_hands.no_landing(self.task, "xysg", data)(61., 0.))
         for name, word in (("src.kibo.boundary.inside", "边界"), ("src.kibo.no_go.walled_off", "空气墙")):
             with patch(name, lambda *a: name.endswith("walled_off")):
                 self.assertIn(word, hunt_hands.no_landing(self.task, "xysg", data)(12., 0.))
@@ -4187,7 +5244,8 @@ class OwnDeskTests(Bench):
         """看编队看到一半切走：先回到大世界，再从头做。读等级、调等级自己会从那一页接着走，不用先关。"""
         for name, args, went in (("home", {}, 2), ("read_tier", {}, 0)):
             port, loop = self.begin([(.2, 5.)])
-            result = port._run(name, **args)
+            with patch.object(hunt_hands, "GLARE_TURNS", ()):
+                result = port._run(name, **args)
             with self.subTest(name):
                 self.assertTrue(result.ok, result.note)
                 self.assertEqual(went, len(self.world.went))

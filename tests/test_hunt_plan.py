@@ -222,6 +222,13 @@ class BuildTests(unittest.TestCase):
         self.assertAlmostEqual(hp.leg(here.where, near, self.PACE), hp.leg(here, replace(near, climbs=()), self.PACE), msg="只知道一个点的，当平地")
         self.assertLess(hp.leg(here, replace(near, station=20.), self.PACE), hp.leg(here, near, self.PACE), "旁边有传送点的，传送过去不用翻")
 
+    def test_leaves_a_cave_by_teleport(self):
+        """洞里召不出坐骑，出来都是传送走：不能照直着飞出来估（估 34 秒，真走了 74 秒，排出来的次序就绕了远路）。"""
+        inside, near = replace(spot("b", 0., 0.), den="甲洞"), spot("a", 80., 0., station=300.)
+        self.assertAlmostEqual(hp.leg(inside, near, self.PACE), self.PACE.station_s + 300. / self.PACE.fly_mps + self.PACE.hop_s)
+        self.assertLess(hp.leg(spot("b", 0., 0.), near, self.PACE), hp.leg(inside, near, self.PACE))
+        self.assertLess(hp.leg(inside, replace(near, den="甲洞"), self.PACE), hp.leg(inside, near, self.PACE), "还在同一个洞里的不用出来")
+
     def test_nearest_station_shortens_the_leg(self):
         here = (0., 0.)
         far = spot("a", 3000., 0.)
@@ -827,6 +834,15 @@ class GroundTests(unittest.TestCase):
         self.assertEqual([(4., 0.)], hp.posts(flat, (-13., 0.), apart, shut=lambda x, z: x > 20., edge=False))
         self.assertEqual([], hp.posts(moat, (24., 0.), close, edge=False), "一个都走不过去，就在原地看")
 
+    def test_goes_round_to_the_ones_it_cannot_walk_straight_to(self):
+        """20261229_160449：洞里四只，中间隔着一道水，只在头一个站位转了一圈就走，另外三只没去看。绕几步走得到的也去；绕不过去的还是不去。"""
+        apart, start = ((0., 0., 0.), (30., 0., 0.)), (-13., 0.)
+        pond = self.land(lambda x, z: x * 0., water=lambda x, z: (x > 14) & (x < 18) & (abs(z) < 8))
+        self.assertEqual([(0., 0.)], hp.posts(pond, start, apart))
+        self.assertEqual([(0., 0.), (30., 0.)], hp.posts(pond, start, apart, around=45.))
+        moat = self.land(lambda x, z: x * 0., water=lambda x, z: (x > 14) & (x < 18))
+        self.assertEqual([(0., 0.)], hp.posts(moat, start, apart, around=45.))
+
     def test_goes_as_far_as_the_dry_ground(self):
         """群落140：三个刷新点都在水里，五趟都是一步没走就说没有重生。走到离它最近、看得到名牌的干地；够不着那么近的还是不去。"""
         stand, start = ((0., 0., 0.),), (-20., 0.)
@@ -886,6 +902,68 @@ class GroundTests(unittest.TestCase):
                 with self.subTest(near=near, far=far, others=len(rest)):
                     self.assertTrue(near <= math.dist(place, (0., 0.)) <= far, place)
         self.assertEqual((None, math.inf), hp.landing(flat, stands, near=12., far=20., shut=lambda x, z: math.hypot(x, z) < 21.), "近处都不许落，不会放宽到远处")
+
+    def test_keeps_away_from_the_others(self):
+        flat = self.land(lambda x, z: x * 0. + 10.)
+        rest = [(8., 0., 10.), (0., 8., 10.)]
+        for keep in (18., 22.):
+            place, _ = hp.landing(flat, ((0., 0., 10.),), near=12., far=20., others=rest, keep=keep)
+            with self.subTest(keep=keep):
+                self.assertGreaterEqual(min(math.dist(place, one[:2]) for one in rest), keep)
+        self.assertIsNone(hp.landing(flat, ((0., 0., 10.),), near=12., far=20., others=rest, keep=40.)[0])
+        self.assertGreaterEqual(math.dist(hp.landing(flat, ((0., 0., None),), near=1., far=70., others=((60., 0., 10.),), keep=40., walk=False)[0], (60., 0.)), 40., "五十米外的也算在内")
+
+    def perch(self, height=lambda x, z: x * 0. + 10., solids=lambda x, z: [], feet=10., **more):
+        """返回 [(平着离它几米, 比它高几米, 在它哪边)]。每一处都再另外查一遍：俯角、脚下、头顶、中间那条线。"""
+        data, out = self.land(height, solids=solids), []
+        for x, z, high in hp.perches(data, (0., 0., feet), **more):
+            flat, up = math.hypot(x, z), high - 10.
+            self.assertTrue(12. - 1e-6 <= flat <= 16. + 1e-6 and 3. <= up <= 6., (flat, up))
+            self.assertLessEqual(math.degrees(math.atan2(up, flat)), 25.)
+            for n in range(20, int(20 * flat) - 40):
+                a = n / 20. / flat
+                line = high + 1.2 + (10.8 - high - 1.2) * a
+                self.assertLess(data.surface.at(x * (1 - a), z * (1 - a)), line)
+                self.assertFalse(any(low < line < top for low, top in solids(x * (1 - a), z * (1 - a))))
+            out.append((flat, up, math.degrees(math.atan2(x, z)) % 360.))
+        return out
+
+    def test_where_to_hang_to_throw_from(self):
+        """2026-12-27 实机四次都中的站位：平着十几米、高三到六米、看下去不到二十五度。"""
+        flat = self.perch()
+        self.assertEqual(12, len(flat), "一个方向一处")
+        self.assertEqual({14.}, {round(one[0], 3) for one in flat})
+        east = self.perch(others=((14., 0., 10.), (1., 0., 10.)))
+        self.assertGreater(math.cos(math.radians(east[0][2] - 270.)), .8, "离旁边那只最远的排头一个；它自己住的那个站位不算")
+        self.assertNotIn(90., [round(one[2]) for one in east], "不停在别的头顶上")
+
+    def test_no_hanging_where_it_cannot_be_seen(self):
+        for name, more, good in (("墙", dict(solids=lambda x, z: [(0., 40.)] if 4. < x < 5. else []), lambda side: math.sin(math.radians(side)) < .5),
+                                 ("坡", dict(height=lambda x, z: np.where(x > 6., 30., 10.)), lambda side: math.sin(math.radians(side)) < .5),
+                                 ("头顶有东西", dict(solids=lambda x, z: [(16., 20.)] if z > 5. else []), lambda side: math.cos(math.radians(side)) < .5),
+                                 ("不许去", dict(shut=lambda x, z: "首领" if x < 0. else ""), lambda side: math.sin(math.radians(side)) > -1e-6)):
+            got = self.perch(**more)
+            with self.subTest(name):
+                self.assertTrue(got and all(good(side) for _, _, side in got), got)
+        self.assertEqual([], self.perch(shut=lambda x, z: "不行"))
+        self.assertTrue(self.perch(height=lambda x, z: np.where(x > 6., -20., 10.)), "旁边是崖也停得住：照它的高低算，不照脚下的")
+
+    def test_nothing_above_it_all_the_way_up(self):
+        """人是从上面降下来的：站位上面隔着老高盖着树冠、石头的停不进去，不去；处处都有盖的只给一处试试，不成就早点落地，不一处处白飞。
+        以前只查头顶四米：两张图各抽 400 处，头一处上面有盖的弗利斯 26 处、新芽 67 处。"""
+        got = self.perch(solids=lambda x, z: [(40., 45.)] if x < 0. else [], others=((14., 0., 10.),))
+        self.assertEqual({30, 60, 120, 150}, {round(side) for _, _, side in got}, "离旁边那只再远，有盖的也不去")
+        self.assertEqual(1, len(self.perch(solids=lambda x, z: [(40., 45.)])))
+
+    def test_a_little_off_is_still_fine(self):
+        """停下来会差两三米：差一点就被挡住的排在后面。"""
+        got = [round(side) for _, _, side in self.perch(solids=lambda x, z: [(0., 40.)] if 3. < x < 9. and 1. < z < 2. else [])]
+        self.assertGreater(len(got), 6)
+        self.assertEqual(90, got[-1], "东边正对着看得见，往北偏三米就被柱子挡住")
+
+    def test_cannot_tell_what_is_in_between(self):
+        self.assertIsNone(hp.perches(self.land(lambda x, z: x * 0.), (0., 0., 0.)), "没有碰撞体")
+        self.assertIsNone(hp.perches(self.land(lambda x, z: x * 0., solids=lambda x, z: []), (900., 0., None)), "没有地面")
 
     def test_steep_everywhere_is_reported_not_hidden(self):
         s = hp.with_ground([spot("a")], self.land(lambda x, z: x * 1.2))[0]

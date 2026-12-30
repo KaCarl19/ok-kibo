@@ -46,6 +46,7 @@ class MapViewModes(TestCase):
         use(patch.object(ui, "MAP_FILE", Path(__file__).resolve()))
         use(patch.object(ui, "load", return_value=data))
         use(patch.object(ui.MapCanvas, "_base", return_value=None))
+        use(patch("src.ui.map3d_view.usable", return_value=False))      # 这里看的是原来那套立体图：没有显卡、没有数据的电脑照旧用它
         use(patch.object(relief, "ThreadPoolExecutor")).return_value.submit.side_effect = _render_stub
         use(patch.object(ui, "LiveWeb"))
         use(patch.object(ui, "RecordBook"))

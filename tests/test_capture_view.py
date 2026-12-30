@@ -8,6 +8,7 @@ import io
 import re
 import tempfile
 import unittest
+from unittest.mock import patch
 from functools import lru_cache
 from pathlib import Path
 from types import SimpleNamespace
@@ -553,6 +554,13 @@ class RateTests(unittest.TestCase):
                 said = iter((first, second))
                 self.assertIsNone(view.rate(screen.img, lambda part: next(said, "")))
 
+    def test_a_plate_right_above_the_number(self):
+        """压着的那只的名牌常常就在数字头顶上：一起切进来，会读成「Lv.2166.8%」，投不出去（主人录像第 19 张）。"""
+        screen = Screen(1).star(ring=False).arc("绿", "66.8%").text("Lv.21", 905, 447)
+        self.assertAlmostEqual(.668, view.rate(screen.img, screen.read))
+        with patch.object(view, "RATE", (850, 440, 1020, 522)):
+            self.assertIsNone(view.rate(screen.img, screen.read), "以前那样切")
+
     def test_ways_to_write_it(self):
         for text, want in (("100%", 1.), ("1.4%", .014), ("0.5 %", .005), ("0%", 0.), ("48.3", .483), ("48.3％", .483), ("°7.0%", .07), ("100of", 1.), ("0.75%", .0075), ("0.75 %连", .0075)):
             with self.subTest(text):
@@ -624,6 +632,34 @@ class AimTests(unittest.TestCase):
         """压住了也没用：选中的是哪种卡没认出来，就不能投。"""
         got = view.aim(self.on().img, view.look(self.on().img, None), self.on().read)
         self.assertIsNone(got.ready)
+
+
+class RimTests(unittest.TestCase):
+    """介绍页上那只身上有没有一圈亮黄的描边（闪光的才有）。画是照实拍的颜色画的；真图五张另外对过：两张有、三张没有。"""
+
+    def page(self, rim=True, body=(60, 120, 90), ground=(110, 160, 205)):
+        image = np.full((1080, 1920, 3), ground, np.uint8)
+        cv2.ellipse(image, (700, 420), (150, 110), 0, 0, 360, body, -1)
+        cv2.circle(image, (600, 330), 45, body, -1)
+        if rim:
+            shape, _ = cv2.findContours((np.abs(image.astype(int) - body).sum(2) == 0).astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+            cv2.drawContours(image, shape, -1, (90, 235, 250), 6, cv2.LINE_AA)
+        return image
+
+    def test_the_bright_yellow_outline(self):
+        for ground in ((110, 160, 205), (200, 120, 50), (90, 160, 120)):         # 岩、水、草三种底色
+            with self.subTest(ground=ground):
+                self.assertTrue(view.rimmed(self.page(ground=ground)))
+                self.assertTrue(view.rimmed(cv2.resize(self.page(ground=ground), (1280, 720), interpolation=cv2.INTER_AREA)))
+                self.assertFalse(view.rimmed(self.page(False, ground=ground)))
+                self.assertFalse(view.rimmed(self.page(False, body=(60, 220, 240), ground=ground)), "身上本来就是黄的，不算")
+        self.assertFalse(view.rimmed(None))
+
+    def test_the_gold_ring_on_the_right_is_not_it(self):
+        """右边那个「先天」外面也有金圈。"""
+        image = self.page(False)
+        cv2.circle(image, (1380, 355), 160, (60, 190, 250), 10, cv2.LINE_AA)
+        self.assertFalse(view.rimmed(image))
 
 
 class SaidTests(unittest.TestCase):

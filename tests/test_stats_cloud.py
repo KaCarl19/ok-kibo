@@ -173,11 +173,12 @@ class Queue(Case):
     def setUp(self):
         super().setUp()
         self.path, self.now, self.yes, self.server = self.folder / "user_data" / "stats_queue.json", at(20), False, Server()
+        self.abroad, self.met = False, ""
         self.flown, self.wrong = {n: day(n) for n in range(1, 32)}, None
 
     def share(self):
         """软件打开一次。"""
-        return cloud.Share(self.server, self.path, agreed=lambda: self.yes, clock=lambda: self.now)
+        return cloud.Share(self.server, self.path, agreed=lambda: self.yes, clock=lambda: self.now, abroad=lambda: self.abroad, met=lambda: self.met)
 
     def gather(self, first, last, wrong=frozenset()):
         self.wrong = wrong
@@ -284,6 +285,86 @@ class ConsentTests(Queue):
         share.work(self.gather)
         self.assertEqual(["2026-12-20", "2026-12-24"], self.server.days)
         self.assertEqual(1, len(set(self.server.ids)))
+
+
+class AbroadTests(Queue):
+    """外服的不传：包里没有哪个服这一格，混进去就分不开了。"""
+
+    def test_a_day_abroad_is_never_packed(self):
+        share = self.joined()
+        self.abroad, self.met, self.now = True, "2026-12-21", at(21)
+        share.tidy()
+        share.work(self.gather)
+        self.assertEqual("2026-12-21", self.saved()["abroad"])
+        self.abroad, self.now = False, at(23, 7)            # 换回国服了，在外服的那天照样不传
+        share = self.share()
+        share.tidy()
+        share.work(self.gather)
+        self.assertEqual(["2026-12-22"], self.server.days)
+
+    def test_only_written_down_as_abroad_keeps_the_day(self):
+        """上回留下的还写着外服，今天只玩了国服：先停着不发，认回国服以后这一天照样装包。"""
+        share = self.joined()
+        self.abroad, self.met, self.now = True, "2026-12-19", at(20, 12)
+        share.tidy()
+        self.assertEqual("2026-12-19", self.saved()["abroad"])
+        self.abroad, self.now = False, at(21, 7)
+        share.tidy()
+        share.work(self.gather)
+        self.assertEqual(["2026-12-20"], self.server.days)
+
+    def test_the_day_he_was_really_abroad(self):
+        from datetime import datetime
+        from src.kibo import game_version, servers
+        from src.kibo.records import BEIJING
+        with patch.object(game_version, "SERVER", self.path.with_name("server.json")):
+            self.assertEqual("", cloud.last_abroad())
+            game_version.met("zh-CN")
+            self.assertEqual("", cloud.last_abroad())
+            with patch.object(game_version.time, "time", return_value=at(19)):
+                game_version.met("ja")
+            game_version.met("zh-CN")
+            self.assertEqual(("2026-12-19", "zh-CN"), (cloud.last_abroad(), game_version.server()), "换回国服也还记得")
+            with patch.object(cloud, "heard", return_value=servers.Proof("zh-TW", "", False)):
+                self.assertEqual(cloud.swept.game_day(datetime.now(BEIJING)), cloud.last_abroad(), "开着的就是外服")
+            with patch.object(cloud, "heard", return_value=servers.Proof("zh-CN", "", False)):
+                self.assertEqual("2026-12-19", cloud.last_abroad())
+
+    def test_nothing_is_sent_while_abroad(self):
+        share = self.joined()
+        self.server.script, self.now = [OSError()], at(21, 7)
+        share.work(self.gather)
+        self.assertEqual(1, len(share.state().queued))
+        self.server.seen.clear()
+        self.abroad, self.met, self.now = True, "2026-12-21", at(21, 9)
+        share.tidy()
+        share.work(self.gather)
+        self.assertEqual(([], 1), (self.server.seen, len(share.state().queued)), "国服那天的留着，换回来再传")
+        self.abroad, self.now = False, at(22, 9)
+
+        def abroad_now():
+            self.abroad = True
+        self.server.before = abroad_now
+        share.work(self.gather)
+        self.assertEqual([], self.server.seen, "连上的那几秒里认出是外服，也不发")
+        self.abroad, self.server.before, self.now = False, lambda: None, at(22, 15)
+        share.work(self.gather)
+        self.assertEqual(["2026-12-20"], self.server.days)
+
+    def test_forgetting_works_abroad(self):
+        share = self.joined()
+        self.now = at(21, 7)
+        share.work(self.gather)
+        self.abroad = True
+        share.forget()
+        share.work(self.gather)
+        self.assertEqual("/v1/forget", self.server.seen[-1][0])
+
+    def test_asks_the_real_record(self):
+        share = cloud.Share(self.server, self.path)
+        for lang, abroad in ((None, False), ("zh-CN", False), ("ja", True), ("zh-TW", True)):
+            with patch.object(cloud.game_version, "server", return_value=lang):
+                self.assertEqual(abroad, share.abroad())
 
 
 class DailyTests(Queue):

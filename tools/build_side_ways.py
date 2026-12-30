@@ -196,7 +196,7 @@ def main():
         rows = [row for row in rows if not args.only or row[0] in args.only]
         if not rows:
             continue
-        zones, bosses = no_go.zones(region, data.scale), [((p.x, p.y), boss_territory.DEFAULT_M / data.scale)
+        zones, bosses = no_go.zones(region, data.scale, True), [((p.x, p.y), boss_territory.DEFAULT_M / data.scale)
                                                           for p in region_index(susu.load(), region).points if p.category == "地区首领"]
         raw = np.load(args.harvest / "world" / "terrain_pc" / f"{scene}.npz")
         mesh, terrain = Mesh(args.harvest / "world" / "colliders_pc", scene), (raw["height"], float(raw["x0"]), float(raw["z0"]))

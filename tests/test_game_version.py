@@ -126,6 +126,66 @@ class VersionTests(unittest.TestCase):
         with patch("src.kibo.game_version.os.replace", side_effect=PermissionError("占用")):
             self.assertIsNone(game_version.note(self.exe, self.store))
 
+    def manifest(self, name):
+        self.put(".res/raw_streaming_package/ManifestFiles", name)
+
+    def server(self, folder, front, version, name="AzurPromilia.exe", nexon=False):
+        exe = self.root / folder / name
+        data = exe.with_name(exe.stem + "_Data")
+        (files := data / ".res/raw_streaming_package/ManifestFiles").mkdir(parents=True)
+        (files / f"{front}_raw_streaming_package_{version}.bytes").write_bytes(b"")
+        if nexon:
+            (data / "Plugins/x86_64").mkdir(parents=True)
+            (data / "Plugins/x86_64/NexonAnalytics64.dll").write_bytes(b"")
+        return exe
+
+    def test_foreign_names_are_told_apart(self):
+        """外服的清单叫 0release_。installed 照旧只认国服的写法。"""
+        for name, seen, home in (("00_raw_streaming_package_36013498.bytes", ("00", 36013498), 36013498), ("0release_raw_streaming_package_36073714.bytes", ("0release", 36073714), None)):
+            exe = self.server(name[:3], *name.removesuffix(".bytes").split("_raw_streaming_package_"))
+            self.assertEqual((seen, home), (game_version.manifest(exe), game_version.installed(exe)))
+        self.assertIsNone(game_version.manifest(self.exe))
+
+    def test_each_server_keeps_its_own(self):
+        with patch("src.kibo.servers.installs", return_value={}), patch.object(game_version, "SERVER", self.root / "game_server.json"):
+            for exe, version in ((self.server("cn", "00", 36013498), 36013498), (self.server("tw", "0release", 36053139), 36053139),
+                                 (self.server("jp", "0release", 36073714, "AzurPromiliaJP.exe"), 36073714), (self.server("kr", "0release", 3122967, nexon=True), 3122967)):
+                self.assertEqual(version, game_version.note(exe, self.store))
+            seen = lambda: [game_version.last_seen(self.store, lang) for lang in ("zh-CN", "zh-TW", "ja", "ko")]
+            self.assertEqual([35614636, 36053139, 36073714, 3122967], seen())
+            self.assertIsNone(game_version.outdated("35614636", self.store), "外服的号不当成国服更新过")
+            self.assertEqual(["same", "same", "same", "unknown"], [game_version.ground(lang, self.store) for lang in ("zh-CN", "zh-TW", "ja", "ko")])
+            game_version.note(self.server("jp2", "0release", 36999999, "AzurPromiliaJP.exe"), self.store)
+            self.assertEqual(["same", "unknown", "unknown", "unknown"], [game_version.ground(lang, self.store) for lang in ("zh-CN", "ja", "en", None)])
+            before = self.store.read_bytes()
+            for exe in (self.server("odd", "0release", 36053139, "AzurPromiliaHK.exe"), self.server("jp3", "00", 36013499, "AzurPromiliaJP.exe")):
+                self.assertIsNone(game_version.note(exe, self.store), "认不出是哪个服，或者名字和资源对不上，不写")
+            self.assertEqual(before, self.store.read_bytes())
+
+    def test_the_old_file_is_the_chinese_server(self):
+        self.store.parent.mkdir(parents=True)
+        self.store.write_text('{"version": 36013498, "seen_at": 1}', encoding="utf-8")
+        self.assertEqual((35614636, None), (game_version.last_seen(self.store), game_version.last_seen(self.store, "ja")))
+        with patch("src.kibo.servers.installs", return_value={}):
+            game_version.note(self.server("jp", "0release", 36073714, "AzurPromiliaJP.exe"), self.store)
+        self.assertEqual((35614636, 36073714), (game_version.last_seen(self.store), game_version.last_seen(self.store, "ja")), "记外服的时候，旧格式的那份带过来")
+        for bad in ('{"v": 2, "servers": []}', '{"v": 2, "servers": {"ja": 5, "zh-CN": {"version": "1"}}}', "[]", '{"version": true}'):
+            self.store.write_text(bad, encoding="utf-8")
+            self.assertEqual([None, None], [game_version.last_seen(self.store, lang) for lang in ("zh-CN", "ja")], bad)
+
+    def test_korean_leaves_nothing_behind(self):
+        """韩服软件没有做：不能选，也不当成「上回玩的服」。界面上就不会冒出来。"""
+        for name, file in (("STORE", "game_version.json"), ("SERVER", "game_server.json"), ("CHOICE", "game_server_choice.json")):
+            self.enterContext(patch.object(game_version, name, self.root / "user_data" / file))
+        game_version.choose("ko")
+        self.assertEqual(("", None), (game_version.chosen(), game_version.server()), "软件没有做韩服，不能选")
+        game_version.choose("")
+        game_version.met("ko", self.exe)
+        self.assertFalse(game_version.SERVER.exists())
+        game_version.met("ja", "")
+        game_version.met("ko", self.exe)
+        self.assertEqual("ja", game_version.server(), "上回玩的还是日服")
+
 
 class LaunchTests(unittest.TestCase):
     def test_version_is_noted_right_before_the_launcher_starts(self):

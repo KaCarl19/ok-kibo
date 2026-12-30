@@ -988,6 +988,17 @@ class EnterTests(Held):
             self.assertIn("掉线", self.stopped(desk, k.DROPPED))
             self.assertEqual([], desk.sent)
             self.clean()
+        desk = self.desk(shown(look(("退出登入", *HEAD[1:]), ("已被封鎖", *SPOT))))              # 字太少，光看画面认不出是哪个服：文件说是繁中服的，就照繁中服的话读
+        with patch.object(launch, "running", return_value=NS(lang="zh-TW", why="", sure=True)):
+            self.assertIn("已被封禁", self.stopped(desk, k.BARRED))
+        self.assertEqual([], desk.sent)
+        self.clean()
+        for lang in ("zh-TW", "ko"):                                         # 字看着不像外服的，开着的那个程序是：一样不替他关
+            desk = self.desk(FRAME[k.DROPPED])
+            with self.subTest(lang), patch.object(launch, "running", return_value=NS(lang=lang, why="", sure=True)):
+                self.stopped(desk, k.DROPPED)
+                self.assertEqual([], desk.sent)
+            self.clean()
 
     # ---- 用户听过以后，自己又点了开始 ----
 
