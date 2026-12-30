@@ -595,6 +595,24 @@ class HabitTests(AutoPanels):
                     self.allowed(key, on)
         self.after_restart()
 
+    def test_how_often_it_swaps(self):
+        """主人 2026-12-29：「多加一个切人速度调整」。拖一下就记下，写明几秒一次；以前关着的，拖了就打开。"""
+        body, every, scan = self.show("habits"), self.a.PACE, self.a.SCAN
+        self.assertEqual(("4 秒一次", 4), (body.pace.text.text(), body.pace.slider.value()))
+        body.pace.slider.setValue(2)
+        self.assertEqual((2.0, True, "2 秒一次"), (self.config(every)[0], self.config(scan)[0], body.pace.text.text()))
+        self.assertIsInstance(self.config(every)[0], float)
+        self.allowed(every, 2.0)
+        self.assertEqual(["切人速度"], [one.name for one in self.a.changed()])
+        self.assertEqual(("2 秒切一次", "4 秒切一次"), (self.a.changed()[0].now, self.a.changed()[0].old))
+        self.task.config[scan] = False
+        self.beat()
+        self.assertIn("现在关着", body.pace_line.note.text())
+        body.pace.slider.setValue(3)
+        self.assertIs(True, self.config(scan)[0])
+        self.assertNotIn("现在关着", body.pace_line.note.text())
+        self.after_restart()
+
     def test_starting_the_game_on_the_settings_page(self):
         """设置页上那个显眼的开关，和跑图习惯里的是同一项：哪边改了，两边都变。用自己的桌面，写清还是要自己先打开。"""
         body = self.show("boot")
@@ -753,6 +771,7 @@ class WhileRunningTests(AutoPanels):
         self.running()
         shown = texts_in(body)
         self.assertEqual(5, shown.count("下一趟才生效"), shown)
+        self.assertEqual("下一趟才生效。", body.pace_line.note.text())
         self.assertEqual(1, shown.count("马上生效"))
         self.flick(body.month, True)
         self.assertIs(True, self.config(MONTH)[0])

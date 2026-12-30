@@ -286,6 +286,7 @@ class ObservationTests(unittest.TestCase):
         from unittest.mock import Mock
         from src.kibo.map_service import MapService
         svc = Mock(generation=1)
+        svc._apply.return_value = None                  # 标点是字典，没标上是 None
         for edge, precise, confirmed, expected in (
                 (None, [], [], "本帧无可信定位"), ((("fls", 1., 1., True, .9),), [], [], "仅边缘方向"),
                 (None, [1], [], "候选待核"), (None, [1], [1], "有坐标，精确确认")):

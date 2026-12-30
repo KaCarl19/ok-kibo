@@ -21,7 +21,7 @@ def simulate(frames, *, matcher=None, selected="xysg", route=None, foreign=None,
              verify=True, hz=5, change_at=None, alerts=False, landing=None):
     """模拟 5/8 Hz 到帧，异步结果下一帧交付，禁用截屏、采样、识别和持久化。"""
     app = load_apmap()
-    service = MapService(Mock())
+    service = MapService(Mock(**{"observe.return_value": None}))       # 标点是字典，没标上是 None
     events, searches = [], []
     service.listeners.append(lambda name, data: events.append((step[0]/hz, name, data)))
     service.set_region(selected)

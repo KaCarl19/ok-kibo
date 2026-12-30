@@ -908,6 +908,19 @@ class LineTests(Running):
         self.assertEqual((route.HUNT, True, True, 0), tuple(self.used[key] for key in (actions.SOURCE, actions.FOLLOW, actions.CLIMB, actions.REFILL)))
         self.assertEqual(hunt_hands.HUNTING, actions.HUNTING)
 
+    def test_an_order_from_the_ai_knows_the_tick(self):
+        """他在那一页勾过「主线做完了」的，AI 开的单子也算数；没勾的不替他认，自己开的单子照写的来。"""
+        from types import SimpleNamespace as NS
+        from src.kibo import consent
+        from src.tasks import hunt_hands
+        order = dict(kinds=[("500002", True)], region="新芽山谷", hours=1.)
+        for done, more, want in ((["xysg"], {}, {"past": True}), (["fls"], {}, {}), (None, {}, {}), (["xysg"], {"past": False}, {"past": False})):
+            window = NS(_kibo_mode=NS(prefs=NS(data={"hunt": {"done": done}})))
+            with self.subTest(done=done, **more), patch.object(consent, "given", return_value=True), patch.object(actions, "_start", side_effect=lambda _w, _n, _s, late: late() and ""), \
+                    patch.object(hunt_hands, "write_order") as write:
+                actions.hunt(window, **order, **more)
+                write.assert_called_once_with(**order, **want)
+
     def test_the_same_order_once_more(self):
         """不给单子就照上次那一张，一个字都不改写。读不出来的不开始。"""
         from src.kibo import consent

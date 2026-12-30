@@ -78,7 +78,7 @@ class ChannelTests(unittest.TestCase):
         # 老用户的更新包一样不能少：少了 update.json，软件里就看不到新版本
         self.assertIn("foreach ($p in 'China', 'Global')", check)
         self.assertIn('"$app-win32-$p-update.json"', check)
-        self.assertIn("python tools/flat_update_zip.py", check)
+        self.assertIn("python tools/flat_update_zip.py --repo $env:STAGED_REPO ", check, "少了它，安装版就不能在软件里从 Mirror酱 更新")
         self.assertIn("files: pyappify_dist/*", self.steps["Release"])
         for file in ("ok-kibo-setup-", "ok-kibo-portable-"):
             self.assertIn(f"/{file}${{{{ env.APP_VERSION }}}}.", self.steps["Release"], "下载链接要和文件名对得上")

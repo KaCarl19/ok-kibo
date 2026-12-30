@@ -272,7 +272,7 @@ class Sums(unittest.TestCase):
     def test_what_is_handed_over(self):
         """一种一种地交过去，各自写着带不带进化形态；这张图上去不了的那几种不带。"""
         got = self.order(land(), BABY, (CHICK, False), (HEN, False), hours=4, after="continue", tiers=False)
-        self.assertEqual(dict(kinds=[(BABY, True), (CHICK, False)], region="xysg", hours=4., after="continue", tiers=False, who=0, raise_first=True, dress=True, most=24, anyway=True), got,
+        self.assertEqual(dict(kinds=[(BABY, True), (CHICK, False)], region="xysg", hours=4., after="continue", tiers=False, who=0, raise_first=True, dress=True, past=False, most=24, anyway=True), got,
                          "该问的这一页都问过了，进了游戏不再问一遍，那时候人可能走开了")
 
     def test_goes_on_unless_he_said_stop(self):
@@ -402,7 +402,7 @@ class Adding(Page):
         self.assertRegex(panel.within.text(), r"^打 2 小时，出一只的机会大约 \d+%。$")
         self.assertRegex(panel.why.text(), r"^平均 .+出一只特殊的，每小时大约打 \d+ 只。会自己打开游戏", "窗口小的时候，不用往下翻也看得到")
         self.assertEqual(2, len(panel.each.text().splitlines()), "先写总的，再一种一种分开")
-        self.assertEqual({"region": "xysg", "wants": [[BABY, True], [RABBIT, True]], "hours": 2, "then": "continue", "tiers": True, "who": 0, "raise_first": True, "dress": True}, self.prefs.data["hunt"])
+        self.assertEqual({"region": "xysg", "wants": [[BABY, True], [RABBIT, True]], "hours": 2, "then": "continue", "tiers": True, "who": 0, "raise_first": True, "dress": True, "done": [], "guessed": []}, self.prefs.data["hunt"])
 
     def test_who_fights(self):
         """没进游戏就能选，下次打开还在，跟着单子交过去。没选过的是「自动」，以前存着 0 的也是；谁在场谁打另有一项。"""
@@ -577,6 +577,107 @@ class Adding(Page):
             self.assertEqual("目绒兔现在打不了：新芽山谷有 2 处，去不了（等级太高 2 处）。", panel.nothing.text())
         panel.word.setText("")
         self.assertIn("没找到", panel.nothing.text())
+
+    def test_what_only_shows_after_the_main_quest(self):
+        """主人 2026-12-29：「反复打奇波那里有少奇波选项」。做完主线才有的照样摆出来，写明白；没列出来的说还有几种。"""
+        homes = spot(1, "xysg", 0, (BABY, 3)), replace(spot(3, "xysg", 120, (RABBIT, 4)), quest=True), spot(6, "xysg", 900, (CHICK, 1), kind="首领")
+        self.land = World({"xysg": homes, "fls": ()})
+        panel = self.page()
+        panel.add.clicked.emit()
+        settle()
+        said = [panel.list.rows.said(one) for one in panel.list.rows.rows]
+        self.assertIn("目绒兔，做完主线才有，约 1 处", said)
+        self.assertIn("水灵仔，约 1 处", said)
+        self.assertNotIn("苗鸡", " ".join(said))
+        self.assertTrue(panel.left_out.isVisible())
+        self.assertIn("还有 1 种现在打不了", panel.left_out.text())
+        panel._pick(next(one for one in panel.list.rows.rows if one.name == "目绒兔"))
+        self.ready(panel)
+        self.assertEqual("新芽山谷大约有 1 处。", self.notes(panel)[0][1])
+        self.assertTrue(panel.told.kills, "选了就去得了，不能说「一种都打不了」")
+        self.assertEqual((True, True, "主线「约定的夙愿之星」做完了"), (panel.done.isVisible(), panel.done.isChecked(), panel.done.text()))
+        self.assertEqual((["xysg"], True), (self.prefs.data["hunt"]["done"], self.p.order_of(panel.draft, panel.told)["past"]))
+        space(panel.done)                                                # 其实没做完
+        self.ready(panel)
+        self.assertEqual("新芽山谷有 1 处，去不了（要做完主线「约定的夙愿之星」才出现 1 处）。这次不打它。", self.notes(panel)[0][1])
+        self.assertTrue(panel.done.isVisible(), "还能勾回来")
+
+    def test_elsewhere_too_but_out_of_reach_there(self):
+        """火烈鹰：新芽有五处，不用做主线的那几处落不下去，去得了的只有主线后面那一处。也要摆出来、写明白，选了替他勾上。"""
+        self.land = World({"xysg": (spot(1, "xysg", 0, (BABY, 3)), spot(2, "xysg", 60, (RABBIT, 4), level=60), replace(spot(3, "xysg", 120, (RABBIT, 4)), quest=True)), "fls": ()})
+        self.land.level = 20
+        panel = self.page()
+        panel.add.clicked.emit()
+        settle()
+        rabbit = next(one for one in panel.list.rows.rows if one.id == RABBIT)
+        self.assertEqual("目绒兔，做完主线才有，约 1 处", panel.list.rows.said(rabbit))
+        self.assertFalse(panel.left_out.isVisible(), "已经摆出来了，不能又算成打不了的")
+        panel._pick(rabbit)
+        self.ready(panel)
+        self.assertEqual((["xysg"], ["xysg"], True), (self.prefs.data["hunt"]["done"], self.prefs.data["hunt"]["guessed"], panel.done.isChecked()))
+        self.add(panel, "水灵仔")
+        self.assertEqual(["xysg"], self.prefs.data["hunt"]["done"], "再加别的，勾还在")
+        panel._drop(panel.draft.wants[0])
+        self.assertEqual([], self.prefs.data["hunt"]["done"])
+
+    def test_the_tick_waits_for_the_ground(self):
+        """昨天选了火烈鹰、替他勾上了。今天一打开就加别的，地形还没看好，看不出它离不开主线后面那一处：勾先留着。"""
+        self.land = World({"xysg": (spot(1, "xysg", 0, (BABY, 3)), spot(2, "xysg", 60, (RABBIT, 4)), replace(spot(3, "xysg", 120, (RABBIT, 4)), quest=True)), "fls": ()})
+        self.prefs.data["hunt"] = {"region": "xysg", "wants": [[RABBIT, True]], "done": ["xysg"], "guessed": ["xysg"]}
+        panel = self.page()
+        self.assertFalse(panel.land.sure("xysg"))
+        self.add(panel, "水灵仔")
+        self.assertEqual(["xysg"], self.prefs.data["hunt"]["done"])
+        panel._drop(panel.draft.wants[0])
+        self.assertEqual([], self.prefs.data["hunt"]["done"])
+
+    def test_the_tick_goes_with_what_brought_it(self):
+        """只是点来看看又去掉的，替他勾的跟着勾掉；他自己勾的不动。"""
+        self.land = World({"xysg": (spot(1, "xysg", 0, (BABY, 3)), replace(spot(3, "xysg", 120, (RABBIT, 4)), quest=True)), "fls": ()})
+        panel = self.page()
+        self.add(panel, "水灵仔")
+        self.add(panel, "目绒兔")
+        self.assertEqual((["xysg"], ["xysg"]), (self.prefs.data["hunt"]["done"], self.prefs.data["hunt"]["guessed"]))
+        panel._drop(panel.draft.wants[1])
+        self.assertEqual(([], []), (self.prefs.data["hunt"]["done"], self.prefs.data["hunt"]["guessed"]))
+        self.add(panel, "目绒兔")
+        space(panel.done)
+        space(panel.done)                                                # 他自己点过了
+        panel._drop(panel.draft.wants[1])
+        self.assertEqual((["xysg"], []), (self.prefs.data["hunt"]["done"], self.prefs.data["hunt"]["guessed"]))
+
+    def test_chosen_from_the_other_map(self):
+        """在弗利斯那一页选新芽主线后面的：列表里先写明，勾的是新芽；换过去几处对得上。"""
+        self.land = World({"xysg": (replace(spot(3, "xysg", 120, (RABBIT, 4)), quest=True),), "fls": (spot(4, "fls", 0, (HEN, 5)),)})
+        panel = self.page()
+        panel._set(region="fls")
+        panel.add.clicked.emit()
+        settle()
+        rabbit = next(one for one in panel.list.rows.rows if one.id == RABBIT)
+        self.assertEqual("目绒兔，要去新芽山谷打，做完主线才有", panel.list.rows.said(rabbit))
+        panel._pick(rabbit)
+        self.ready(panel)
+        self.assertEqual(["xysg"], self.prefs.data["hunt"]["done"])
+        self.assertIn("新芽山谷有 1 处能去", self.notes(panel)[0][1])
+        panel._set(region="xysg")
+        self.ready(panel)
+        self.assertEqual("新芽山谷大约有 1 处。", self.notes(panel)[0][1])
+
+    def test_the_tick_shows_only_when_it_matters(self):
+        """两边都有的：没勾只去不用做主线的那一处，勾了都去。跟主线没关系的不摆这个勾。"""
+        self.land = World({"xysg": (spot(1, "xysg", 0, (BABY, 3)), spot(3, "xysg", 120, (RABBIT, 4)), replace(spot(4, "xysg", 240, (RABBIT, 4)), quest=True)), "fls": ()})
+        panel = self.page()
+        self.add(panel, "水灵仔")
+        self.assertFalse(panel.done.isVisible())
+        self.add(panel, "目绒兔")
+        self.assertEqual((True, False), (panel.done.isVisible(), panel.done.isChecked()), "它别处就有，不能替他认")
+        self.assertEqual("新芽山谷大约有 1 处。另外 1 处要做完主线「约定的夙愿之星」才出现。", self.notes(panel)[1][1])
+        space(panel.done)
+        self.ready(panel)
+        self.assertEqual("新芽山谷大约有 2 处。", self.notes(panel)[1][1])
+        panel.add.clicked.emit()
+        settle()
+        self.assertEqual({(BABY, 1), (RABBIT, 2)}, {(one.id, one.here) for one in panel.list.rows.rows if one.id in (BABY, RABBIT)})
 
     def test_too_strong_here_but_not_there(self):
         """这张图上有、可是去不了：列表里写「要去哪张图打」，和加上以后那一行说的对得上。"""
@@ -767,7 +868,7 @@ class Going(Page):
     def test_straight_on(self):
         panel = self.ordered()
         self.press(panel.go)
-        self.assertEqual([("start_hunt", dict(kinds=[(RABBIT, True)], region="xysg", hours=2., after="continue", tiers=True, who=0, raise_first=True, dress=True, most=24, anyway=True))], self.did())
+        self.assertEqual([("start_hunt", dict(kinds=[(RABBIT, True)], region="xysg", hours=2., after="continue", tiers=True, who=0, raise_first=True, dress=True, past=False, most=24, anyway=True))], self.did())
         panel.refuse("单子上哪里不对。")
         self.assertEqual(("单子上哪里不对。", "bad"), (panel.why.text(), panel.why.property("ink")))
         panel.hours.set_current("4")

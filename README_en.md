@@ -270,7 +270,7 @@ After the first start it takes up about 1.3 GB.
 
 [MirrorChyan](https://mirrorchyan.com/en/projects?rid=ok-kibo) is a paid third-party download service. You would buy its CDK (access key) on its website, then paste it in 设置 (Settings) → 更新和关于 (Updates and about) and click 保存 (Save).
 
-To update through MirrorChyan, click 更新 (Update) in the portable version, or 下载新版安装包 (Download the new installer) in the installed version. You do not need it: downloads and updates from GitHub are free.
+From then on, 更新 (Update) downloads from MirrorChyan, installs the new version and restarts the app. If MirrorChyan does not have the new version yet, or the download fails, the app updates from GitHub instead. Installed copies of 1.2.6 and earlier cannot do this: they have 下载新版安装包 (Download the new installer), and you run the installer yourself. You do not need MirrorChyan: downloads and updates from GitHub are free.
 
 </details>
 
@@ -471,6 +471,8 @@ Switch to 进阶 (Advanced), open 自动跑图 (Automatic run) and look at 飞�
 - 贴着地面飞 (Fly close to the ground) is the default since 1.1.0. It follows the real terrain, goes around mountains, and goes back for missed spots at the end. Below 15 metres it can easily touch trees and houses.
 - 照录制的高度飞 (Recorded height) is the old way. It repeats the author's own climbs and descents, and does not go back for missed spots. This is what 1.0 used. It has been tested very little in 1.1.0.
 
+On the same page, 跑图习惯 (Habits) has 切人速度 (Switching speed): how often it switches characters in flight, every 2 to 8 seconds, 4 by default. Each switch makes the game scan around you, so with long gaps it can miss Kibo on the way.
+
 </details>
 
 ## Features
@@ -520,6 +522,7 @@ Everything below was tested on one PC only, the author's: mostly 1920×1080, bac
 - If it did not beat enough at a place, it goes back once before the round ends.
 - Getting a rare one is pure luck and slow. At the author's pace, farming two kinds together takes about 20 hours on average, and a single kind takes one to four days.
 - After it has beaten the expected number it still turns a full circle and looks further away, and leaves only when none are left nearby.
+- One part of 新芽山谷 has Kibo only after the main quest 约定的夙愿之星. The families of 风灵苞, 磐甲兽, 火岩灵 and 库库 live only there. Pick one of those and the app takes it that you have finished the quest. For others that also live there (普隆, for example), a tick appears under your list: 主线「约定的夙愿之星」做完了 (main quest done). Tick it if you have, and the app goes there too. If not, leave both alone: there is nothing to fight yet.
 - Some species have very few places the app can reach; the page says why. For those that live in caves, it teleports in by the boss icon, keeps away from the boss and runs to them; it sometimes misses one that flies very high.
 - Ordinary Kibo of other species are hit only when they stand right in the way. Rare ones are never attacked, whatever the species: the app stops and calls you.
 - Tall Kibo are often not defeated; neither are high-flying ones if you have no 星云伊欧.
@@ -529,7 +532,7 @@ Everything below was tested on one PC only, the author's: mostly 1920×1080, bac
 
 ## Updating
 
-This page describes **1.2.6**. The interface is completely different from 1.0. If you are updating from 1.0, start with [what changes](#coming-from-10). If you still use 1.0.8, read the [1.0.8 guide](https://github.com/KaCarl19/ok-kibo/blob/v1.0.8/README.md) (Chinese).
+This page describes **1.2.7**. The interface is completely different from 1.0. If you are updating from 1.0, start with [what changes](#coming-from-10). If you still use 1.0.8, read the [1.0.8 guide](https://github.com/KaCarl19/ok-kibo/blob/v1.0.8/README.md) (Chinese).
 
 If a run is in progress, stop it first. How the update happens depends on how you open the app:
 
@@ -585,7 +588,7 @@ The app also goes online to check for and download new versions. It connects to 
 - Both the installed and the portable version connect to GitHub.
 - If an update needs different components, the installed version also downloads them from PyPI or its Alibaba Cloud, Huawei Cloud or Tencent Cloud mirrors.
 - If the portable version cannot reach GitHub, it asks MirrorChyan for the latest version number. It sends only the app's version number and that the system is Windows. The download itself still comes from GitHub.
-- If you saved a MirrorChyan CDK in Settings, the app asks MirrorChyan first when it checks for updates. It sends the CDK and its version number when you click 保存 (Save) or download an update. The CDK is kept in Windows Credential Manager. 删掉 (Delete) removes it.
+- If you saved a MirrorChyan CDK in Settings, the app asks MirrorChyan first when it checks for updates, and sends its version number. It sends the CDK and the version number when you click 保存 (Save) or download an update. The CDK is kept in Windows Credential Manager. 删掉 (Delete) removes it.
 
 </details>
 

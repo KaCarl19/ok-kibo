@@ -213,7 +213,7 @@ jobs:
             $app = 'ok-kibo'
             Remove-Item "$dist/$app-win32-Global-setup-$version.exe", "$dist/$app-win32-Global-$version.7z" -ErrorAction Stop
             $updates = foreach ($p in 'China', 'Global') { "$app-win32-$p-full-$env:GITHUB_REF_NAME.zip"; "$app-win32-$p-update.json" }
-            python tools/flat_update_zip.py "$dist/$app-win32-China-update.json" "$dist/$app-win32-Global-update.json" # 不改这一下，老便携包升不了级
+            python tools/flat_update_zip.py --repo $env:STAGED_REPO "$dist/$app-win32-China-update.json" "$dist/$app-win32-Global-update.json" # 不改这一下，老便携包升不了级；--repo 是给安装版用 Mirror酱 更新的
             if ($LASTEXITCODE -ne 0) { throw 'Update packages failed' }
             # 便携版从前三个公开版本升上来，只下改过的部分。做不成的跳过，照旧下整包，不拦发布
             python tools/delta_update_zip.py "$dist/$app-win32-China-update.json" "$dist/$app-win32-Global-update.json"

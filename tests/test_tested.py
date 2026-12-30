@@ -202,6 +202,15 @@ class SoftTests(unittest.TestCase):
             self.assertEqual(td.WARN, rows(**{"切人间隔(秒)": gap, "跑图时循环扫描": False})["s.scan"].act, "不轮流换的，用不到")
         self.assertEqual(td.WARN, rows(**{"切人间隔(秒)": .5})["s.scan"].act)
 
+    def test_a_little_quicker_or_slower_is_fine(self):
+        """「切人速度」能自己调（主人 2026-12-29）：2 到 6 秒不提；再慢会漏，再快游戏可能不让换。"""
+        for gap in (2., 3., 5., 6.):
+            self.assertNotIn("s.scan", rows(**{"切人间隔(秒)": gap}), gap)
+        for gap, why in ((8., "可能会漏"), (1., "太快")):
+            row = rows(**{"切人间隔(秒)": gap})["s.scan"]
+            self.assertEqual((td.WARN, f"每 {gap:g} 秒换一次"), (row.act, row.now))
+            self.assertIn(why, str(row), gap)
+
     def test_the_forward_key_only_matters_in_a_fight(self):
         self.assertEqual({}, rows(**{"前进键": "e"}))
         self.assertEqual({"s.go": td.STOP}, {key: row.act for key, row in rows((td.HUNT,), **{"前进键": "e"}).items()})

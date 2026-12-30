@@ -226,7 +226,7 @@ class DoorTests(unittest.TestCase):
         """没说哪张图：先看人在的那张有没有。单子由写单子的地方把关，那句话原样告诉它。"""
         from src.kibo import hunt_plan, odds
         self.enterContext(patch.object(odds, "special_odds", return_value={"data": {"respawn": {"one_in": 512.}}}))      # 不靠本机展开的游戏数据
-        spot = lambda site, *kinds, kind="群落": SimpleNamespace(site=site, kind=kind, members=tuple((one, 2.) for one in kinds))
+        spot = lambda site, *kinds, kind="群落", quest=False: SimpleNamespace(site=site, kind=kind, members=tuple((one, 2.) for one in kinds), special=True, quest=quest)
         books = {"xysg": SimpleNamespace(spots=[spot("群落12", "500001", "500002"), spot("群落13", "500002")]),
                  "fls": SimpleNamespace(spots=[spot("群落40", "500001"), spot("群落41", "500002", kind="首领")])}
         with patch.object(hunt_plan, "load", lambda region: books[region]):
@@ -253,6 +253,11 @@ class DoorTests(unittest.TestCase):
             self.assertEqual((False, []), (lambda got: (got[0]["ok"], got[1]))(self.going(lambda: self.door.hunt_species("水灵仔", who=4), hunt="")))
             got, _ = self.going(lambda: self.door.hunt_species("水灵仔"), hunt=ValueError("轮着去几处，要在 1 到 24 之间"))
             self.assertEqual((False, "轮着去几处，要在 1 到 24 之间。"), (got["ok"], got["summary"]))
+        books["xysg"].spots[1:] = [spot("群落13", "500003", quest=True)]
+        with patch.object(hunt_plan, "load", lambda region: books[region]), patch.object(self.door, "_place", return_value=None):
+            for name, told in (("水灵偶", True), ("水灵仔", False)):
+                got, _ = self.going(lambda: self.door.hunt_species(name), hunt="")
+                self.assertEqual(told, "要告诉用户：它们要做完主线「约定的夙愿之星」才会出现" in got["summary"], got["summary"])
         with patch.object(hunt_plan, "load", lambda region: None):
             self.assertIn("没有群落资料", self.door.hunt_species("水灵仔")["summary"])
 

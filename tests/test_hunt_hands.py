@@ -4330,7 +4330,7 @@ class OrderTests(unittest.TestCase):
         hunt_hands.ORDER.write_text(json.dumps(old), encoding="utf-8")
         order = hunt_hands.begin(self.task)
         self.assertEqual((["苗鸡一系", "嘟噜"], tuple(old["kinds"]), ("群落12",)), ([line.text for line in order.lines], order.kinds, order.sites))
-        self.assertEqual({**{name: value for name, value in old.items() if name not in ("kinds", "sites")}, "ticket": "", "raise_first": True, "who": 0, "dress": False},
+        self.assertEqual({**{name: value for name, value in old.items() if name not in ("kinds", "sites")}, "ticket": "", "raise_first": True, "who": 0, "dress": False, "past": None},
                          {name: value for name, value in vars(order).items() if name not in ("lines", "sites")})
 
     def demo(self):

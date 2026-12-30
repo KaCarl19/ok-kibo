@@ -86,7 +86,7 @@ class ChooseTests(unittest.TestCase):
             "不出特殊奇波": spot("a", special=False),
             "首领": spot("b", kind="首领"),
             "任务怪": spot("c", kind="任务"),
-            "要看任务进度才出现": spot("d", quest=True),
+            "要做完主线「约定的夙愿之星」才出现": spot("d", quest=True),
             "这会儿不出现": spot("e", appear="夜晚"),
             "等级太高": spot("f", levels=((1, 61),)),
             "查不到等级": spot("g", levels=()),
@@ -470,11 +470,11 @@ class SeveralLinesTests(unittest.TestCase):
 
     def test_the_reason_given_is_the_one_that_really_stops_it(self):
         """调高了也去不了的，别只说「要到更高的世界等级才出现」：照着去调高了，又换一句说去不了。"""
-        for more, why in ((dict(appear="夜晚"), "只在夜晚出现，软件还不会挑时候"), (dict(levels=((1, 10), (2, 90))), "等级太高"), (dict(quest=True), "要看任务进度才出现")):
+        for more, why in ((dict(appear="夜晚"), "只在夜晚出现，软件还不会挑时候"), (dict(levels=((1, 10), (2, 90))), "等级太高"), (dict(quest=True), "要做完主线「约定的夙愿之星」才出现")):
             spots = [spot("甲"), self.home("丙", 100., 0., "900003", **more)]
-            plan = self.build(spots, (self.A, self.C), want=dict(max_level=50), gates={"900003": 2})
+            plan = self.build(spots, (self.A, self.C), want=dict(max_level=50, past=False), gates={"900003": 2})
             self.assertEqual(((self.C, {"xysg": (0, {why: 1})}),), plan.absent)
-            self.assertEqual((0, {why: 1}), hp.places((self.A, self.C), spots, self.RATES, max_level=50, gates={"900003": 2}, **ANY)[self.C])
+            self.assertEqual((0, {why: 1}), hp.places((self.A, self.C), spots, self.RATES, max_level=50, gates={"900003": 2}, past=False, **ANY)[self.C])
 
     def test_no_line_left_is_not_everything_on_the_map(self):
         """单子写岔了，一系都没对上：说没有，不能当成「什么都行」，满地图打起来。"""
@@ -531,10 +531,38 @@ class PlacesTests(unittest.TestCase):
 
     def test_how_many_and_why_not(self):
         got = self.places(spot("a"), spot("b", 500., special=False), spot("c", members=(("别的", 1),)), spot("d", quest=True), spot("e", levels=((1, 90),)), max_level=50)
-        self.assertEqual({self.A: (1, {"不出特殊奇波": 1, "要看任务进度才出现": 1, "等级太高": 1}), self.B: (0, {})}, got)
+        self.assertEqual({self.A: (1, {"不出特殊奇波": 1, "要做完主线「约定的夙愿之星」才出现": 1, "等级太高": 1}), self.B: (0, {})}, got)
         self.assertEqual("新芽山谷有 1 处能去，弗利斯城邦有 3 处，去不了（等级太高 2 处、不出特殊奇波 1 处）",
                          hp.told({"xysg": got[self.A], "fls": (0, {"不出特殊奇波": 1, "等级太高": 2})}))
         self.assertEqual("新芽山谷没有", hp.told({"xysg": got[self.B]}))
+
+    def test_what_only_shows_after_the_main_quest_can_be_chosen(self):
+        """他选了只在做完主线以后才有的，就当他做完了：整张单子带任务条件的地方都去。没选到这种的，照旧只去不带条件的。"""
+        two = spot("a"), spot("b", 300., quest=True), spot("c", 600., members=(("900002", 2),), quest=True), spot("d", 900., members=(("900002", 2),), special=False)
+        self.assertEqual({self.A: (1, {"要做完主线「约定的夙愿之星」才出现": 1})}, self.places(*two, lines=(self.A,)))
+        self.assertEqual({self.B: (1, {"不出特殊奇波": 1})}, self.places(*two, lines=(self.B,)), "不出特殊奇波的那一处不算别处也有")
+        self.assertEqual({self.A: (2, {}), self.B: (1, {"不出特殊奇波": 1})}, self.places(*two))
+        family = Line("甲一系", ("900001", "900002"))
+        self.assertEqual((1, {"要做完主线「约定的夙愿之星」才出现": 2, "不出特殊奇波": 1}), self.places(*two, lines=(family,))[family], "它的形态别处就有，不能替他认")
+        self.assertEqual({self.A: (2, {})}, self.places(*two, lines=(self.A,), past=True), "他说做完了")
+        self.assertEqual({self.B: (0, {"要做完主线「约定的夙愿之星」才出现": 1, "不出特殊奇波": 1})}, self.places(*two, lines=(self.B,), past=False), "他说没做完")
+        for lines, past, keys in (((self.A,), None, {"a"}), ((self.A,), True, {"a", "b"}), ((self.B,), None, {"c"}), ((self.A, self.B), None, {"a", "b", "c"}), ((self.A, self.B), False, {"a"})):
+            plan = hp.build(two, Want(tuple(code for line in lines for code in line.codes), lines=lines, past=past), RATES, region="xysg", **ANY)
+            self.assertEqual(keys, {one.key for one in plan.spots}, "列表里说几处，开跑就去几处")
+
+    def test_a_group_behind_the_quest_named_by_the_user(self):
+        """他点名要去的那一群全在主线后面：它别处也有，照样算他见得到。"""
+        spots = spot("a", site="群落1"), spot("b", 300., quest=True, site="群落2")
+        self.assertEqual({self.A: (1, {"不在选的那几群里": 1})}, self.places(*spots, lines=(self.A,), sites=("群落2",)))
+
+    def test_what_never_gets_visited_needs_no_ground(self):
+        self.assertEqual([False, True, True, True, True, False], [hp.never(one, past) for one, past in (
+            (spot("a"), None), (spot("b", kind="首领"), True), (spot("c", special=False), True), (spot("d", quest=True), False), (spot("e", appear="夜晚"), True), (spot("f", quest=True), True))])
+
+    def test_close_ones_behind_the_quest_are_one_stop(self):
+        """挨着的几处并成一处；做完主线才有的，不和一直都有的并。"""
+        near = [spot("a", site="群落1"), spot("b", 10., site="群落1", quest=True), spot("c", 20., site="群落1", quest=True)]
+        self.assertEqual([(False, 1), (True, 2)], sorted((one.quest, len(one.stands) or 1) for one in hp.merge([replace(one, stands=((one.x, 0., None),)) for one in near])))
 
     def test_only_the_chosen_groups(self):
         self.assertEqual((1, {"不在选的那几群里": 1}), self.places(spot("a", site="群落1"), spot("b", 500., site="群落2"), sites=("群落2",))[self.A])
