@@ -141,6 +141,14 @@ class DeliveryTests(TestCase):
         self.send(("special_kibo_batch", (0, 98., None, (), True)))
         self.assertEqual(self.events, [("special_kibo", 98.)])
 
+    def test_each_batch_is_kept_for_telling_which_one_it_was(self):
+        """响了一声说的是哪几个图标，每一拍都留着；响了可没看出在哪的，两样都空着。"""
+        self.service.kibo_marks.observe.return_value = None
+        edge = ("xysg", 10., 20., True, .9)
+        self.send(("special_kibo_batch", (0, 97.5, edge, (), True)))
+        self.send(("special_kibo_batch", (0, 98., None, (), True)))
+        self.assertEqual([(self.now, (), (edge,)), (self.now, (), ())], list(self.service.kibo_sights))
+
     def test_retiring_thread_has_bounded_wait_and_old_queue_is_ignored(self):
         self.worker.thread = Mock(spec=maps.Thread)
         self.worker.thread.is_alive.return_value = True

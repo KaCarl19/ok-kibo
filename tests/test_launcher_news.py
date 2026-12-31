@@ -58,9 +58,63 @@ class LauncherNewsTests(unittest.TestCase):
                     with self.assertRaises(launch.LaunchPaused, msg=word):
                         launch.block_sensitive(names, launcher=True)
 
+    def test_any_dated_notice_in_the_list_is_only_news(self):
+        """2026-12-31 真的画面：「活动」「公告」两个页签颜色太淡没读出来，新换的两条标题不是老样子，「启动游戏」就没敢点。"""
+        head = [label("新闻", .26, .794), label("专题页", .07, .685), label("当前版本：1.0.0", .8094, .9579)]
+        for rows in ([("12月31日外挂违规行为处理公告", .31, .897)], [("1月5日版本更新停机维护公告", .304, .8535), ("12月31日外挂违规行为处理公告", .31, .897)]):
+            boxes = [*head, *(box for text, x, y in rows for box in (label(text, x, y), label("12.31", .4215, y))), label("启动游戏", .805, .895)]
+            with self.subTest(rows=len(rows)):
+                self.assertEqual("启动", launch.launcher_decision(launch.launcher_labels(boxes, FRAME)))
+                for word, x, y in (("立即更新", .5, .5), ("请先登录", .5, .6), ("支付6元", .6, .6), ("确认", .5, .6), ("没见过的一句话", .5, .6)):
+                    with self.assertRaises(launch.LaunchPaused, msg=word):
+                        launch.block_sensitive(launch.launcher_labels([*boxes, label(word, x, y)], FRAME), launcher=True)
+
+    def test_other_headlines_under_the_news_tab_are_news_too(self):
+        """1 月 5 日前后多半会有的几种写法，和只读出半截的。「新闻」页签没读出来的，照旧要整句「几月几日……公告」。"""
+        for text in ("1月3日版本预下载公告", "12月31日外挂违规行为处理情况", "1.1版本「镜花洲」前瞻", "挂违规行为处理公告", "关于账号安全的说明", "新角色「丁香」登场"):
+            row = [label(text, .31, .897), label("12.31", .4215, .897), label("启动游戏", .805, .895)]
+            with self.subTest(text):
+                self.assertEqual("启动", launch.launcher_decision(launch.launcher_labels([label("新闻", .26, .794), *row], FRAME)))
+                if text != "1月3日版本预下载公告":
+                    with self.assertRaises(launch.LaunchPaused):
+                        launch.block_sensitive(launch.launcher_labels(row, FRAME), launcher=True)
+                for away in ([label("新闻", .26, .3)], [label("新闻", .6, .794)], [label("新闻", .26, .794), label("新闻", .3, .7)]):
+                    if text != "1月3日版本预下载公告":
+                        with self.assertRaises(launch.LaunchPaused):
+                            launch.block_sensitive(launch.launcher_labels([*away, *row], FRAME), launcher=True)
+
+    def test_an_unclear_page_is_looked_at_again_but_a_login_is_not(self):
+        """只读出半截、又没读到页签的一眼：多看几眼，自己过去了就照点。登录、付费、弹窗一眼就停。"""
+        start = label("启动游戏", .805, .895)
+        half = [label("挂违规行为处理公告", .33, .897), label("12.31", .4215, .897), start]
+        self.assertRaises(launch.PageUnclear, launch.block_sensitive, launch.launcher_labels(half, FRAME), launcher=True)
+        for text in ("请先登录", "支付6元", "确认"):
+            with self.assertRaises(launch.LaunchPaused) as stop:
+                launch.block_sensitive(launch.launcher_labels([start, label(text)], FRAME), launcher=True)
+            self.assertNotIsInstance(stop.exception, launch.PageUnclear)
+        for why, reads, looked in (("自己过去", [half, half, []], 3), ("一直在", [half] * 5, 3), ("登录", [[start, label("请先登录")]] * 5, 1)):
+            info = iter((*(dict(exists=False, session=4), WINDOW) * looked, dict(exists=True, session=4)))
+            agent, press, read = Mock(), Mock(), Mock(side_effect=reads)
+            agent.frame.return_value = np.zeros((772, 1280, 3), np.uint8)
+            agent.call.side_effect = lambda cmd, **kw: next(info) if cmd == "window_info" else None
+            with self.subTest(why), patch.object(launch, "launcher_path", return_value=True), patch.object(launch, "save_shot"):
+                go = lambda: launch.start_via_launcher(agent, "AzurPromilia.exe", read, Mock(), press, sleep=Mock(), session=4)
+                if why == "自己过去":
+                    self.assertTrue(go())
+                else:
+                    self.assertRaises(launch.LaunchPaused, go)
+                self.assertEqual(looked, read.call_count)
+                press.assert_not_called()
+
+    def test_a_dated_line_that_asks_for_something_is_not_news(self):
+        for text in ("1月5日请立即更新客户端公告", "1月5日点击下载公告", "1月5日需要更新公告", "1月5日登录公告", "1月5日充值公告", "1月5日外挂处理公告确定"):
+            boxes = [label("新闻", .26, .794), label(text, .31, .897), label("12.31", .4215, .897), label("启动游戏", .805, .895)]
+            with self.subTest(text), self.assertRaises(launch.LaunchPaused):
+                launch.block_sensitive(launch.launcher_labels(boxes, FRAME), launcher=True)
+
     def test_half_a_headline_beside_it_is_looked_at_again(self):
-        """13:15 那次多一条只读出后半截的标题。认不清就不点，照旧当成「要更新」再看一眼，不能变成当场停下。"""
-        boxes = [label("新闻", .26, .794), label("活动", .3324, .794), label("挂违规行为处理情况", .3348, .8523), label("12.24", .4215, .8523),
+        """13:15 那次多一条只读出后半截的标题，「新闻」页签也没读出来：照旧当成「要更新」再看一眼，不能变成当场停下。"""
+        boxes = [label("活动", .3324, .794), label("挂违规行为处理情况", .3348, .8523), label("12.24", .4215, .8523),
                  label("12月17日更新维护停机公告", .2973, .897), label("12.14", .4211, .8957), label("启动游戏", .805, .895)]
         with self.assertRaises(launch.UpdateRequired):
             launch.block_sensitive(launch.launcher_labels(boxes, FRAME), launcher=True)
@@ -76,7 +130,7 @@ class LauncherNewsTests(unittest.TestCase):
 
     def test_the_log_never_says_what_was_on_the_screen(self):
         private = ["小明的秘密基地", "UID88664422", "mingming@example.com", "5月5日小明生日"]
-        boxes = [label("新闻", .26, .794), label("启动游戏", .805, .895), label("请先登录", .5, .6), label("支付6元", .6, .6), label("05.05", .425, .85),
+        boxes = [label("新闻", .26, .794), label("启动游戏", .805, .895), label("请先登录", .5, .6), label("支付6元", .6, .6), label("05.05", .425, .85), label("新闻", .1, .1),
                  *(label(text, .3, y) for text, y in zip(private, (.6, .65, .7, .85)))]
         with patch.object(launch, "_told", None), self.assertLogs(launch.logger, "INFO") as said:
             for _ in range(3):
@@ -93,6 +147,7 @@ class LauncherNewsTests(unittest.TestCase):
     def test_a_page_that_went_away_by_itself_leaves_a_picture(self):
         """日志里不写原文，那就得有图：看一两眼就自己过去的，以前一张都没留。登录画面照旧不留。"""
         frame, half = np.zeros((772, 1280, 3), np.uint8), [label("挂违规行为处理情况", .3348, .8523), label("12.24", .4215, .8523)]
+        half.append(label("新闻", .1, .1))                   # 页签有两块，说不准哪块是真的：标题不当新闻
         for why, more, eyes, kept in (("要更新", [label("需要更新")], 2, 1), ("半截标题", half, 2, 1), ("换了一样", None, 2, 2), ("登录", [label("请先登录")], 1, 0)):
             pages = [[b for b in page() if b.name != "公告"] + (more or [label("需要更新" if k else "下载中", .5, .5)]) for k in range(eyes)]
             info = iter((*(dict(exists=False, session=4), WINDOW) * eyes, dict(exists=True, session=4)))

@@ -44,14 +44,20 @@ class Watch(play.Lookout):
     """真的放哨，只是图标和标记直接写在假画面上。"""
 
     def _minimap(self, frame, t):
-        return frame.get("icon", False)
+        rim, judge = frame.get("rim"), self.left()                  # rim：每个图标离圆心往右、往下几个半径
+        return True if rim and not (judge is not None and judge(rim)) else frame.get("icon", False)
+
+    def glance(self, frame, t):
+        says, self.clue = super().glance(frame, t), None        # 画面是假的，没有图好存
+        return says
 
     def written(self, t, clue):
         super().written(t, clue)
         self.clue = None                                    # 画面是假的，没有图好存
 
     def far(self, frame, t):
-        if frame.get("marker"):
+        shown, judge = frame.get("shown"), self.left()               # shown：画面上每个标记写着几米
+        if frame.get("marker") or shown and not (judge is not None and judge(frame.get("rim") or [], shown)):
             self.marked.append(t)
         self.far_at = t
 
@@ -507,7 +513,8 @@ class Bench(unittest.TestCase):
         code = next(code for code, row in SPECIES.items() if row[0] == OTHER)
         land = Land(world.data, others=tuple((*m.at, {code}) for group in world.mobs.values() for m in group if m.name != NAME and not m.elite))
         self.port = HuntPort(self.task, world.nav, world.state, world.fly, world.plan, land, order=order, record=self.record,
-                             hands=self.hands, wings=lambda: self.wings, senses=Senses(world), marks=world, clock=world.clock)
+                             hands=self.hands, wings=lambda: self.wings, senses=Senses(world), marks=world, clock=world.clock,
+                             told=getattr(world, "heard", lambda: False), sights=getattr(world, "sights", None))
         self.loop = hunt_hands.loop_for(self.task, order, world.plan, self.port)
         return self.port, self.loop
 
@@ -1326,6 +1333,244 @@ class SpecialTests(Bench):
         self.loop.run["special"] = dict(place=list(where[0]), guess=False)                   # 流程接手去找它了，才算说过
         self.world.advance(2.)
         self.assertEqual((0, []), (port.look().edge, port._locate().value))
+
+
+class FarWorld(World):
+    """远处还有几只特殊奇波（stars，世界米），只在小地图边上露个方向。定位线程照真的样子报：四分之一秒一拍，同一只一分钟响一回，响一回提醒挂八秒。"""
+
+    def __init__(self, *stars, crossed=True, blinks=False, **more):
+        super().__init__(**more)
+        self.blinks = blinks            # 图标每十秒灭两秒半，头顶的标记还在，写着几米
+        self.stars, self.crossed, self.rows, self.rang, self.blind = list(stars), crossed, [], {}, lambda: False
+        self.on_tick = self.report
+
+    def rim(self):
+        """小地图上画得出来的：[(哪一只, 朝哪边, 离圆心几个半径)]。近的在圆里头，远的夹在边上；打着的时候不画。"""
+        if self.fought and self.t - self.fought[-1][0] < 4. and not self.mounted:
+            return []
+        near = [(star, dist(star, self.at)) for star in self.stars]
+        return [(star, math.atan2(star[0] - self.at[0], star[1] - self.at[1]), min(gap / 65., .73)) for star, gap in near if gap <= 100.]
+
+    def frame(self):
+        seen, dark = self.rim(), self.blinks and self.t % 10. < 2.5
+        return dict(super().frame(), rim=[] if dark else [(r * math.sin(way), -r * math.cos(way)) for _, way, r in seen],
+                    shown=[round(dist(star, self.at)) for star, _, _ in seen] if self.blinks else [])
+
+    def report(self):
+        if self.rows and self.t - self.rows[-1][0] < .25 or self.blinks and self.t % 10. < 2.5 or not (seen := self.rim()):
+            return
+        me, sure, edges = self.data.pixel(*self.at), [], []
+        for star, way, r in seen:
+            if self.t - self.rang.get(star, -math.inf) >= 60.:
+                self.rang[star] = self.t
+            if self.blind():
+                continue
+            guess = star if r < .66 else (self.at[0] + 75. * math.sin(way), self.at[1] + 75. * math.cos(way))
+            one = "xysg", *self.data.pixel(*guess), r >= .66, .9, "小地图边缘方向" if r >= .66 else "小地图图标推算", 14., (*me, way) if r >= .66 else None
+            (edges if r >= .66 else sure).append(one)
+            self.marks_[star] = dict(id=str(star), region="xysg", **dict(zip("xy", self.data.pixel(*star))), last=self.t, suspect=True, edge=True,
+                                     **dict(source="小地图多方位交会", radius=8) if self.crossed else dict(source="小地图边缘方向", radius=55))
+        self.rows.append((self.t, tuple(sure), tuple(edges)))
+
+    def heard(self):
+        return any(self.t - at < 8. for at in self.rang.values())
+
+    def sights(self):
+        return [(self.t - at, sure, edges) for at, sure, edges in self.rows]
+
+
+class LeftBehindTests(Bench):
+    """放着没抓的那只离这几处都远，只在小地图边上露个方向：认得准是它的，不停、不问、不走过去看，照打（2026-12-31 实机：三小时为同一只停了八回，还放掉了五处）。"""
+    FAR = -27., 80.             # 离两处都是八九十米
+
+    def leave(self, *stars, laps=6, **more):
+        world = FarWorld(*(stars or (self.FAR,)), n=2, gap=64., **more)
+        world.answers["yours"] = "先不管它"
+        port, loop = self.begin(world, after="continue", raise_first=False)
+        self.go(lambda: loop.meter.visits >= laps)
+        self.assertEqual([], world.violations)
+        return world, port, loop
+
+    def stops(self):
+        return sum("已经停手" in text for text, _ in self.task.said)
+
+    def test_one_left_behind_is_asked_about_once_and_every_group_is_still_fought(self):
+        world, port, loop = self.leave()
+        self.assertEqual((1, 1), (world.asked.count("yours"), self.stops()))
+        self.assertLess(dist(loop.run["left"][0], self.FAR), 5., "记的是它真的在哪，不是人站的地方")
+        self.assertFalse([spot.key for spot in loop.plan.spots if loop._shut(spot)], "哪一处都不挨着它，一处都不放掉")
+        self.assertEqual({spot.key for spot in loop.plan.spots}, set(loop.run["bare"]), "两处都打过")
+        self.assertGreater(len(world.rang), 0)
+        self.assertEqual(1, self.said().count("小地图边上那只是刚才说先不管的那只，接着打"), "说一回就够了")
+        self.assertIn("往外约", self.said())
+        self.assertNotIn("今天都不去", self.said())
+
+    def test_its_icon_blinks_all_along(self):
+        """小地图上的图标亮一阵灭一阵，头顶的标记一直在：照样只问一回、一处不少。真来了另一只，照旧停。"""
+        world, port, loop = self.leave(laps=8, blinks=True)
+        self.assertEqual((1, 1), (world.asked.count("yours"), self.stops()))
+        self.assertFalse([spot.key for spot in loop.plan.spots if loop._shut(spot)])
+        world.stars += [(-60., 25.)]
+        self.go(lambda: self.stops() > 1)
+        self.assertEqual([], world.violations)
+
+    def test_not_caught_counts_the_same(self):
+        world = FarWorld(self.FAR, n=2, gap=64.)
+        world.answers["yours"] = "没抓到"
+        port, loop = self.begin(world, after="continue", raise_first=False)
+        self.go(lambda: loop.meter.visits >= 4)
+        self.assertEqual((1, 1), (world.asked.count("yours"), self.stops()))
+
+    def test_another_one_still_stops_it(self):
+        """在别的方向；同一个方向、一前一后；进到小地图里头来的；头一只自己跟过来了：都照旧停。"""
+        for name, change in (("别的方向", lambda stars: stars + [(-27., -80.)]), ("一前一后", lambda stars: stars + [(-27., 62.)]),
+                             ("就在旁边", lambda stars: stars + [(-60., 25.)]), ("它自己过来了", lambda stars: [(-30., 28.)])):
+            with self.subTest(name):
+                (self.folder / "state.json").unlink(missing_ok=True)
+                world, port, loop = self.leave(laps=3)
+                self.assertEqual(1, self.stops())
+                world.stars = change(world.stars)
+                self.go(lambda: self.stops() > 1)
+                self.assertEqual([], world.violations)
+
+    def test_where_it_was_is_only_a_guess(self):
+        """没看出它在哪、先当在脚下这一处的：以后不拿那个猜的地方认它，再看到照旧停。"""
+        world, port, loop = self.leave(crossed=False, laps=1)
+        self.go(lambda: self.stops() > 1)
+        self.assertEqual([], port._ours())
+
+    def test_gone_far_away_and_back(self):
+        """传送走了再回来：头一两拍还没认出自己在哪就响了，后来认出来、都指着它的，不停；一直认不出的，说不准，照旧停。"""
+        world, port, loop = self.leave(laps=2)
+        loop.run["special"] = None
+        for lost, heard in ((1., False), (99., True)):
+            world.at = (400., 400.)
+            world.advance(70.)
+            since, world.at = world.t, (-45., 0.)
+            world.blind = lambda: world.t - since < lost
+            world.advance(4.)
+            with self.subTest(lost=lost):
+                self.assertTrue(world.heard())
+                self.assertIs(heard, port.told())
+
+    def judge(self, at=(-45., 0.), stars=None):
+        """站在 at，放着 stars 这几只。"""
+        world = FarWorld(n=2, gap=45.)
+        port, loop = self.begin(world)
+        world.at, loop.run["left"] = at, [list(star) for star in stars or [self.FAR]]
+        port.said = [tuple(star) for star in loop.run["left"]]
+        for star in port.said:
+            loop._bar(star)
+        return world, port, loop
+
+    @staticmethod
+    def icon(way, r=.73):
+        return r * math.sin(math.radians(way)), -r * math.cos(math.radians(way))
+
+    def test_direction_and_metres_must_both_fit(self):
+        world, port, loop = self.judge()
+        way, gap = math.degrees(math.atan2(18., 80.)), math.hypot(18., 80.)
+        icon, ask = self.icon, port._left_there()
+        self.assertTrue(ask([icon(way)]))
+        self.assertTrue(ask([icon(way + 6.)]), "认出来的方向会差几度，它自己也会走几步")
+        for name, icons, metres in (("转镜头时方位跳", [icon(way + 20.)], None), ("在背后", [icon(way + 180.)], None), ("进到圆里头了", [icon(way, .5)], None), ("有两个图标", [icon(way), icon(way + 1.)], None),
+                                    ("一个都没有", [], None), ("米数差得多：前面还有一只", [icon(way)], [60]), ("米数读不出来", [icon(way)], [None]), ("画面上有两只", [icon(way)], [82, 82])):
+            with self.subTest(name):
+                self.assertFalse(ask(icons, metres))
+        self.assertTrue(ask([icon(way)], [round(gap) + 4]), "米数把高低也算上了，会多几米")
+        world.at = (-27., 35.)
+        self.assertFalse(ask([icon(0.)]), "离它不到 50 米了，照旧停手")
+        world.at = (-27., -60.)
+        self.assertFalse(ask([icon(0.)]), "它那么远，小地图上不该还有")
+
+    def test_a_blink_of_the_locator(self):
+        world, port, loop = self.judge()
+        ask, icon, real = port._left_there(), self.icon(math.degrees(math.atan2(18., 80.))), world.state
+        self.assertTrue(ask([icon]))
+        port.state = lambda: NS(**{**vars(real()), "located": False})
+        world.advance(2.)
+        self.assertTrue(ask([icon]))
+        world.advance(3.)
+        self.assertFalse(ask([icon]), "断久了，自己在哪都说不准")
+
+    def test_not_while_one_is_being_handled(self):
+        world, port, loop = self.judge()
+        self.assertIsNotNone(port._left_there())
+        loop.run["special"] = dict(kind="闪光", place=None, guess=True)
+        self.assertIsNone(port._left_there())
+        loop.run.update(special=None, left=[])
+        self.assertIsNone(port._left_there())
+
+    def seen_from(self, world, *at):
+        """站在 at 的时候，定位线程看到它夹在小地图边上，报上来的那一条。"""
+        me = world.data.pixel(*at)
+        return "xysg", *world.data.pixel(*self.FAR), True, .9, "小地图边缘方向", 14., (*me, math.atan2(self.FAR[0] - at[0], self.FAR[1] - at[1]))
+
+    def test_where_it_is_when_we_came_past_it_at_forty_five_metres(self):
+        """2026-12-31 实机头一只就是这样：一路贴着地骑过去，离它最近四十五米，停手时又在八十米外。照旧看得出它在哪，不能因为路上近过就当说不准。"""
+        world, port, loop = self.judge()
+        loop.run.update(left=[], special=dict(kind="闪光", place=[-45., 0.], guess=True))
+        port.said, loop.phase = [], "confirm"
+        world.marks_[self.FAR] = dict(id="x", region="xysg", **dict(zip("xy", world.data.pixel(*self.FAR))), last=world.t, suspect=True, edge=True, source="小地图多方位交会", radius=8)
+        for near, want in ((45., True), (20., False)):
+            rows = [(12., (), (self.seen_from(world, self.FAR[0] - near, self.FAR[1]),)), (1., (), (self.seen_from(world, -45., 0.),))]
+            port.sights = lambda: rows
+            with self.subTest(near=near):
+                self.assertEqual(want, port._pointed() is not None)
+
+    def test_the_notice_from_passing_it_does_not_stop_the_next_group(self):
+        """刚从它旁边四十五米过去、提醒还挂着：定位线程看到的就是它，不停。人这会儿还离它不到 50 米的，放哨自己照旧停。"""
+        world, port, loop = self.judge()
+        port.heard, port.sights = lambda: True, lambda: [(3., (), (self.seen_from(world, self.FAR[0] - 45., self.FAR[1]),))]
+        self.assertFalse(port.told())
+        world.at = self.FAR[0] - 45., self.FAR[1]
+        self.assertFalse(port._left_there()([self.icon(90.)]))
+
+    def test_its_mark_stays_while_its_icon_blinks(self):
+        """小地图上的图标一灭两三秒，头顶的标记还在（2026-12-31 实机那一趟，头一处就有两回）：定位线程刚看到的都指着它、米数也对，就还是它。"""
+        world, port, loop = self.judge()
+        ask, gap, rows = port._left_there(), round(dist((-45., 0.), self.FAR)), []
+        port.sights = lambda: rows
+        other = ("xysg", *world.data.pixel(-45., 0.), False, .9)
+        for name, seen, metres, says in (("刚看到过，米数对", 2., [gap], True), ("打了一阵，刚打完", 40., [gap], True), ("很久没看到了", 70., [gap], False), ("小标记读不出米数，可它没那么远", 2., [math.inf], False), ("从来没看到过", None, [gap], False),
+                                         ("米数差得多：是另一只", 2., [30], False), ("读不出米数，又说不准远近", 2., [None], False), ("画面上有两只", 2., [gap, gap], False), ("连标记也没有", 2., [], False)):
+            rows[:] = [] if seen is None else [(seen, (), (self.seen_from(world, -45., 0.),))]
+            with self.subTest(name):
+                self.assertIs(says, bool(ask([], metres)))
+        world.at = -60., -12.
+        rows[:] = [(2., (), (self.seen_from(world, -45., 0.),))]
+        self.assertTrue(ask([], [math.inf]), "一百米上下，写的多半是三位数，读不出来")
+        world.at = -45., 0.
+        rows[:] = [(2., (), (self.seen_from(world, -45., 0.),)), (1., (other,), ())]
+        self.assertFalse(ask([], [gap]), "旁边还看到了另一只")
+        world.at = (-27., 35.)
+        self.assertFalse(ask([], [45]), "离它不到 50 米了，照旧停手")
+
+    def test_after_four_in_the_morning_it_may_be_another_one(self):
+        """过了凌晨 4 点奇波换过一批，那个方向上的说不准还是不是它：再停一回、问一回。"""
+        world, port, loop = self.leave(laps=2)
+        self.assertIsNotNone(port._left_there())
+        for row in loop.ledger["off"]:
+            row["until"] = loop.port.now() - 1.
+        self.assertIsNone(port._left_there())
+        self.go(lambda: self.stops() > 1)
+        self.assertEqual([], world.violations)
+
+    def test_what_the_locator_saw_must_fit_too(self):
+        world, port, loop = self.judge()
+        me, star, scale = world.data.pixel(-45., 0.), world.data.pixel(*self.FAR), math.atan2(18., 80.)
+        edge = lambda way=scale, x=star[0], y=star[1], source="小地图边缘方向", ray=True: ("xysg", x, y, True, .9, source, 14., (*me, way) if ray else None)
+        rows, port.heard = [], lambda: True
+        port.sights = lambda: rows
+        near = world.data.pixel(-45. + 55. * math.sin(scale), 55. * math.cos(scale))
+        for name, seen, says in (("一拍都没有", [], True), ("指着它", [(3., (), (edge(),))], False), ("早过去了的不算", [(20., (), (edge(2.),)), (3., (), (edge(),))], False),
+                                 ("有一拍指着别处", [(3., (), (edge(),)), (2., (), (edge(2.),))], True), ("同一拍里两个", [(3., (), (edge(), edge()))], True),
+                                 ("看准了位置，就是它", [(3., (("xysg", *star, False, .9),), ())], False), ("看准了位置，在别处", [(3., (("xysg", *me, False, .9),), ())], True),
+                                 ("米数说的是前面另一只", [(3., (), (edge(x=near[0], y=near[1], source="画面测距＋小地图"),))], True), ("米数也对", [(3., (), (edge(source="画面测距＋小地图"),))], False),
+                                 ("只有画面上的标记", [(3., (), (edge(ray=False),))], True), ("最后一拍说不出方向", [(3., (), (edge(),)), (2., (), ())], True)):
+            with self.subTest(name):
+                rows[:] = seen
+                self.assertIs(says, port.told())
 
 
 class CaptureTests(Bench):

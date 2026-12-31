@@ -61,6 +61,12 @@ class MarkerTest(unittest.TestCase):
                 read += got is not None
             self.assertGreater(read, 8, kind)
 
+    def test_a_hundred_and_three_is_not_ten(self):
+        """扫到以后飞远了，标记照样跟着，写 103、109（2026-12-31 实机，日志里读成 13、19 米）。说不出几米，也不能说成就在跟前：真的十几米画的是大图标。"""
+        for metres in (100, 103, 109, 112):
+            self.assertEqual([None], [seen.metres for seen in screen_marker.look(marker(field("暗"), metres, 700, 520).img)], metres)
+        self.assertEqual(15, screen_marker.look(marker(field("暗"), 15, 700, 520).img)[0].metres)
+
     def test_two_at_once_and_no_metres(self):
         img = marker(marker(field("草"), 28, 700, 500), 83, 1300, 420).img
         self.assertEqual({(28, 700), (83, 1300)}, {(seen.metres, seen.x) for seen in screen_marker.look(img)})

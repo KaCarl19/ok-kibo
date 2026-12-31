@@ -4,7 +4,7 @@
 口令是一串好认的假话，放在假的凭据管理器里，绝不碰真的那个，每条跑完到处搜一遍。
 """
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 import http.client
 import json
 import logging
@@ -1030,7 +1030,7 @@ class CostTests(Ai):
         self.assertIn("用了约 210000 字", body.month.text())
         self.assertIn("每个月最多 10 元", body.month.text())
         self.assertIn("约 0.48 元", body.today.text())
-        self.assertRegex(body.by.text(), "^照( 12 月 20 日|昨天|今天)抄的单价估的，以那家的账单为准。$")
+        self.assertRegex(body.by.text(), "^照( (2026 年 )?12 月 20 日|昨天|今天)抄的单价估的，以那家的账单为准。$")
 
     def test_only_words_when_the_price_is_unknown(self):
         """没有单价不编钱数，也要说清每个月几元这个上限管不着它。"""
@@ -1066,7 +1066,7 @@ class CostTests(Ai):
             next(button for button in body.prices.findChildren(QAbstractButton) if button.text() == "存好").clicked.emit()
             env.pump()
             self.assertEqual((2., 8.), (mind.who.price.sent, mind.who.price.got))
-            self.assertEqual(f"{datetime.now():%Y}", mind.who.price.day[:4])
+            self.assertEqual(f"{datetime.now(timezone(timedelta(hours=8))):%Y}", mind.who.price.day[:4])
             self.assertFalse(body.prices.isVisible())
             self.assertEqual("改单价", body.priced.text())
             self.assertTrue(mind.tested(), "填单价不用重新试")

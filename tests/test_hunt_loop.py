@@ -3216,24 +3216,25 @@ class LapTests(unittest.TestCase):
                 self.assertAlmostEqual(last, sum(seconds[0] for seconds in loop.run["took"].values()) + hp.leg(spots[-1].where, spots[0], loop.plan.pace), delta=1., msg="头一圈少了从最后一处回到头一处的那一程，照估计补上")
 
     def test_too_slow_leaves_out_the_poorest_place(self):
-        """比估的慢，一圈超了：下一圈起先不去花的时间里最不划算的那处，说一句是谁、为什么。快了再加回来。断了重来也记得。"""
-        plan = replace(make_plan(n=4), spots=tuple(replace(s, members=(("900001", 1 if s.key == "xysg:2" else 3),), site=f"群落{s.key[-1]}") for s in make_plan(n=4).spots))
+        """有一处老远、只有一只，去它不如去别处：转完两圈先不去它，说一句是谁、为什么。过几圈再去试。断了重来也记得。"""
+        plan = replace(make_plan(n=4), spots=tuple(replace(s, members=(("900001", 1 if s.key == "xysg:2" else 3),), x=900. if s.key == "xysg:2" else s.x, site=f"群落{s.key[-1]}", respawn_s=60.) for s in make_plan(n=4).spots))
         slow = 4 * plan.pace.kill_s
         self.begin(plan, 1e9, kill_s=slow)
-        limit = .95 * self.rounds(1)
+        limit = .5 * self.rounds(1)                         # 忙的比重生的久得多，少去一处才真能多打
         loop = self.begin(plan, limit, kill_s=slow)
         self.assertGreater(self.rounds(1), limit)
-        self.assertEqual((["xysg:2"], 3), (loop.run["out"], loop.at[1]))
-        self.assertTrue(any(f"超过了 {hp.clock(limit)}，" in text and "先不去群落2「演示群2」" in text for text in self.world.told), self.world.told)
-        gone = len(self.world.log)
+        self.assertEqual([], loop.run["out"], "头一圈不减：偶然慢的不算")
         self.rounds(2)
+        self.assertEqual((["xysg:2"], 3), (loop.run["out"], loop.at[1]))
+        self.assertTrue(any("先不去群落2「演示群2」：来回一趟要" in text for text in self.world.told), self.world.told)
+        gone = len(self.world.log)
+        self.rounds(3)
         self.assertNotIn(plan.spots[2].where, [row[1] for row in self.world.log[gone:] if row[0] == "go"])
         again = start(replace(plan, lap=limit), self.world, dict(hours=20., after="continue"), saved=self.world.saved)
         self.assertEqual((loop.run["out"], loop.at[1]), (again.run["out"], again.at[1]))
-        self.world.kill_s = .2                              # 忽然快了
         self.until(lambda: not loop.run["out"])
         self.assertEqual(4, loop.at[1])
-        self.assertTrue(any("又排得进来了" in text for text in self.world.told), self.world.told)
+        self.assertTrue(any("再去群落2「演示群2」试一次" in text for text in self.world.told), self.world.told)
 
     def test_started_again_from_another_place(self):
         """断了再开，这一圈改从离人最近的那处排起：转完的时候有几处还没去过，照样算得出，不出错。"""
@@ -3245,8 +3246,7 @@ class LapTests(unittest.TestCase):
         self.assertEqual(1, len(self.loop.run["took"]))
         self.rounds(1)
         self.assertLess(len(self.loop.run["took"]), 4)
-        self.assertEqual("", self.loop.trouble)
-        self.assertTrue(self.loop.run["out"])
+        self.assertEqual(("", []), (self.loop.trouble, self.loop.run["out"]))
 
     def test_broken_off_near_the_end_is_not_one_and_a_half_laps(self):
         """转到快完了断开，再开的时候从别处排起：不能把断之前的也算进这一圈，说它忙了一圈半、丢掉一大片。"""
@@ -3293,7 +3293,7 @@ class LapTests(unittest.TestCase):
         self.assertLessEqual(self.rounds(4), 400.)
         self.assertGreater(self.loop.at[1], few)
         said = self.loop.lap_text()
-        self.assertNotIn("超过了", said, "刚说又排得进来了，不能接着说超过了：照实测的快慢折算")
+        self.assertNotIn("超过了", said)
         self.assertRegex(said, rf"^上一圈 \d+ 处，实测 .+。这一圈起一圈 {self.loop.at[1]} 处|^一圈 {self.loop.at[1]} 处")
 
     # 12-23 两趟实机，小浮蝶加小夜蝠：群落几、平均几只、出发前估几秒。最后两处头一圈带不进去
@@ -3322,45 +3322,39 @@ class LapTests(unittest.TestCase):
         return len(self.loop.tour.spots)
 
     def test_quick_only_because_places_were_skipped(self):
-        """2026-12-23 21:20 那趟：8 处有 4 处没打成，7 分 55 秒就转完了，说又排得进来两处，下一圈忙了 12 分半。没打成的照平常要花的算，就排不进来。"""
+        """2026-12-23 21:20 那趟：8 处有 4 处没打成，7 分 55 秒就转完了，说又排得进来两处，下一圈忙了 12 分半。没打成的照平常要花的算，只加得进一处。"""
         loop = self.live(self.SKIPPED)
-        self.assertEqual(8, self.walk(self.SKIPPED))
+        self.assertEqual(9, self.walk(self.SKIPPED))
         self.assertAlmostEqual(475., loop.run["last"], delta=3., msg="真忙了多久，照旧说真的")
-        self.assertFalse(any("又排得进来了" in text for text in self.world.told), self.world.told)
-        self.assertAlmostEqual(535., loop.run["pace"] * loop.tour.busy_s, delta=3., msg="下一圈照平常估，不照白捡的快估")
+        self.assertLess(loop.run["pace"] * loop.tour.busy_s, 600., "下一圈照平常估，也在十分钟以内")
 
-    def test_quick_with_every_place_fought_takes_on_one(self):
-        """2026-12-23 19:48 那趟：8 处都打成了，8 分 38 秒，加一处，估 9 分 27 秒。快一倍的（四分多钟就转完，剩下的只能站着等重生）一回加到三处；这里一共只放下两处。"""
-        for times, laps in ((1., [9]), (.5, [10, 10])):
-            loop, going = self.live(self.FOUGHT), []
-            for _ in laps:
-                rows = [(int(s.site[2:]), 60. * times, True) for s in loop.tour.spots] if going else [(site, seconds * times, fought) for site, seconds, fought in self.FOUGHT]
-                going.append(self.walk(rows))
+    def test_quick_with_every_place_fought_takes_on_the_rest(self):
+        """2026-12-23 19:48 那趟：8 处都打成了，8 分 38 秒，还有空，加到不用等重生为止；加了还要不要再加，等量过再说。"""
+        for times in (1., .5):
+            loop = self.live(self.FOUGHT)
             with self.subTest(times=times):
-                self.assertEqual(laps, going)
-                self.assertTrue(any(re.search("群落60「演示群60」.*又排得进来了", text) for text in self.world.told), self.world.told)
-                if times == 1.:
-                    self.assertIn("这一圈起一圈 9 处 24 只，大约 9 分 27 秒，在 10 分钟以内", loop.lap_text())
+                self.assertEqual(10, self.walk([(site, seconds * times, fought) for site, seconds, fought in self.FOUGHT]))
+                self.assertTrue(any(re.search("加上群落60「演示群60」、群落319「演示群319」，每小时打得更多", text) for text in self.world.told), self.world.told)
+                self.assertEqual(10, self.walk([(int(s.site[2:]), 60. * times, True) for s in loop.tour.spots]))
+                self.assertNotIn("超过了", loop.lap_text())
 
     def test_a_skipped_visit_does_not_make_a_place_look_cheap(self):
-        """头一圈在那里没打成，十秒就走了；第二圈真打，花了四百秒，放下了。要不要加回来，照平常要花的看，不照那十秒看。断了重来也记得。"""
+        """在那里没打成，十秒就走了：照平常要花的记，不照那十秒。断了重来也记得。"""
         for restart in (False, True):
             loop = self.live(self.FOUGHT)
-            usual = lambda seconds, fought=True: [(site, seconds if site == 235 else 68., fought or site != 235) for site, _, _ in self.FOUGHT]
-            self.assertEqual(8, self.walk(usual(10., False)))
+            self.walk([(site, 10. if site == 235 else 68., site != 235) for site, _, _ in self.FOUGHT])
             if restart:
                 loop = self.loop = start(loop.plan, self.world, dict(hours=20., after="continue"), saved=json.loads(json.dumps(self.world.saved)))
-            self.assertEqual(7, self.walk(usual(400.)))
-            self.assertIn("xysg:235", loop.run["out"])
-            self.assertEqual(7, self.walk([(site, 74., True) for site, _, _ in self.FOUGHT if site != 235]), "7 处已经忙了 8 分 38 秒，再加平常的一处就超了")
+            self.assertEqual(10., loop.run["took"]["xysg:235"][0])
+            self.assertAlmostEqual(62.9, loop.run["plain"]["xysg:235"][0], delta=1.)
 
     def test_a_place_closed_all_day_costs_nothing(self):
-        """今天都不去的那处，每一圈都是马上跳过，不是碰巧快：不照平常要花的算，省下来的时间能多去一处。"""
+        """今天都不去的那处，每一圈都是马上跳过，不是碰巧快：不照平常要花的算，省下来的时间能多去别处。"""
         loop = self.live(self.FOUGHT)
         for site, seconds, _ in self.FOUGHT:
             loop.run["here"], loop.run["lap"] = 0. if site == 226 else 68., 1.
             loop._skip("今天都不去", count=False) if site == 226 else loop._onward()
-        self.assertEqual(9, len(loop.tour.spots))
+        self.assertEqual(10, len(loop.tour.spots))
 
     def test_a_place_closed_today_does_not_hold_the_line(self):
         """每一系至少留一处，说的是今天去得了的那处：两处里有一处被特殊奇波封着，减的时候不能把另一处减掉。"""
@@ -3369,57 +3363,21 @@ class LapTests(unittest.TestCase):
         until = self.world.t + 1e6
         loop.ledger["off"].append({"region": "xysg", "place": [plan.spots[[s.key for s in plan.spots].index("xysg:2")].x, 0.], "until": until})
         loop._barred = lambda at, within=0.: abs(at[0] - 120.) < 1.
-        loop.run["took"] = {s.key: [1. if s.key == "xysg:2" else 100.] for s in plan.spots}
+        loop.run["plain"] = {s.key: [1. if s.key == "xysg:2" else 100.] * 2 for s in plan.spots}
         loop.run["lap"], loop.run["last"] = 301., 1.
-        loop._lap()
+        with patch.object(hunt_loop, "WORTH", 0.):
+            loop._lap()
         self.assertIn("xysg:3", [s.key for s in loop.tour.spots])
 
-    def test_far_too_slow_leaves_out_as_many_as_it_takes(self):
-        """慢了一大截，只减一处还是超：照这一圈各处花的时间，一次减够，下一圈就在时限以内。"""
-        plan = make_plan(n=6)
-        loop = self.begin(plan, 1e9, kill_s=4 * plan.pace.kill_s)
-        whole = self.rounds(1)
-        self.begin(plan, .6 * whole, kill_s=4 * plan.pace.kill_s)
-        self.rounds(1)
-        self.assertGreater(len(self.loop.run["out"]), 1)
-        self.assertLessEqual(self.rounds(2), .6 * whole)
-        self.assertEqual(1, sum("先不去" in text for text in self.world.told), "一次说完，不分几句")
-
-    def turn(self, times=1., pace=1.):
-        """转完一圈：每处都花估计的 pace 倍那么久，第二处这回再是 times 倍。返回下一圈还去不去它。"""
-        run, going, each = self.loop.run, [s.key for s in self.loop.tour.spots], pace * self.loop.plan.busy_s / 4
-        run["took"].update({key: [each * (times if key == "xysg:1" else 1.), *run["took"].get(key, ())][:2] for key in going})
-        run["lap"], run["last"] = sum(run["took"][key][0] for key in going), 1.
-        self.loop._lap()
-        return "xysg:1" not in run["out"]
-
-    def test_one_bad_visit_does_not_put_a_place_away_for_good(self):
-        """有一回在那里耽误得久：先放下，下一圈再试一回，好了就一直去；两回都慢，就不去了。"""
-        plan = make_plan(n=4)
-        for times, goes in ((1., [False, *[True] * 10]), (6., [False, True, *[False] * 9]), (1.5, [False, True, *[False] * 9])):
-            with self.subTest(times=times):
-                self.begin(plan, 1.1 * plan.busy_s)
-                self.assertEqual(goes, [self.turn(6.), *(self.turn(times) for _ in range(10))])
-
-    def test_all_back_once_everything_is_quicker(self):
-        """每一处都比估的慢一倍，去过两回都是：放下两处，不来回折腾。后来都快了，放下的虽然没再去量过，也照着折算，加回来：早早就转完的，一回加两处。"""
-        plan = make_plan(n=4)
-        self.begin(plan, 1e9)
-        going = lambda pace, laps: [(self.turn(pace=pace), len(self.loop.tour.spots))[1] for _ in range(laps)]
-        self.assertEqual([4, 4], going(2., 2))
-        self.loop.plan = replace(plan, lap=1.1 * plan.busy_s)
-        self.assertEqual([2] * 6, going(2., 6))
-        self.assertEqual([4] * 4, going(1., 4))
-
     def test_every_line_keeps_a_place(self):
-        """再慢，每一系也至少留一处；没得减了就这样转，不会减到一处不剩。"""
-        loop = self.begin(shared_plan(), 10.)
-        self.rounds(5)
-        left = loop.tour.spots
-        self.assertTrue(all(any(line.at(s) for s in left) for line in loop.plan.lines))
-        self.assertLess(len(left), 4)
-        self.assertIn("超过了 10 秒", loop.lap_text())
-        self.assertEqual([row.spots for row in loop.lines()], [sum(line.at(s) > 0 for s in left) for line in loop.plan.lines])
+        """再怎么减，每一系也至少留一处；没得减了就这样转，不会减到一处不剩。"""
+        with patch.object(hunt_loop, "WORTH", 0.):
+            loop = self.begin(shared_plan(), 10.)
+            self.rounds(5)
+            left = loop.tour.spots
+            self.assertTrue(all(any(line.at(s) for s in left) for line in loop.plan.lines))
+            self.assertLess(len(left), 4)
+            self.assertEqual([row.spots for row in loop.lines()], [sum(line.at(s) > 0 for s in left) for line in loop.plan.lines])
 
     def test_a_special_does_not_make_the_lap_longer(self):
         """处理特殊奇波、甩掉追着的好去处理它、等用户答话，花的时间都不算在一圈里。"""

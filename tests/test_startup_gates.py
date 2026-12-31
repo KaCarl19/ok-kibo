@@ -246,15 +246,15 @@ class RealLauncherPageTests(unittest.TestCase):
         moved = tuple(("12.14", .4219, .60, 44, 18, .99) if row[0] == "12.14" else row for row in LAUNCHER_PAGE)
         self.assertNotEqual(launcher_state(launcher(rows=moved)), "启动")
 
-    def test_headline_needs_the_complete_tab_row_above_it(self):
-        # 换一条旧规则不认识的标题，结果只取决于新的「页签行 + 日期行」规则。
+    def test_headline_needs_the_news_tab_above_it(self):
+        """旧约定是三个页签都要读出来。12-31 换了浅色的背景图，后两个常读不出，「启动游戏」就没点：现在有「新闻」、标题就在它下头就行。"""
         page = tuple(("1.1版本更新公告", *row[1:]) if row[0].startswith("12月17日") else row for row in LAUNCHER_PAGE)
         self.assertEqual(launcher_state(launcher(rows=page)), "启动")
-        for missing in (("新闻",), ("活动",), ("公告",), ("新闻", "活动", "公告")):
+        for missing in (("新闻",), ("活动",), ("公告",), ("活动", "公告"), ("新闻", "活动", "公告")):
             rows = tuple(row for row in page if row[0] not in missing)
             with self.subTest(missing=missing):
-                self.assertNotEqual(launcher_state(launcher(rows=rows)), "启动")
-        for name in ("新闻", "活动", "公告"):
+                self.assertEqual("新闻" not in missing, launcher_state(launcher(rows=rows)) == "启动")
+        for name in ("新闻",):
             moved = tuple((name, row[1], .425, *row[3:]) if row[0] == name else row for row in page)
             twice = (*page, (name, .55, .795, 40, 20, .99))
             with self.subTest(moved=name):
@@ -616,7 +616,7 @@ class LauncherBlockShotTests(unittest.TestCase):
 
     def test_shot_failure_does_not_change_the_pause(self):
         frame = np.zeros((772, 1280, 3), np.uint8)
-        agent = FakeLauncherAgent([frame])
+        agent = FakeLauncherAgent([frame] * 3)              # 没见过的字要连看三眼都在才停
         with patch.object(launch, "launcher_path", return_value=True), \
                 patch.object(launch, "save_shot", side_effect=OSError("disk")), \
                 self.assertRaisesRegex(launch.LaunchPaused, "需要人工确认"):

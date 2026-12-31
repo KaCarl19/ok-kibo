@@ -479,6 +479,63 @@ class LookoutTests(unittest.TestCase):
         look.glance(np.zeros((1080, 1920, 3), np.uint8), 1.)
         return look.clue[0]
 
+    def test_one_left_behind_on_the_rim_is_not_a_sighting(self):
+        """说好先不管的那只夹在小地图边上：每一个图标朝哪边、离圆心多远都报出去，说全是它的就当没看到。画面上的标记还要连米数一起问。"""
+        look, said = play.Lookout(), []
+        look.left = lambda: lambda icons, metres=None: said.append((icons, metres)) or answer
+        icon = minimap(Screen(3), icon=True).img
+        x, y, r = CIRCLE
+        for answer, want in ((True, play.NONE), (False, play.MAYBE)):
+            with self.subTest(answer=answer):
+                self.assertEqual(want, look.glance(icon, 1. + answer))
+                (((right, down),), metres) = said.pop()
+                self.assertIsNone(metres)
+                self.assertAlmostEqual(22 / r, right, delta=.04)
+                self.assertAlmostEqual(-16 / r, down, delta=.04)
+        look, look.left = play.Lookout(), look.left
+        for answer, want in ((True, 0), (False, 1)):
+            frame = marker(minimap(Screen(3), icon=True), 28).img
+            look.glance(frame, 1.)
+            said.clear()
+            look.far(frame, 1.05)
+            self.assertEqual((1, [28], want), (len(said[0][0]), said[0][1], len(look.marked)))
+            self.assertEqual(1.05, look.far_at)
+        look.left = lambda: None
+        look.far(frame, 1.1)
+        self.assertEqual(2, len(look.marked))
+
+    def test_how_far_its_mark_says_it_is(self):
+        """放着的那只只剩头顶的标记时，米数照样报出去。远处的小标记读不出米数的，说「远」：近处的画得大。一百米外的写三位数，不能只认两位说成十几米。"""
+        for metres, text, want in ((82, None, 82), (28, None, 28), (28, "", None), (82, "", math.inf), (103, None, math.inf)):
+            look, said = play.Lookout(), []
+            look.left = lambda: lambda icons, metres=None: said.append((icons, metres)) or True
+            frame = minimap(Screen(3)).img
+            look.glance(frame, 1.)
+            with self.subTest(metres=metres, text=text):
+                shown = marker(minimap(Screen(3)), metres).img
+                if text is not None:            # 底下那行字被盖住了
+                    shown[314:350, 1060:1140] = 240
+                look.far(shown, 1.05)
+                self.assertEqual([([], [want])], said)
+                self.assertEqual(0, len(look.marked))
+
+    def test_another_one_under_the_rim_icon_still_stops_it(self):
+        """放着的那只夹在边上，同一个方向、人跟前三十来米又来了一只，图标被边上那个压住一块，单看认不出来：照旧停。只有边上那一个的，当没看到。"""
+        from apmap.bsm import special_kibo
+        icon, body = special_kibo.load_template(), np.zeros((38, 38), np.uint8)
+        cv2.fillPoly(body, [np.array(special_kibo.BODY)], 1)
+        size, (x, y, r) = 38, CIRCLE
+        for way in (30., 120., 217., 300.):
+            for near, want in ((None, play.NONE), (.5, play.MAYBE), (.56, play.MAYBE)):
+                screen = minimap(Screen(3))
+                for far in (near, .73) if near else (.73,):
+                    left, top = (round(at - size / 2) for at in (x + far * r * math.sin(math.radians(way)), y - far * r * math.cos(math.radians(way))))
+                    screen.img[top:top + 38, left:left + 38][body > 0] = icon[body > 0]
+                look = play.Lookout()
+                look.left = lambda: lambda icons, metres=None: all(math.hypot(*one) >= .66 for one in icons)
+                with self.subTest(way=way, near=near):
+                    self.assertEqual(want, look.glance(screen.img, 1.))
+
     def test_it_comes_and_goes(self):
         """图标、标记闪一下没了，几秒以后又闪一下：两回加起来就算有，不能每回都当头一回。"""
         for signal in ("图标", "标记"):
@@ -3764,6 +3821,15 @@ class UnprovokedTests(unittest.TestCase):
         field = Meadow(*mobs, **more)
         field.names = heads.Names(self.KINDS, self.KINDS, anyone=True)
         return field
+
+    def test_goals_gone_while_still_heading_there(self):
+        """正往站位走着，数够了、停下来转一圈；转着的时候只数照掉落改回没够，站位又都划掉了：不能还照「正往那边走」去问第一个，那会出错、把这一场打断。"""
+        one, port = self.anyone((0, 7)).play(run=False)
+        one.seen_t = t = port.now()
+        one.struck_at, one.fell_at, one.tally.kills, one.goals, one.heading, one.search = t - 9., t - 9., 1, [], True, None
+        one.count = 2
+        one._search(t, True)
+        self.assertIsNotNone(one.search, "接着从头转一圈")
 
     def hidden(self, glimpse=lambda s: None, **more):
         """两只挨着，后一只是特殊奇波，让树枝挡着：名牌、血条、头上的 SPECIAL 都看不到，锁上了也只看得到一颗星。打起来以后图标不显示，放哨的什么都不说。
