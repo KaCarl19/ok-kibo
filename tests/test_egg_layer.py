@@ -1,7 +1,9 @@
 """大地图上有蛋的蛋巢：有几处写几处，画在该画的地方；一处都不知道时不占地方。"""
+import json
 import os
 import tempfile
 import unittest
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -17,13 +19,17 @@ from src.ui import egg_layer
 from src.ui.egg_layer import EggGo, EggLayer, EggToggle
 
 
+def at(text):
+    return datetime.strptime(text, "%Y-%m-%d %H:%M").replace(tzinfo=eggs.BEIJING)
+
+
 class EggLayerTests(unittest.TestCase):
     def setUp(self):
         self.app = QApplication.instance() or QApplication([])
         self.folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(patch.object(eggs, "FILE", self.folder / "eggs.json"))
         self.here = [eggs.Nest(1, "随机蛋巢", 100., 40., 0., eggs.HAS), eggs.Nest(2, "固定蛋点", 500., 40., 0., eggs.HAS)]
-        self.todo = self.enterContext(patch.object(eggs, "there", side_effect=lambda region, when=None: self.here if region == "xysg" else []))
+        self.todo = self.enterContext(patch.object(eggs, "seen", side_effect=lambda region, when=None: self.here if region == "xysg" else []))
         icon = QPixmap(32, 32)
         icon.fill("#ff0000")
         self.canvas = SimpleNamespace(region="xysg", zoom=1., update=lambda: None, width=lambda: 200, height=lambda: 80, _icon=lambda path: icon,
@@ -31,12 +37,12 @@ class EggLayerTests(unittest.TestCase):
         self.layer = EggLayer(self.canvas)
         self.data = self.enterContext(patch.object(data_pack, "state", return_value=data_pack.State("fits", 1, 1, "")))
 
-    def painted(self):
+    def painted(self, bright=200):
         image = QImage(200, 80, QImage.Format_RGB32)
         image.fill("#000000")
         with QPainter(image) as painter:
             self.layer.paint(painter)
-        return image.pixelColor(100, 40).red() > 200
+        return image.pixelColor(100, 40).red() > bright
 
     def test_only_the_eggs_on_screen_are_drawn_and_the_switch_hides_them(self):
         self.assertTrue(self.painted())
@@ -88,6 +94,63 @@ class EggLayerTests(unittest.TestCase):
         self.canvas.region = "fls"
         toggle.refresh()
         self.assertTrue(toggle.isHidden())
+
+    def test_the_bar_says_when_they_change(self):
+        toggle = EggToggle(self.layer)
+        for now, said in (("2026-12-30 09:30", "18 小时后换"), ("2026-12-28 04:00", "3 天后换"), ("2026-12-28 20:00", "2 天 8 小时后换"), ("2026-12-31 03:59", "1 分钟后换")):
+            with patch.object(eggs, "now", lambda: at(now)):
+                self.canvas.region = "fls"                                      # 一处都没有的图不显示，这里只看字
+                toggle.refresh()
+                self.assertTrue(toggle.text().endswith(said), (now, toggle.text()))
+
+    def test_not_looked_at_is_not_empty(self):
+        """换了一批、还没飞过的时候，以前和「没有蛋」画得一模一样，还写着「灰色小点是空着的」：看着像三天都没蛋。"""
+        def drawn(state):
+            self.here[:] = [eggs.Nest(1, "随机蛋巢", 100., 40., 0., state, None if state == eggs.UNKNOWN else at("2026-12-31 04:30"))]
+            self.layer._key = None
+            return self.painted(40)
+        self.assertEqual((False, True), (drawn(eggs.UNKNOWN), drawn(eggs.NONE)), "没看过的是空心圈")
+        toggle = EggToggle(self.layer)
+        with patch.object(eggs, "now", lambda: at("2026-12-31 05:00")):
+            for state, said in ((eggs.UNKNOWN, "有蛋的 0 处，1 处没看过，2 天 23 小时后换"), (eggs.NONE, "有蛋的 0 处，2 天 23 小时后换")):
+                drawn(state)
+                toggle.refresh()
+                self.assertEqual(said, toggle.text())
+
+    def test_what_each_kind_of_spot_says(self):
+        """固定的说还要等多久，会换的说几时换一批；软件去不了的说明白。"""
+        now, fixed, loose = at("2026-12-30 09:30"), "固定蛋点", "随机蛋巢"
+        nest = lambda name, state, seen=None, shut="": eggs.Nest(1, name, 0., 0., 0., state, seen and at(seen), shut)
+        for one, said, short in (
+                (nest(fixed, eggs.TAKEN, "2026-12-28 05:30"), "固定蛋点：12-28 05:30 捡走的，还要等 18 小时", "18 小时"),
+                (nest(fixed, eggs.NONE, "2026-12-29 20:00"), "固定蛋点：12-29 20:00 看过没有蛋，最多再等 2 天 8 小时", "2 天 8 小时"),
+                (nest(fixed, eggs.DUE, "2026-12-30 01:00"), "固定蛋点：空了满 70 小时，应该又有蛋了", "该有了"),
+                (nest(fixed, eggs.HAS, "2026-12-29 20:00", "头顶有东西盖着"), "固定蛋点：有蛋，捡走以后过 70 小时再有，软件去不了（头顶有东西盖着），要自己去捡", "固定"),
+                (nest(fixed, eggs.UNKNOWN), "固定蛋点：还没看过有没有蛋，捡走以后过 70 小时再有", "没看过"),
+                (nest(loose, eggs.HAS, "2026-12-29 20:00"), "会换的蛋巢：有蛋。12 月 31 日凌晨 4 点换一批，还有 18 小时", ""),
+                (nest(loose, eggs.TAKEN, "2026-12-29 20:00", "在禁飞区里"), "会换的蛋巢：这一批捡走了。12 月 31 日凌晨 4 点换一批，还有 18 小时", ""),
+                (nest(loose, eggs.UNKNOWN), "会换的蛋巢：这一批还没看过。12 月 31 日凌晨 4 点换一批，还有 18 小时", "")):
+            self.assertEqual(said, egg_layer.words(one, now))
+            if one.fixed:
+                self.assertEqual(short, self.layer._short(one, now))
+
+    def test_empty_ones_are_small_and_only_up_close(self):
+        self.here[:] = [eggs.Nest(1, "随机蛋巢", 50., 20., 0., eggs.TAKEN, at("2026-12-29 20:00")), eggs.Nest(2, "固定蛋点", 100., 20., 0., eggs.TAKEN, at("2026-12-29 20:00"))]
+        self.assertEqual([], self.layer.nests(), "空着的不算有蛋")
+        for zoom, spots in ((1., [1, 2]), (.1, [2])):
+            self.canvas.zoom = zoom
+            self.assertEqual(spots, [nest.id for x in (50, 100) if (nest := self.layer.at(QPointF(x, 20))) is not None], zoom)
+            self.painted()
+        self.assertIsNone(self.layer.at(QPointF(75, 20)))
+        self.layer.on = False
+        self.assertIsNone(self.layer.at(QPointF(100, 20)))
+
+    def test_asked_again_when_a_fixed_one_is_due(self):
+        eggs.FILE.write_text(json.dumps({"xysg": {"2": [eggs.TAKEN, at("2026-12-27 12:00").isoformat()]}}), encoding="utf-8")
+        for now, asked in (("2026-12-30 09:58", 1), ("2026-12-30 09:59", 1), ("2026-12-30 10:00", 2), ("2026-12-30 12:00", 2), ("2026-12-31 04:00", 3)):
+            with patch.object(eggs, "now", lambda: at(now)):
+                self.layer.nests()
+                self.assertEqual(asked, self.todo.call_count, now)
 
     def go(self, *, agreed, answer=True, refused="", regions=None):
         """点一下「去捡蛋」。返回 (问了什么, 说了什么, 开始了没有)。"""

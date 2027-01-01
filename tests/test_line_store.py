@@ -1,4 +1,5 @@
 """存下来的线和画到一半的草稿（src/kibo/line_store.py）。假地图、临时目录，不碰主人存的东西。"""
+import os
 import copy
 import json
 import math
@@ -9,7 +10,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from src.kibo import line_route, line_store as store
+from src.kibo import line_route, line_store as store, swept
 from src.kibo.line_store import Line
 from src.kibo.mesh_sketch import Drafts
 from src.kibo.route import Route
@@ -114,7 +115,7 @@ class SavedTests(StoreCase):
         """框一片排出来的走法，偶尔同一格连着停两次。"""
         w = named(targets=((300, 300),))
         twice = [P(300, 300), P(300, 300), P(500, 300), P(500, 300)]
-        rows = line_route._blocks(w, twice, line_route.Options(), line_route._Spots(w, w.targets, line_route.Options().rule))
+        rows = line_route._blocks(w, twice, line_route.Options(), line_route._Spots(w, w.targets, swept.rule_now()))
         flat = [p for row in rows for p in row[1]]
         self.assertGreater(min(map(math.dist, flat, flat[1:])), .01)
 
@@ -160,7 +161,9 @@ class SavedTests(StoreCase):
     def test_a_file_changed_outside_is_read_again(self):
         path = store.path_of(self.folder, store.save(self.folder, drawn(), "线"))
         self.assertEqual(["线"], self.names())
+        same = path.stat()
         path.write_text("坏了", encoding="utf-8")
+        os.utime(path, ns=(same.st_atime_ns, same.st_mtime_ns))          # 紧接着改的，两回时间会一样
         self.assertEqual(([], 1), store.lines(self.folder, "xysg"))
 
 

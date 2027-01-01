@@ -311,6 +311,18 @@ class RestoreOneTests(unittest.TestCase):
         self.store.restore(self.one["id"])
         self.assertEqual(self.one["id"], self.store.observe("xysg", 101, 40, False, now=1800000000)["id"])
 
+    def test_a_question_mark_he_dismissed_does_not_hide_the_real_one(self):
+        """问号的位置是猜的，差二三十米。他走过去没看到，点了「看错了」；真的那只在旁边，近处看准了照样要记。看准过的那种照旧不再记。"""
+        ray = (900., 1000., 1.5707963)
+        maybe = self.store.observe("xysg", 1100, 1000, True, now=1800000000, ray=ray)
+        self.assertTrue(self.store.delete(maybe["id"]))
+        self.assertIsNone(self.store.observe("xysg", 1100, 1000, True, now=1800000001, ray=ray), "远远看到个方向的，照旧不记")
+        self.assertIsNotNone(self.store.observe("xysg", 1080, 1010, False, now=1800000002))
+        self.store.delete(self.one["id"])
+        self.assertIsNone(self.store.observe("xysg", 110, 40, False, now=1800000003))
+        self.store.data["deleted"].append({"region": "xysg", "x": 2000, "y": 40})           # 旧版只存坐标，不知道准不准
+        self.assertIsNone(self.store.observe("xysg", 2010, 40, False, now=1800000004))
+
     def test_unknown_or_twice_changes_nothing(self):
         self.store.delete(self.one["id"])
         self.store.restore(self.one["id"])
@@ -567,7 +579,8 @@ class GlimpseTests(unittest.TestCase):
         self.assertFalse(is_sure(self.store.marks()[1]), "去了没有，说不定就是看错的")
         self.store.say(off_point["id"], "caught")
         self.assertTrue(is_sure(self.store.marks()[1]))
-        self.assertFalse(is_sure({"precise_hits": 0, "hits": 3, "mine": {"how": "caught"}}), "只看到过方向的，不知道在哪")
+        self.assertTrue(is_sure({"precise_hits": 0, "hits": 3, "mine": {"how": "caught"}}), "没看清、可是他抓到了的也算数（2026-12-30）；对上的刷新点靠不住，写的时候不带")
+        self.assertFalse(is_sure({"precise_hits": 0, "hits": 3, "mine": {"how": "away"}}))
 
 
 class LikelyTests(unittest.TestCase):
@@ -890,6 +903,25 @@ class FusionTests(unittest.TestCase):
         self.assertAlmostEqual(x,0)
         self.assertAlmostEqual(-y*scale,math.sqrt(90**2-18**2))
         self.assertGreater(estimate(fix,(*mini[:2],False),0,(.5,94))[-1],8)
+
+    def test_the_book_does_not_grow_all_night(self):
+        """远处一直有一只的时候，只有方向的废标记越记越多：十分钟没再看到的只留最近两百条。看准过的、画着问号的、他点过的、去抓过的、刚看到的，一条都不动。"""
+        with TemporaryDirectory() as folder:
+            clock = [1_800_000_000.]
+            store = KiboMarks(Path(folder) / "marks.json", lambda: clock[0])
+            row = lambda id, ago=3600., **more: dict(dict(id=id, region="fls", x=100., y=100., edge=True, source="小地图边缘方向", radius=55, hits=3, precise_hits=0, first=clock[0] - ago, last=clock[0] - ago), **more)
+            keep = [row("看准过", precise_hits=3, edge=False), row("问号", onscreen=3), row("他点过", mine={"how": "away", "at": 1.}), row("去抓过", catch={"how": "left", "at": 1.}), row("刚看到", ago=10.)]
+            store.data["marks"] = [*keep, *(row(f"废{n}", ago=3600. + n) for n in range(900))]
+            store.saved["废899"] = 1.
+            store.save()
+            left = {mark["id"] for mark in store.data["marks"]}
+            self.assertLessEqual({mark["id"] for mark in keep}, left)
+            self.assertEqual(200, len([id for id in left if id not in ("看准过", "问号", "他点过", "去抓过")]))
+            self.assertTrue("废0" in left and "废899" not in left and "废899" not in store.saved)
+            self.assertEqual(len(left), len(json.loads((Path(folder) / "marks.json").read_text(encoding="utf8"))["marks"]))
+            store.data["marks"] = [row(f"新{n}", ago=30.) for n in range(300)]
+            store.save()
+            self.assertEqual(300, len(store.data["marks"]), "十分钟以内看到过的，再多也先留着")
 
     def test_narrow_one_on_bright_background(self):
         import numpy as np

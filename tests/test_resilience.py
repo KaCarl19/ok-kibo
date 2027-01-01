@@ -197,12 +197,114 @@ class ResilienceTests(unittest.TestCase):
 
     def test_escape_requires_new_map_title_each_time(self):
         self.task.next_frame = Mock(return_value=np.zeros((100, 200, 3)))
-        self.task.ocr = Mock(side_effect=[[SimpleNamespace(name="冒险地图")], []])
+        self.task.ocr = Mock(side_effect=[[SimpleNamespace(name="冒险地图")], []] + [[]] * 9)
         self.task._require_front = Mock()
         self.task.send_key = Mock()
         self.task.sleep = Mock()
         self.task._close_map_ui()
         self.task.send_key.assert_called_once_with("esc")
+
+    def test_the_level_panel_in_the_way_is_closed_too(self):
+        """点传送点压到了左上角的等级按钮：面板盖着地图，标题认不出来。先关面板，再关地图；别的认不出的页面一下都不按。"""
+        shown = ["level", "map", "world"]
+        words = {"level": {(.3, .45): ["敌人等级", "Lv.1 - Lv.50", "野生奇波平均资质", "当前地图等级"]}, "map": {(0, 0): ["冒险地图"]}, "world": {}, "shop": {(.3, .45): ["商城"]}}
+        self.task.next_frame = Mock(return_value=np.zeros((100, 200, 3)))
+        self.task.ocr = lambda x, y, *_a, **_k: [SimpleNamespace(name=one) for one in words[shown[0]].get((x, y), ())]
+        self.task._require_front = Mock()
+        self.task.send_key = Mock(side_effect=lambda key: shown.pop(0))
+        self.task.sleep = Mock()
+        self.task._close_map_ui()
+        self.assertEqual((["world"], 2), (shown, self.task.send_key.call_count))
+        shown[:] = ["shop"]
+        self.task._close_map_ui()
+        self.assertEqual(2, self.task.send_key.call_count)
+
+    def test_never_flies_straight_from_another_map(self):
+        """大地图写着人在别的图，定位却说在这张：是认错了，传不过去也不能照它直飞。"""
+        from src.tasks.KiboRouteTask import ELSEWHERE
+        self.task.next_frame = Mock(return_value=np.full((100, 200, 3), 90, dtype=np.uint8))
+        self.task.ocr = Mock(return_value=[])
+        for shown, flies in ((ELSEWHERE, False), ("fls", False), (None, True), ("模拟", True)):
+            def fail(*_, shown=shown, **__):
+                self.task._shown_region = shown
+                raise RuntimeError("配准失败")
+            self.task._transfer_failures, self.task._teleport_to_start = 0, Mock(side_effect=fail)
+            with self.subTest(shown):
+                if flies:
+                    self.assertIsNone(self.task._segment_start(self.route, SimWorld().state))
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "没有目标区域定位"):
+                        self.task._segment_start(self.route, SimWorld().state)
+        self.task._transfer_failures, self.task._teleport_to_start = 0, Mock(side_effect=RuntimeError("未确认地图标题"))
+        self.task._shown_region = ELSEWHERE                     # 上一段留下的不算
+        self.assertIsNone(self.task._segment_start(self.route, SimWorld().state))
+
+    def close(self, page, slow=.1, lost=0, dim=0.):
+        """page 开着，叫它关。slow：头一下 Esc 过几秒才见效；lost：前几下被游戏吞掉；dim：主菜单出来以后，字晚几秒才有。返回 (最后停在哪, 每一下是第几秒按的, 一共几秒)。"""
+        now, on, due, keys, came = [0.], [page], [], [], [0.]
+        panel = np.zeros((100, 200, 3), np.uint8)
+        panel[:, 150:], panel[91:95, 156:192] = 235, 50
+        words = {"map": {(0, 0): ["冒险地图"]}, "atlas": {(0, 0): ["世界地图"]}, "panel": {(0, 0): ["冒险地图"]}, "level": {(.3, .45): ["敌人等级", "野生奇波平均资质"]},
+                 "menu": {(0, .88): ["帮助·", "·心得", "·家园中枢・", "·背包·", "·成就·"]}}
+
+        def look():
+            while due and due[0] <= now[0]:
+                came[0] = due.pop(0)
+                on[0] = {"panel": "map", "level": "map", "atlas": "map", "map": "world", "world": "menu", "menu": "world"}[on[0]]
+            return on[0]
+
+        def press(key):
+            keys.append(round(now[0], 1))
+            if len(keys) > lost:
+                due.append(max([now[0] + (slow if len(keys) == 1 else .1), *due]))
+        self.task.sleep = lambda seconds: now.__setitem__(0, now[0] + seconds)
+        self.task.next_frame = lambda: panel if look() == "panel" else np.zeros_like(panel)
+        self.task.ocr = lambda x, y, *_, **__: [] if look() == "menu" and now[0] < came[0] + dim else [SimpleNamespace(name=name) for name in words.get(look(), {}).get((x, y), ())]
+        self.task._require_front, self.task.send_key = Mock(), press
+        with patch.object(KiboRouteTask, "frame", new_callable=PropertyMock, side_effect=lambda: self.task.next_frame()):
+            self.task._close_map_ui()
+        return look(), keys, now[0]
+
+    def test_a_map_that_closes_slowly_gets_one_press(self):
+        """新版的地图收得慢：还没收完又按一下，正好把主菜单叫出来，后面几次传送都打不开地图。"""
+        on, keys, took = self.close("map")
+        self.assertEqual(("world", 1), (on, len(keys)))
+        self.assertLessEqual(took, 1.3, "收得快的不比以前慢")
+        for slow in (1.5, 2., 3.):
+            with self.subTest(slow):
+                self.assertEqual(("world", [0.]), self.close("map", slow)[:2])
+
+    def test_a_press_that_was_swallowed_is_made_again(self):
+        on, keys, _ = self.close("map", lost=1)
+        self.assertEqual(("world", 2), (on, len(keys)))
+        self.assertGreater(keys[1], 3.5)
+
+    def test_the_menu_it_opened_by_mistake_is_shut(self):
+        """头一下过了四秒多才见效，第二下已经按出去了。"""
+        on, keys, _ = self.close("map", 4.2)
+        self.assertEqual(("world", 3), (on, len(keys)))
+
+    def test_a_menu_whose_words_come_late_is_shut_too(self):
+        """主菜单先出来、底下那排字晚一秒：只看一眼会漏，菜单一直开着，下一次传送打不开地图。"""
+        on, keys, _ = self.close("map", 4.2, dim=1.)
+        self.assertEqual(("world", 3), (on, len(keys)))
+
+    def test_from_the_world_map_it_goes_back_one_page_without_a_long_wait(self):
+        """「世界地图」按 Esc 只退回大地图，两页都算有标题：要看得出已经退了一层，不能当成没反应等满四秒。"""
+        on, keys, took = self.close("atlas")
+        self.assertEqual(("world", 2), (on, len(keys)))
+        self.assertLess(took, 2.5)
+
+    def test_what_lies_on_the_map_goes_first_without_a_long_wait(self):
+        for page in ("panel", "level"):
+            with self.subTest(page):
+                on, keys, took = self.close(page)
+                self.assertEqual(("world", 2), (on, len(keys)))
+                self.assertLess(took, 2.5)
+
+    def test_nothing_is_pressed_when_no_map_is_open(self):
+        for page in ("world", "menu"):
+            self.assertEqual((page, [], 0.), self.close(page))
 
     def test_two_recoveries_keep_both_events_and_stills(self):
         from src.kibo.run_recorder import RunRecorder

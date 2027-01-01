@@ -33,7 +33,7 @@ SCREENS = {
     "paid": look(("商城", .06, .04), ("购买", .8, .9)),
     "pay_now": look(("微信支付", .5, .3), ("扫码", .5, .5)), "login": look(("请输入密码", .5, .5)), "update": look(("需要更新", .5, .4), ("确定", .5, .6)),
     "popup": look(("是否确认整理", .5, .45), *BOX), "dungeon": look(("退出副本", .1, .1)), "offline": look(window=""),
-    "defeated": look(("BATTLEFAILED", .5, .37), ("复活", .5, .70)), "battle": world(*FIGHT), "boss_battle": world(*FIGHT, signs=frozenset(("首领血条",))),
+    "defeated": real("全队倒下"), "battle": world(*FIGHT), "boss_battle": world(*FIGHT, signs=frozenset(("首领血条",))),
     "territory": world(*FLY, ("已进入菜鸡的领地", .5, .14), mounted=True), "title": look(("开始旅程", .5, .82), ("AppVer", .06, .05), ("适龄提示", .05, .94)),
     "other_page": look(("任务", .06, .04)), "blank": look(), "launcher": look(("启动游戏", .5, .9), window="launcher"),
     # 下面这些是 2026-12-22 实机真图上的字，见 test_pages.REAL
@@ -47,7 +47,7 @@ SCREENS = {
 }
 # 没核实过的边，测试里假设它们成立。每一条缺什么截图写在 scenes.py
 ASSUMED = frozenset(("dialogue>world_walk/对话确认", "battle_settle>world_walk/空白处关闭", "reward>world_walk/空白处关闭",
-                     "monthly_card>reward/任意处领取今日订阅", "defeated>loading/复活", "offline>launcher/重开游戏", "battle>world_walk/跑开脱战"))
+                     "monthly_card>reward/任意处领取今日订阅", "offline>launcher/重开游戏", "battle>world_walk/跑开脱战"))
 # 都核实过、或者只用到 Esc 和「取消」的起点，不用负责人放行也走得回去
 PLAIN = ("home", "home_build", "home_hub", "home_manage", "home_building", "home_detail", "home_enter", "home_exit", "menu", "bag", "hero", "team",
          "kibo_house", "kibo_filter", "kibo_release", "map", "map_filter", "world_map", "difficulty", "difficulty_other", "world_walk",
@@ -57,7 +57,7 @@ MOVES = {("home", "h"): "home_exit", ("home_exit", "确认"): ("loading", 3., "w
          ("menu", "esc"): "world_walk", ("bag", "esc"): "world_walk", ("hero", "esc"): "world_walk", ("team", "esc"): "world_walk",
          ("kibo_house", "esc"): "world_walk", ("other_page", "esc"): "menu", ("battle_settle", "空白处关闭"): "world_walk",
          ("reward", "空白处关闭"): "world_walk", ("monthly_card", "任意处领取今日订阅"): "reward", ("world_walk", "t"): "world_ride",
-         ("defeated", "复活"): ("loading", 3., "world_walk"), ("teleport", "esc"): "map", ("teleport", "传送"): ("loading", 5., "world_walk"),
+         ("defeated", "复苏"): ("blank", 3., "world_walk"), ("teleport", "esc"): "map", ("teleport", "传送"): ("loading", 5., "world_walk"),
          ("boss_battle", "retreat"): "world_walk", ("battle", "retreat"): "world_walk", ("offline", "restart"): ("loading", 5., "world_walk"),
          ("paid", "esc"): "world_walk", ("home_enter", "取消"): "world_walk", ("world_map", "esc"): "map", ("map_filter", "esc"): "map",
          ("difficulty", "esc"): "map",
@@ -275,7 +275,7 @@ class DefaultCautionTests(unittest.TestCase):
         self.assertEqual(game.keys, [], "没点过的不点")
 
     def test_unverified_steps_are_not_taken(self):
-        for start in ("dialogue", "reward", "defeated", "offline"):
+        for start in ("dialogue", "reward", "offline"):
             with self.subTest(start=start):
                 game = Game(start)
                 result = game.nav(trust=()).ensure("world_ride")
@@ -512,7 +512,7 @@ class RetryTests(unittest.TestCase):
 
     def test_buttons_that_may_only_be_pressed_once(self):
         # SPEC 4.6：「开始旅程」只点一次；每层奖励最多关一次
-        for start, word in (("title", "开始旅程"), ("reward", "空白处关闭"), ("defeated", "复活")):
+        for start, word in (("title", "开始旅程"), ("reward", "空白处关闭")):
             with self.subTest(start=start):
                 game = Game(start, {(start, word): None})
                 self.assertFalse(game.nav().ensure("world_ride").ok)
@@ -737,7 +737,7 @@ class LeftToTheUserTests(unittest.TestCase):
                 if start == "team":
                     continue
                 # 哪一步都没反应：每一种停下的理由都要说到
-                deaf = ("esc", "g", "空白区域关闭", "h", "t", "l", "确认", "取消", "复活", "空白处关闭", "任意处领取今日订阅", "启动游戏", "开始旅程", "retreat", "restart", "dismount", "×", "f")
+                deaf = ("esc", "g", "空白区域关闭", "h", "t", "l", "确认", "取消", "复苏", "空白处关闭", "任意处领取今日订阅", "启动游戏", "开始旅程", "retreat", "restart", "dismount", "×", "f")
                 game = Game(start, {("world_walk", "l"): None, **{(start, key): None for key in deaf}})
                 result = game.nav(trust=trust).ensure("team")
                 said.append(result.message)
@@ -1000,13 +1000,13 @@ class InterruptTests(unittest.TestCase):
     def test_fallen(self):
         game, outcome = self.check("defeated", "倒下", n.RESUME)
         self.assertTrue(outcome.replan, "位置变了，要重新规划")
-        self.assertEqual(game.keys, ["复活", "t"])
+        self.assertEqual(game.keys, ["复苏", "t"])
         game = Game("defeated")
         nav = game.nav()
         nav.interrupted(self.work())
         game.scene = "defeated"
         outcome = nav.interrupted(self.work())
-        self.assertEqual((outcome.verdict, game.keys.count("复活")), (n.STOP, 1))
+        self.assertEqual((outcome.verdict, game.keys.count("复苏")), (n.STOP, 1))
         self.assertIn("2 次", outcome.message)
         # 中间有进展就不算连着倒下
         game = Game("defeated")

@@ -155,9 +155,7 @@ class SoftTests(unittest.TestCase):
         self.assertEqual({}, rows(td.JOBS, base=old), "跑整张图不看坐骑格")
 
     def test_which_route(self):
-        self.assertEqual(td.ASK, rows(**{SOURCE: AUTO})["s.route"].act)
-        self.assertEqual({SOURCE: FULL}, rows(**{SOURCE: AUTO})["s.route"].put)
-        self.assertEqual(("让软件规划", "默认路线"), rows(**{SOURCE: AUTO})["s.route"][2:4])
+        self.assertNotIn("s.route", rows(**{SOURCE: AUTO}), "12-30 实机整趟飞完过")
         for source in (MINE, MY_REPLAY, "自主网格", "单入口冒烟"):
             self.assertEqual(td.WARN, rows(**{SOURCE: source, FILE: "a.json"})["s.route"].act, source)
         self.assertEqual({}, rows(**{SOURCE: MINE, FILE: " "}), "没选文件的，任务会当成默认路线")
@@ -289,10 +287,16 @@ class CompareTests(unittest.TestCase):
         with self.assertRaises(TypeError):
             td.compare({})
 
+    def test_borrowed_while_it_flies(self):
+        """「让软件规划」跑的时候借的是整图：任务自己核对的、写进记录的，还是他选的那一种。"""
+        self.assertEqual(AUTO, soft(**{SOURCE: FULL, "只飞今天没看过的": True})["s.route"])
+        self.assertEqual(FULL, soft(**{SOURCE: FULL, "只飞今天没看过的": False})["s.route"])
+
     def test_the_worst_comes_first(self):
-        seen = {**soft(**{SOURCE: AUTO, RADIUS: 5, "切人键": "1"}), **td.pc({"child": False, "frame": (1920, 1200), "screen": (1920, 1200)})}
+        seen = {**soft(kind="固定", **{FOLLOW: False, RADIUS: 5, "切人键": "1"}), **td.pc({"child": False, "frame": (1920, 1200), "screen": (1920, 1200)})}
         acts = [row.act for row in td.compare(seen, RUN)]
-        self.assertEqual([td.STOP, td.STOP, td.ASK, td.WARN], acts)
+        self.assertEqual({td.STOP, td.ASK, td.WARN}, set(acts))
+        self.assertEqual(sorted(acts, key=[td.STOP, td.ASK, td.WARN].index), acts)
 
     def test_was_it_ever_run_like_this(self):
         self.assertTrue(td.ran("p.where", td.BACK))

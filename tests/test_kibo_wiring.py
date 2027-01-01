@@ -1,9 +1,13 @@
 """跑图任务怎么记特殊奇波：带上对好的刷新点；跑完用飞过的轨迹核对只在小地图边上闪过的。还有扫过的地方怎么记。"""
+import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+import numpy as np
+
 from src.kibo import swept
+from src.kibo.run_recorder import RunRecorder
 from src.tasks.KiboRouteTask import KiboRouteTask
 
 SNAP = {"id": 7, "x": 101., "y": 99., "sure": .97}
@@ -17,6 +21,21 @@ class RecordTests(unittest.TestCase):
         with patch("src.kibo.kibo_marks.KiboMarks.shared", return_value=store):
             KiboRouteTask._check_kibo(task, state, SimpleNamespace(name="路线甲"))
         return task.book.add
+
+    def test_pictures_around_a_special_one_are_marked_to_stay(self):
+        """挂一夜会抽稀旧画面：看到特殊奇波前后那几秒的要留着，不能只当一句普通的话。"""
+        with tempfile.TemporaryDirectory() as root, patch("shutil.disk_usage", return_value=SimpleNamespace(free=10 << 30)):
+            recorder = RunRecorder(root)
+            self.addCleanup(recorder.close)
+            recorder.tick(None, np.zeros((36, 64, 3), np.uint8))
+            picture = next(iter(recorder._storage.saved.values()))
+            picture.marked = False                              # 开头三张本来就留
+            task = SimpleNamespace(book=Mock(), frame=None, log_info=lambda text, **_: recorder.event(text), config={}, _recorder=recorder)
+            mark = dict(id="a", region="xysg", x=100., y=100., precise_hits=3, last=49., radius=4.)
+            with patch("src.kibo.kibo_marks.KiboMarks.shared", return_value=Mock(clock=lambda: 50., marks=lambda region: [mark])):
+                KiboRouteTask._check_kibo(task, SimpleNamespace(region="xysg", located=True, m_per_px=.25, x=100., y=100., special_kibo=None), SimpleNamespace(name="路线甲"))
+            self.assertTrue(picture.marked)
+            recorder.close()
 
     def test_official_spawn_point_goes_into_the_record(self):
         mark = dict(id="a", region="xysg", x=100., y=100., precise_hits=3, last=49., radius=4., source="小地图", edge=False)

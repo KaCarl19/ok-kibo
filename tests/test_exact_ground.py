@@ -61,6 +61,35 @@ def px(x, z):
 
 
 class GridTest(unittest.TestCase):
+    def test_one_point_matches_a_batch_at_every_cell_edge(self):
+        values = np.array([[game_data.NODATA, -32767, 0], [1, 32767, -173]], np.int16)
+        values.setflags(write=False)
+        for cell in (.1, 1., 2.5):
+            grid = Grid(-1.25, .7, cell, values)
+
+            def edges(start, count):
+                return [v for edge in start + cell * np.arange(count + 1)
+                        for v in (np.nextafter(edge, -np.inf), edge, np.nextafter(edge, np.inf))]
+
+            xs, zs = np.meshgrid(edges(grid.x0, 3), edges(grid.z0, 2))
+            batch = grid.sample(xs, zs)
+            for x, z, height in zip(xs.flat, zs.flat, batch.flat):
+                self.assertEqual(None if np.isnan(height) else float(height), grid.at(x, z), (x, z, cell))
+            with np.errstate(invalid="ignore"):
+                for bad in (np.nan, np.inf, -np.inf, None):
+                    self.assertIsNone(grid.at(bad, .7))
+                    self.assertIsNone(grid.at(-1.25, bad))
+
+    def test_reading_a_single_height_and_water_does_not_build_arrays(self):
+        from src.kibo.exact_ground import LAND_TAG, WATER_TAG
+
+        ground = make(height=lambda x, z: 70. if x < 0 else 100., water=90.)
+        with patch.object(Grid, "_index", side_effect=AssertionError("单点不用建数组")):
+            self.assertEqual(90., ground.surface(*px(-1., 0.)))
+            self.assertEqual(((90., WATER_TAG),), ground.tagged(*px(-1., 0.)))
+            self.assertEqual(((100., LAND_TAG),), ground.tagged(*px(.5, 0.)))
+            self.assertEqual((), ground.tagged(*px(220., 0.)))
+
     def test_pixels_and_world_agree_with_the_route_maps(self):
         data = region()
         for x, z in ((0, 0), (-150.5, 33.25), (199, -199)):

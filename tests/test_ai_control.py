@@ -79,6 +79,7 @@ class FakeTask(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.directory = Path(self.temp.name)
+        self.enterContext(patch("src.kibo.channel.work.SHOTS", self.directory / "shots"))          # 手一拿起来就先清掉上一次的图：别清掉用户那里的
         self.task = t = Task()
         t.hwnd = Mock(hwnd=0)
         t.hwnd.is_foreground.return_value = True
@@ -1579,6 +1580,22 @@ class QuickHandTest(QuickBench):
             self.assertIn("购买", port.stopped())
         with patch.object(self.Quick, "DOUBT", 5.):
             self.quick(run)
+
+    def test_the_flying_letters_after_a_catch(self):
+        """抓到以后飞过去的花体字「STARLINK」会认成孤零零一个「￥」：放完就没了，不算付费画面（12-31 实机，抓到了却停手说没看清）。
+        一直在的、后面有数字的，照样停；看着的时候一下都不按。"""
+        for words, lasts, stops in (("￥", .4, False), ("￥", 9., True), ("￥6", .4, True)):
+            def run(port):
+                self.task.ocr.return_value = [box(words)]
+                self.until(lambda: port.wary or port.stopped())
+                self.assertFalse(port.down("attack"))
+                time.sleep(lasts if lasts < 1. else 0.)
+                if lasts < 1.:
+                    self.task.ocr.return_value = [box("编队")]
+                time.sleep(1.1)
+                self.assertEqual(stops, bool(port.stopped()))
+            with self.subTest(words=words, lasts=lasts), patch.object(self.Quick, "DOUBT", .05), patch.object(self.Quick, "FAINT", .9), patch.object(self.task, "_known", lambda *_: False, create=True):
+                self.quick(run, tilt=True)
 
     def test_not_a_single_word_is_not_safe_either(self):
         """战斗画面上一直有字。一个都认不出来，是认字坏了，不是没有付费画面。"""

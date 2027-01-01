@@ -127,6 +127,19 @@ class LocaleTests(unittest.TestCase):
             locale.observe(abroad, [name])
         self.assertEqual("zh-TW", abroad._game_lang, "外服的字一直在两成以上，不改")
 
+    def test_a_sure_file_keeps_what_the_screen_said(self):
+        """打久了，国服写法的字越攒越多，外服的字掉到两成以下。文件确凿说是繁中服、画面也认成过繁中服的，不再改；文件不确凿、没有文件的，照旧改回国服。"""
+        from src.kibo.servers import Proof
+        home = ["编队", "骑乘", "开启骑乘轮盘 长按", "星结奇波", "动作表情", "唤回奇波", "任务", "设置", "图鉴", "传送点", "奇波小屋", "家园中枢", "战斗信息", "装备强化", "点击空白处关闭"]
+        for proof, after in ((Proof("zh-TW", "", True), "zh-TW"), (Proof("zh-TW", "", False), "zh-CN"), (None, "zh-CN"), (Proof("ja", "", True), "zh-CN"), (Proof("zh-CN", "", True), "zh-CN")):
+            task = SimpleNamespace(_server_proof=proof)
+            with self.subTest(proof=proof), patch("src.kibo.game_version.chosen", return_value=""):
+                locale.observe(task, ["淚之龍", "夢裡花開", "無憂"])
+                self.assertEqual("zh-TW", task._screen_lang)
+                for name in home:
+                    locale.observe(task, [name])
+                self.assertEqual(after, task._screen_lang)
+
     def test_traditional_menu_flips(self):
         task = SimpleNamespace()
         locale.observe(task, "幫助 心得 家園中樞 離開家園 背包 星臨圖志 星源之庭 成就".split())

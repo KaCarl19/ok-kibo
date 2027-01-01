@@ -303,6 +303,25 @@ class HoldWatchTest(unittest.TestCase):
             self.assertFalse(hold.blocked)
             self.assertEqual(0., hold.metres)
 
+    def test_a_blind_descent_is_not_a_press_without_effect(self):
+        """按下时读数还是 0，中间一秒多全读不出来，落地后又是 0：头尾两段接在一起数，就成了「这一按人没动」，降下来的十来米一米都没算。"""
+        rates = FlightRates()
+        rates.kind, rates.level = HANG, 9.8
+        watch = HoldWatch(rates, -1, False)
+        ended = next(.1 * k for k in range(1, 40) if watch.sample(0 if k < 4 or k > 16 else None, .1 * k, None, True))
+        hold = watch.finish(ended)
+        self.assertEqual((True, False), (hold.blocked, hold.idle))
+        self.assertLess(hold.metres, -8.)
+
+    def test_a_blind_gap_with_a_still_picture_is_a_press_without_effect(self):
+        """卡住的那一按：中间半秒读不出数，可是画面从头到尾没动过。以前判成「降了 12 米、到底了」，高度就一直错着。"""
+        rates = FlightRates()
+        rates.kind, rates.level = HANG, 9.8
+        watch = HoldWatch(rates, -1, False)
+        ended = next(.1 * k for k in range(1, 40) if watch.sample(None if 3 < k < 10 else 0, .1 * k, .1 * k, False))
+        hold = watch.finish(ended)
+        self.assertEqual((True, 0.), (hold.idle, hold.metres))
+
     def test_slow_takeoff_still_counts(self):
         """实飞 1712 秒：起飞头半秒读数是 0，之后才涨上去。最慢的一次用了 0.66 秒。"""
         watch = HoldWatch(FlightRates(), 1, False)

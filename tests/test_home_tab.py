@@ -5,6 +5,8 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from tests import _floating_env as env
+
 from PySide6.QtWidgets import QApplication
 
 
@@ -102,6 +104,187 @@ class HomeTabTest(unittest.TestCase):
         with patch("src.ui.actions.stop_all") as stop:         # 走统一的停止，界面才知道是人停的
             page._toggle()
         stop.assert_called_once_with()
+
+    def _flying(self, progress="新芽山谷 第 2/5 段 · 点 3/51"):
+        from src.ui import HomeTab as home
+        self.now, self.route = 100., make_task(**{home.RISK: True, home.SOURCE: home.FULL_MAP})
+        self.route.enabled, self.route.info = True, {"进度": progress}
+        self.game = self.enterContext(patch.object(home.actions, "game_open", return_value=True))
+        self.enterContext(patch.object(home.time, "monotonic", lambda: self.now))
+        self.enterContext(patch.object(home.actions, "_now", lambda: self.now))
+        self.pause = self.enterContext(patch.object(home.actions, "pause_run", side_effect=lambda: setattr(self.route, "paused", True)))
+        self.hold = self.enterContext(patch.object(home.actions, "on_hold", side_effect=lambda: self.route.enabled and self.route.paused))
+        self.resume = self.enterContext(patch.object(home.actions, "resume_run", return_value=""))
+        self.stop = self.enterContext(patch.object(home.actions, "stop_all"))
+        page, _ = self.page(self.route)
+        self.now += 2
+        return page
+
+    def test_stopping_before_it_is_done_asks_once(self) -> None:
+        """主人改成先暂停再问。不能再等 15 秒当他同意继续，第二下哪怕连点也停。"""
+        page = self._flying()
+        env.push(page.go)
+        self.pause.assert_called_once_with()
+        self.hold.assert_called()
+        self.stop.assert_not_called()
+        self.assertIn("已暂停", page.headline.text())
+        self.assertEqual(("接着跑", "就停在这里"), (page.resume.text(), page.go.text()))
+        self.assertFalse(page.resume.isHidden())
+        self.assertIn("路线还没飞完", page.detail.text())
+        self.assertIn("3 分钟", page.detail.text())
+        self.assertIn("4 段", page.detail.text(), "第 2/5 段还没跑到头，连现在这段在内还剩四段")
+        env.push(page.go)
+        self.stop.assert_called_once_with()
+        self.assertTrue(page.resume.isHidden())
+        self.assertFalse(page.stop_timer.isActive())
+        self.resume.assert_not_called()
+
+    def test_hidden_confirmation_still_ends_at_three_minutes(self):
+        page = self._flying("回头看 没看清的特殊奇波")
+        page.show()
+        env.push(page.go)
+        self.assertIn("没看清的特殊奇波", page.detail.text())
+        self.assertNotIn("看完就跑完了", page.detail.text(), "后面多半还要补漏")
+        self.assertTrue(page.stop_timer.isActive())
+        self.assertEqual(180000, page.stop_timer.interval())
+        self.now += 16
+        page.refresh()
+        page.hide()
+        self.assertTrue(page.stop_timer.isActive())
+        self.now += 163
+        page.show()
+        page.hide()
+        self.addCleanup(page.close)
+        self.stop.assert_not_called()
+        self.now += 1
+        page.stop_timer.timeout.emit()
+        self.stop.assert_called_once_with()
+        self.resume.assert_not_called()
+        self.assertFalse(page.stop_timer.isActive())
+        page.refresh()
+        self.assertTrue(page.resume.isHidden())
+        self.stop.assert_called_once_with()
+
+    def test_resume_only_on_explicit_click_while_still_paused(self):
+        page = self._flying()
+        env.push(page.go)
+        self.now += 10
+        page.refresh()
+        self.resume.assert_not_called()
+        env.push(page.resume)
+        self.resume.assert_called_once_with()
+        self.stop.assert_not_called()
+        self.assertFalse(page.stop_timer.isActive())
+        self.assertTrue(page.resume.isHidden())
+
+    def test_stale_confirmation_never_restarts_or_stops_another_run(self):
+        page = self._flying()
+        env.push(page.go)
+        self.route.paused = False
+        env.push(page.resume)
+        self.now += 180
+        page.stop_timer.timeout.emit()
+        self.resume.assert_not_called()
+        self.stop.assert_not_called()
+        self.assertTrue(page.resume.isHidden())
+
+    def test_resume_at_timeout_means_stop(self):
+        page = self._flying()
+        env.push(page.go)
+        self.now += 180
+        env.push(page.resume)
+        self.stop.assert_called_once_with()
+        self.resume.assert_not_called()
+
+    def test_later_manual_pause_does_not_inherit_the_timer(self):
+        page = self._flying()
+        self.route._paused_at = self.now
+        env.push(page.go)
+        self.now += 180
+        self.route._paused_at = self.now - 1            # 离开首页时已经接着跑过一次，又按了普通暂停键
+        page.stop_timer.timeout.emit()
+        self.stop.assert_not_called()
+        self.assertFalse(page.stop_timer.isActive())
+
+    def test_explicit_stop_cancels_a_resume_from_elsewhere(self):
+        page = self._flying()
+        env.push(page.go)
+        self.route.paused = False                      # 按键刚刚继续，画面还没来得及变
+        env.push(page.go)
+        self.stop.assert_called_once_with()
+        self.resume.assert_not_called()
+
+    def test_resume_refuses_withdrawn_consent_and_lost_game(self):
+        from src.ui import HomeTab as home
+        page = self._flying()
+        for why in ("risk", "out", "lost"):
+            with self.subTest(why=why):
+                self.stop.reset_mock()
+                self.route.paused, self.route.config[home.RISK] = False, True
+                self.route.info["跑图状态"] = ""
+                page.refresh()
+                self.now += 2
+                env.push(page.go)
+                self.route.config[home.RISK] = why != "risk"
+                if why == "lost":
+                    self.route.info["跑图状态"] = "后台桌面断了，停在原地等它接上"
+                with patch.object(home.kicked, "held", return_value=True if why == "out" else None):
+                    env.push(page.resume)
+                self.resume.assert_not_called()
+                self.stop.assert_called_once_with()
+
+    def test_counts_only_marks_this_trip_has_not_revisited(self):
+        from src.kibo.map_service import MapService
+        page = self._flying("回头看 没看清的特殊奇波")
+        self.route._run_summary = SimpleNamespace(maps={"xysg": object()}, looked={"old": False})
+        marks = [{"region": "xysg", "id": key} for key in ("old", "one", "two")] + [{"region": "fls", "id": "other"}]
+        with patch.object(MapService, "running", return_value=SimpleNamespace(kibo_marks=SimpleNamespace(likely=lambda: marks))):
+            env.push(page.go)
+        self.assertIn("2 只特殊奇波没看清", page.detail.text())
+        env.push(page.go)
+
+    def test_wait_until_still_and_never_resume_a_lost_game(self):
+        page = self._flying()
+        self.route._fronting = False
+        env.push(page.go)
+        self.assertTrue(self.route.paused)
+        self.assertTrue(page.resume.isHidden())
+        self.assertNotIn("已暂停", page.headline.text())
+        self.route._fronting = True
+        page.refresh()
+        self.assertFalse(page.resume.isHidden())
+        self.game.return_value = False
+        env.push(page.resume)
+        self.resume.assert_not_called()
+        self.stop.assert_called_once_with()
+
+    def test_pause_refused_or_failed_stops_instead(self):
+        page = self._flying()
+        for failure in (None, RuntimeError("不能暂停")):
+            with self.subTest(failure=failure):
+                self.pause.side_effect = failure
+                self.stop.reset_mock()
+                self.now += 2
+                env.push(page.go)
+                self.stop.assert_called_once_with()
+                self.assertTrue(page.resume.isHidden())
+                self.assertFalse(page.stop_timer.isActive())
+                self.resume.assert_not_called()
+
+    def test_other_stops_still_do_not_ask(self):
+        page = self._flying()
+        for more in (dict(进度="新芽山谷 第 1/3 段 · 点 3/51", 跑图状态="游戏掉线，正在重开游戏"),
+                     dict(进度="新芽山谷 第 1/3 段 · 点 3/51", 跑图状态="后台桌面断了，停在原地等它接上"),
+                     dict(进度="新芽山谷 第 1/19 个蛋"), dict(进度="回头看 漏看的地方"), dict(进度=""), dict(进度="新芽山谷 第 1/3 段", 已暂停=True)):
+            with self.subTest(more=more):
+                self.stop.reset_mock()
+                self.route.paused, self.route.info = bool(more.get("已暂停")), more
+                page.refresh()
+                self.now += 2
+                env.push(page.go)
+                self.stop.assert_called_once_with()
+                self.pause.assert_not_called()
+                self.resume.assert_not_called()
 
     def test_click_meant_for_start_never_stops(self) -> None:
         """2026-12-22 真出过：软件启动时卡了五秒，主人对着「开始跑图」点下去，这时已经自动在排队开始，结果被当成了停止。"""

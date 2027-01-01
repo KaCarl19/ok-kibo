@@ -46,7 +46,7 @@ def states() -> dict:
             "资料在展开": facts(unpacking=True, **today(**SOME)), "首页开始的": running(**today(**SOME)), "在打奇波": running(flown="hunt", **today(**SOME)),
             "在做作业": facts(chore=Chore(1, "看一遍家园", "翻到第 3 页"), **today(**SOME)), "别的程序占着": facts(owner="mcp:1", **today(**SOME)),
             "在盯着": facts(watch=Watching(True, datetime(2026, 12, 22, 14)), **today(**SOME)), "头一次": facts(**(new | today(choice="新芽山谷"))),
-            "打掉": facts(mimic="hit", **today(**SOME)), "只有一张": facts(**today(fls=8, choice="弗利斯城邦")), "一张都没跑过": facts(spent=((BOTH, None, False),), **today(choice=BOTH))}
+            "特殊的就抓": facts(mimic="catch", **today(**SOME)), "旁边有特殊奇波": facts(**today(**(SOME | dict(chests=(tally(0, 20, 8, 3, special=2), 29))))), "只有一张": facts(**today(fls=8, choice="弗利斯城邦")), "一张都没跑过": facts(spent=((BOTH, None, False),), **today(choice=BOTH))}
 
 
 def spoken(widget) -> list:
@@ -61,9 +61,11 @@ class Ready:
     ready = both = True
 
     def setUp(self):
-        from src.kibo import chest_book
+        from src.kibo import catch_skips, chest_book
         self.enterContext(patch.object(chest_book, "READY", self.ready))
-        self.enterContext(patch.object(chest_book, "HIT_OR_CATCH", self.both))
+        self.enterContext(patch.object(chest_book, "CATCH_RARE", self.both))
+        self.enterContext(patch.object(catch_skips, "READY", self.both))
+        self.enterContext(patch("src.kibo.egg_sightings.next_day", return_value="1 月 3 日凌晨 4 点"))
         super().setUp()
 
 
@@ -85,6 +87,18 @@ class Block(Ready, Board):
 
 
 class Says(Block):
+    def test_no_chest_data_is_not_a_completed_round(self):
+        for stock in ((), (("xysg", tally(0, reach=0, daily=0)),)):
+            self.show(facts(stock=stock), want=["chest"])
+            self.assertEqual(("今天暂无宝箱记录", "去捡宝箱", False, ""), self.card("chest"))
+            self.assertNotIn("做完了", self.panel.ticks["chest"].note.text())
+            self.assertIn("没有宝箱位置", self.panel.line.text())
+            self.assertFalse(self.panel.go.isEnabled())
+        # 去过了却没有开到，也算看完，不能都当成缺资料。
+        self.show(facts(stock=(("xysg", tally(0, looked=20)),)), want=["chest"])
+        self.assertEqual(("今天的宝箱捡完了，开了 0 个", "今天捡完了", False, ""), self.card("chest"))
+        self.assertEqual("做完了", self.panel.ticks["chest"].note.text())
+
     def card(self, kind):
         one = self.panel.cards[kind]
         return one.say.text(), one.go.text(), one.go.isEnabled(), one.time.text()
@@ -97,9 +111,9 @@ class Says(Block):
                 (facts(**today(**SOME)), ("今天跑完了新芽山谷，还剩弗利斯城邦", "跑弗利斯城邦", True, "大约 35 分钟"),
                  ("今天开了 8 个，还有 29 处没看，有 1 处没看清", "接着捡宝箱", True, "大约 46 分钟"), ("知道 14 处有蛋：新芽山谷 8，弗利斯城邦 6", "去捡蛋", True, "大约 17 分钟")),
                 (facts(**today(**DONE)), ("今天跑完了", "两张再跑一遍", True, "大约 1 小时 20 分钟"), ("今天的宝箱捡完了，开了 26 个，有 2 处没看清", "再去看看", True, ""),
-                 ("知道有蛋的都捡了，这周捡了 34 个", "去捡蛋", False, "")),
+                 ("知道有蛋的都捡了，这一批捡了 34 个", "去捡蛋", False, "")),
                 (facts(**today(**(DONE | dict(chests=(tally(0, 20, 8), tally(0, 29, 18)))))), ("今天跑完了", "两张再跑一遍", True, "大约 1 小时 20 分钟"),
-                 ("今天的宝箱捡完了，开了 26 个", "今天捡完了", False, ""), ("知道有蛋的都捡了，这周捡了 34 个", "去捡蛋", False, "")),
+                 ("今天的宝箱捡完了，开了 26 个", "今天捡完了", False, ""), ("知道有蛋的都捡了，这一批捡了 34 个", "去捡蛋", False, "")),
                 (facts(**today(xysg=0, fls=8, choice=BOTH)), ("今天跑完了新芽山谷，弗利斯城邦停在第 8 段", "接着跑弗利斯城邦", True, "从第 8 段起，大约 13 分钟"), ("今天还没去，有 49 处要看", "去捡宝箱", True, "大约 1 小时 18 分钟"),
                  ("还不知道哪里有蛋。先跑一趟图，路过时会认出来。", "去捡蛋", False, "")),
                 (facts(**today(xysg=3, fls=8, choice=BOTH)), ("弗利斯城邦停在第 8 段，新芽山谷停在第 3 段", "两张接着跑", True, "大约 48 分钟"), ("今天还没去，有 49 处要看", "去捡宝箱", True, "大约 1 小时 18 分钟"),
@@ -107,15 +121,21 @@ class Says(Block):
                 (facts(**today(choice="新芽山谷")), ("今天还没跑", "跑新芽山谷", True, "大约 45 分钟"), ("今天还没去，有 20 处要看", "去捡宝箱", True, "大约 32 分钟"),
                  ("还不知道哪里有蛋。先跑一趟图，路过时会认出来。", "去捡蛋", False, "")),
                 (facts(**today(xysg=0, choice="新芽山谷")), ("今天跑完了", "再跑一遍新芽山谷", True, "大约 45 分钟"), ("今天还没去，有 20 处要看", "去捡宝箱", True, "大约 32 分钟"),
-                 ("跑图时没看到蛋。蛋巢周三凌晨 4 点换一批。", "去捡蛋", False, ""))):
+                 ("跑图时没看到蛋。蛋巢 1 月 3 日凌晨 4 点换一批。", "去捡蛋", False, ""))):
             self.show(f)
             self.assertEqual((run, chest, egg), tuple(self.card(kind) for kind in ALL))
         self.show(facts(**today(choice=BOTH)))
         self.assertIn("每天飞得到的大约 17 个", self.panel.cards["chest"].what.text(), "两张图合起来说")
-        self.assertEqual(["每天凌晨 4 点换", "每天凌晨 4 点换", "每周三凌晨 4 点换"], [self.panel.cards[kind].when.text() for kind in ALL])
+        self.assertEqual(["每天凌晨 4 点换", "每天凌晨 4 点换", "每 3 天凌晨 4 点换"], [self.panel.cards[kind].when.text() for kind in ALL])
+
+    def test_a_special_kibo_beside_the_chest_is_told_apart(self):
+        """旁边有特殊奇波没去开的，不混在「没看清」里。只剩它们的，「再去看看」照样点得了。"""
+        for odd, special, words in ((3, 2, "，有 1 处没看清，有 2 处旁边有特殊奇波，没去开"), (2, 2, "，有 2 处旁边有特殊奇波，没去开"), (1, 0, "，有 1 处没看清")):
+            self.show(facts(**today(**(DONE | dict(chests=(tally(0, 20, 8, odd, special=special), tally(0, 29, 18, reach=29)))))))
+            self.assertEqual((f"今天的宝箱捡完了，开了 26 个{words}", "再去看看", True, ""), self.card("chest"))
 
     def test_eggs_are_never_daily(self):
-        """蛋每周三才换，写成每天，人会天天白跑。"""
+        """蛋 3 天才换，写成每天，人会天天白跑。"""
         for name, f in states().items():
             self.show(f)
             self.assertFalse([text for text in spoken(self.panel.cards["egg"]) if "每天" in text], name)
@@ -128,9 +148,9 @@ class Says(Block):
         self.show(facts(**today(**SOME)))
         self.assertEqual(("接着做剩下的", True, "还剩：跑弗利斯城邦、捡宝箱（29 处没看）、捡蛋（14 处）。", "大约 1 小时 38 分钟。随时能停，没做完的下次从这里接着做。"), said())
         self.show(facts(**today(**DONE)))
-        self.assertEqual((False, "勾着的都做完了。跑图和捡宝箱凌晨 4 点以后再来。蛋要等到周三凌晨 4 点。", ""), said()[1:])
+        self.assertEqual((False, "勾着的都做完了。跑图和捡宝箱凌晨 4 点以后再来。蛋要等到 1 月 3 日凌晨 4 点。", ""), said()[1:])
         self.show(facts(**today(**DONE)), want=["egg"])
-        self.assertEqual("勾着的都做完了。蛋要等到周三凌晨 4 点。", said()[2])
+        self.assertEqual("勾着的都做完了。蛋要等到 1 月 3 日凌晨 4 点。", said()[2])
         self.show(facts(**today(**SOME)), want=["chest"], map="弗利斯城邦")
         self.assertEqual(("一起做完", "先后：捡宝箱。"), (said()[0], said()[2]))
         self.show(facts(**today(**SOME)), want=[])
@@ -142,8 +162,8 @@ class Says(Block):
             self.show(f, **prefs)
             return self.panel.line.text(), self.panel.ticks["egg"].note.text(), self.panel.go.isEnabled()
         self.assertEqual(("还不知道哪里有蛋。先跑一趟图，路过时会认出来。", "", False), said(facts(**today(choice=BOTH)), want=["egg"]))
-        self.assertEqual(("跑图时没看到蛋。蛋巢周三凌晨 4 点换一批。", "", False), said(facts(**today(xysg=0, fls=0, choice=BOTH)), want=["egg"]))
-        self.assertEqual("跑图时没看到蛋。蛋巢周三凌晨 4 点换一批。", self.panel.cards["egg"].say.text(), "上下说的是同一件事")
+        self.assertEqual(("跑图时没看到蛋。蛋巢 1 月 3 日凌晨 4 点换一批。", "", False), said(facts(**today(xysg=0, fls=0, choice=BOTH)), want=["egg"]))
+        self.assertEqual("跑图时没看到蛋。蛋巢 1 月 3 日凌晨 4 点换一批。", self.panel.cards["egg"].say.text(), "上下说的是同一件事")
         half = today(xysg=0, fls=0, chests=(tally(0, 20, 8), tally(0, 29, 18, reach=29)), eggs=((0, 8), (6, 0)), choice=BOTH)
         self.assertEqual(("这台电脑没有弗利斯城邦的地形资料，捡蛋先用不了。", "没有地形资料", False), said(facts(bare=("fls",), **half), want=["egg"]))
         self.assertEqual("跑图和捡宝箱凌晨 4 点以后再来。这台电脑没有弗利斯城邦的地形资料，捡蛋先用不了。", said(facts(bare=("fls",), **half), want=list(ALL))[0])
@@ -183,9 +203,9 @@ class Says(Block):
         """灰掉的勾旁边写为什么；时间不算它，也不带进这一趟。"""
         for more, off, note, why, minutes in (
                 (dict(bare=("xysg", "fls")), ("chest", "egg"), "没有地形资料", "这台电脑没有新芽山谷、弗利斯城邦的地形资料，捡蛋先用不了。", "大约 35 分钟"),
-                (dict(server="日服"), ("chest", "egg"), "日服还不能", "日服现在只能跑图，别的还没做好。不是日服的，到「设置」里「是哪个服」选。", "大约 35 分钟")):
+                (dict(server="日服"), ("chest", "egg"), "日服还不能", "日服现在只能跑图，别的还没做好。玩的不是日服、软件认错了的，才到「设置」里「是哪个服」改。", "大约 35 分钟")):
             from src.kibo import servers
-            with self.subTest(more), patch.dict(servers.CAN["ja"], chest=servers.SHUT, egg=servers.SHUT):
+            with self.subTest(more), patch.dict(servers.CAN["ja"], chest=servers.SHUT, egg=servers.SHUT, hunt=servers.SHUT):
                 panel = self.show(facts(**today(**SOME), **more))
                 self.assertEqual({kind: kind not in off for kind in ALL}, {kind: panel.ticks[kind].box.isEnabled() for kind in ALL})
                 self.assertEqual([False] * len(off), [panel.ticks[kind].box.isChecked() for kind in off])
@@ -288,6 +308,17 @@ class Says(Block):
             self.panel.sees["chest"].clicked.emit()
             self.assertEqual([("see_day_chests", region)], [(press.do, press.arg) for press in self.asked])
 
+    def test_the_time_for_looking_at_mimics_is_counted(self):
+        """每碰到一只宝箱怪，走远看一眼多花的那一阵也算进「大约几分钟」。挂机单子算的也是它。"""
+        from src.ui import chain_kinds
+        from src.ui.panels import p_daily
+        plain = facts(**today(choice=BOTH, chests=(tally(20), tally(29))))
+        slow = facts(**today(choice=BOTH, chests=(replace(tally(20), look=.2), replace(tally(29), look=.1))))
+        self.assertEqual([78, 85], [p_daily.minutes_of(f, BOTH)["chest"] for f in (plain, slow)])
+        item = types.SimpleNamespace(map=BOTH)
+        self.assertEqual([78, 85], [chain_kinds._chest_minutes(item, f, False) for f in (plain, slow)])
+        self.assertEqual([64, 70], [chain_kinds._chest_minutes(item, f, True) for f in (plain, slow)], "到点从头算，按去得了的一共几处")
+
     def test_mimics_fold_into_one_line(self):
         panel = self.show(facts(**today(**SOME)))
         self.assertEqual("碰到宝箱怪：不管它", panel.mimic_now.text())
@@ -296,31 +327,41 @@ class Says(Block):
         settle()
         self.assertTrue(panel.mimics.isVisible())
         self.assertIs(panel.mimics.item("leave"), QApplication.focusWidget(), "摊开以后，键盘在选着的那一项上")
-        self.assertIn("它一跳出来，软件就跑开，不还手", panel.mimic_note.text())
-        self.assertNotIn("还没在游戏里试过", panel.mimic_note.text())
-        self.show(facts(mimic="hit", **today(**SOME)))
+        self.assertEqual(["不管它", "特殊的就抓"], [panel.mimics.item(key).text() for key in ("leave", "catch")])
+        self.assertEqual(["不管它：特殊的只标在地图上，叫你自己来抓。", "特殊的就抓：闪光、异色、星彩这些用星结卡抓，开始以前先给你看用卡的清单。", "普通的宝箱怪一律跑开，不打也不抓。"], panel.mimic_note.text().split("\n"))
+        self.show(facts(mimic="catch", **today(**SOME)))
         self.assertIn("还没在游戏里试过。", panel.mimic_note.text())
-        self.show(replace(CHESTING, mimic="catch"))
-        self.assertIn("正在做：从下一个宝箱起算数。", panel.mimic_note.text())
+        for mimic, listed, word in (("leave", None, "正在做：从下一个宝箱起算数。"), ("catch", None, "正在做的这一趟只记不抓，下一趟开始算。"), ("catch", False, "正在做的这一趟只记不抓，下一趟开始算。"),
+                                    ("catch", True, "正在做：从下一个宝箱起算数。")):
+            with self.subTest(mimic=mimic, listed=listed), patch("src.ui.panels.p_daily.find", return_value=types.SimpleNamespace(_catcher=None if listed is None else types.SimpleNamespace(mimics=listed))):
+                self.show(replace(CHESTING, mimic=mimic))
+                self.assertTrue(panel.mimic_note.text().endswith(word), "他点过头的清单上没写宝箱怪的，这一趟不抓")
         panel.fold.clicked.emit()
         settle()
-        self.assertEqual(("碰到宝箱怪：抓　还没在游戏里试过。", panel.edit), (panel.mimic_now.text(), QApplication.focusWidget()))
+        self.assertEqual(("碰到宝箱怪：特殊的就抓　还没在游戏里试过。", panel.edit), (panel.mimic_now.text(), QApplication.focusWidget()))
 
 
 class NoChoice(Block):
-    """「打掉」「抓」还没写完：不给选，照实说一律跑开。以前选过的也不算数。"""
+    """「特殊的就抓」还没在游戏里试过、玩的是外服：不给选，照实说一律跑开。以前选过的也不算数。"""
     both = False
 
     def test_what_cannot_be_done_yet_is_not_offered(self):
-        for f in (facts(**today(**SOME)), facts(mimic="hit", **today(**SOME)), replace(CHESTING, mimic="catch")):
+        for f in (facts(**today(**SOME)), facts(mimic="catch", **today(**SOME)), replace(CHESTING, mimic="catch")):
             panel = self.show(f)
             self.assertEqual((False, False, True), (panel.edit.isVisible(), panel.mimic_all.isVisible(), panel.mimic_now.isVisible()))
-            self.assertEqual("碰到宝箱怪就跑开，不还手。打掉它、抓它还在做。", panel.mimic_now.text())
+            self.assertEqual("碰到宝箱怪就跑开，不打也不抓。走远了看一眼：是特殊的就标在地图上，提醒你。藏在山洞里头的看不了。", panel.mimic_now.text())
 
-    def test_an_old_choice_does_not_count(self):
+    def test_which_choice_counts(self):
+        """两道门都开了、国服、点过头，又选的是「特殊的就抓」。以前存着的「打掉」「抓」当「不管它」。"""
+        from src.kibo import catch_skips, chest_book
         from src.ui import actions
-        with patch.object(actions, "_task", return_value=types.SimpleNamespace(config={actions.ON_MIMIC: "打掉"})), patch("src.kibo.consent.given", return_value=True):
-            self.assertEqual("leave", actions.mimic())
+        for rare, ready, lang, agreed, picked, counts in ((True, True, None, True, "特殊的就抓", True), (True, True, "zh-CN", True, "特殊的就抓", True), (True, True, None, True, "打掉", False), (True, True, None, True, "抓", False),
+                                                          (True, True, None, False, "特殊的就抓", False), (False, True, None, True, "特殊的就抓", False), (True, False, None, True, "特殊的就抓", False),
+                                                          (True, True, "ja", True, "特殊的就抓", False), (True, True, "zh-TW", True, "特殊的就抓", False)):
+            with self.subTest(rare=rare, ready=ready, lang=lang, agreed=agreed, picked=picked), patch.object(chest_book, "CATCH_RARE", rare), patch.object(catch_skips, "READY", ready), \
+                    patch("src.kibo.game_launcher.playing", return_value=lang), patch("src.kibo.consent.given", return_value=agreed), \
+                    patch.object(actions, "_task", return_value=types.SimpleNamespace(config={actions.ON_MIMIC: picked})):
+                self.assertEqual(("catch" if counts else "leave", rare and ready and lang in (None, "zh-CN")), (actions.mimic(), actions.rare_on()))
 
 
 class InTheAir(Film):
@@ -498,6 +539,116 @@ class Asking(Ready, Shelled):
         self.tap(self.panel.question.other)
         self.assertTrue(server_trial.wrong(servers.TW, "chest"))
         self.assertNotIn("chest", self.started[0][0].want)
+
+    def abroad(self):
+        """在繁中服，两样都点过头。返回的那个函数记一笔「这一样先试过一个了，还没说做对没有」。"""
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from src.kibo import game_version, server_trial
+        self.agree_all()
+        self.enterContext(patch.object(game_version, "server", return_value="zh-TW"))
+        self.enterContext(patch.object(server_trial, "STORE", Path(self.enterContext(TemporaryDirectory())) / "trial.json"))
+        for job in ("chest", "egg"):
+            self.consent.agree("new_server", f"zh-TW:{job}")
+        return lambda job: server_trial._write(f"zh-TW:{job}", {"at": "", "version": None, "app": server_trial._app(), "tries": 1, "ok": None})
+
+    def listed(self, state):
+        """挂机单子停在这一步。"""
+        from src.ui import chain_run
+        run = chain_run.runner()
+        for one in (patch.object(run, "state", state), patch.object(run, "beat"), patch.object(run, "look", lambda f: chain_run.Now(state))):
+            self.enterContext(one)
+
+    def test_a_list_only_waiting_does_not_hold_the_question(self):
+        """定了 4 点的单子还没到点、循环的歇着等下一遍、单子停下来等他：这会儿没在做什么，照问。正往下做着、正要关机的不问。"""
+        from src.ui import chain_run
+        self.abroad()("egg")
+        self.assertEqual({*chain_run.ON} - {"armed", "rest", "stuck"}, {*chain_run.MOVING})
+        for state in chain_run.MOVING:
+            with self.subTest(state):
+                self.listed(state)
+                self.tick()
+                self.assertEqual("", self.asked)
+        for state in ("armed", "rest", "stuck"):
+            with self.subTest(state):
+                self.listed(state)
+                self.panel.ask_again()
+                self.tick()
+                self.assertIn("先试的 1 个蛋做完了", self.asked)
+                self.tap(self.panel.question.no)
+
+    def test_the_button_that_leads_here_brings_the_question_back(self):
+        """点过「先不说」的，自己翻回来不再问；单子上那个「去「每天刷新」」点过来的，再摆出来。没有要问的，点过来也没有。"""
+        from src.kibo import server_trial, servers
+        from src.ui.ui_state import Button
+        self.abroad()("egg")
+        self.tick()
+        self.tap(self.panel.question.no)
+        self.shell.go("home")
+        self.tick()
+        self.shell.go("daily")
+        self.tick()
+        self.assertEqual("", self.asked)
+        self.shell.go("home")
+        self.tick()
+        self.shell.do(Button("", "say_right"))
+        settle()
+        self.assertIn("先试的 1 个蛋做完了", self.asked)
+        self.tap(self.panel.question.yes)
+        self.assertIsNone(server_trial.left(servers.TW, "egg"))
+        self.shell.do(Button("", "say_right"))
+        settle()
+        self.assertEqual("", self.asked)
+
+    def test_a_run_that_closes_the_question_does_not_answer_it(self):
+        """正问着，别处开始了一趟，问话让开：做完了再摆一次。以前说过「先不说」的那一样不跟着再问。"""
+        from src.ui.panels import p_daily
+        tried = self.abroad()
+        tried("chest")
+        self.tick()
+        self.tap(self.panel.question.no)
+        tried("egg")
+        self.tick()
+        self.assertIn("先试的 1 个蛋做完了", self.asked)
+        with patch.object(p_daily, "taken", return_value=True):
+            self.tick()
+            self.assertEqual("", self.asked)
+        self.tick()
+        self.assertIn("先试的 1 个蛋做完了", self.asked)
+        self.tap(self.panel.question.no)
+        self.tick()
+        self.assertEqual("", self.asked)
+
+    def test_both_trials_are_asked_when_everything_is_done(self):
+        """一趟里两样都先试过：挂机单子还没做完的时候不问；全做完了一个接一个问，答完一个自己出下一个。先不说的不追着问，后来才试的只问那一样。"""
+        from src.kibo import server_trial, servers
+        from src.ui import chain_run
+        tried, run = self.abroad(), chain_run.runner()
+        with patch.object(run, "state", "gap"), patch.object(run, "beat"), patch.object(run, "look", lambda f: chain_run.Now("gap")):
+            for job in ("egg", "chest"):
+                tried(job)
+                self.tick()
+                self.assertEqual("", self.asked, "单子还没做完")
+        self.tick()
+        self.assertIn("先试的 1 个箱子做完了", self.asked)
+        self.tap(self.panel.question.yes)
+        self.assertIn("先试的 1 个蛋做完了", self.asked)
+        self.tap(self.panel.question.other)
+        self.assertEqual("", self.asked)
+        self.assertEqual((None, True, []), (server_trial.left(servers.TW, "chest"), server_trial.wrong(servers.TW, "egg"), self.started))
+        server_trial.STORE.unlink()
+        self.tick()
+        tried("chest")
+        self.tick()
+        self.tap(self.panel.question.no)
+        self.tick()
+        self.assertEqual("", self.asked)
+        tried("egg")
+        self.tick()
+        self.assertIn("先试的 1 个蛋做完了", self.asked, "只问后来才试的，说过先不说的箱子不再提")
+        self.tap(self.panel.question.no)
+        self.tick()
+        self.assertEqual("", self.asked)
 
     def test_the_answer_goes_to_the_server_it_was_asked_about(self):
         """「做对了没有」摊着的时候换了服：答的还是日服那一个，繁中服没试过的照旧先问。"""
@@ -718,8 +869,8 @@ class Asking(Ready, Shelled):
         done = dict(xysg=0, fls=0, chests=(tally(0, 20, 8), tally(0, 29, 18, reach=29)))
         for eggs, name, say, tick, all_said in (
                 (((0, 0), (0, 0)), BOTH, "剩下 2 个蛋，软件去不了", "要自己去捡", "有 2 个软件去不了，要自己去捡：2 个在首领的领地里。「地图」上画着蛋。"),
-                (((0, 8), (0, 6)), BOTH, "知道有蛋的都捡了，这周捡了 14 个", "做完了", "勾着的都做完了。蛋要等到周三凌晨 4 点。有 2 个软件去不了，要自己去捡：2 个在首领的领地里。「地图」上画着蛋。"),
-                (((0, 8), (0, 6)), "新芽山谷", "知道有蛋的都捡了，这周捡了 8 个", "做完了", "勾着的都做完了。蛋要等到周三凌晨 4 点。")):
+                (((0, 8), (0, 6)), BOTH, "知道有蛋的都捡了，这一批捡了 14 个", "做完了", "勾着的都做完了。蛋要等到 1 月 3 日凌晨 4 点。有 2 个软件去不了，要自己去捡：2 个在首领的领地里。「地图」上画着蛋。"),
+                (((0, 8), (0, 6)), "新芽山谷", "知道有蛋的都捡了，这一批捡了 8 个", "做完了", "勾着的都做完了。蛋要等到 1 月 3 日凌晨 4 点。")):
             f = facts(far=far, **today(**done, eggs=eggs, choice=name))
             card, low = p_daily.egg_card(f, name), p_daily.bottom(f, ui_state.view(f), name, ("egg",))
             self.assertEqual((say, False), (card.say, card.go.on))
@@ -729,29 +880,30 @@ class Asking(Ready, Shelled):
         f = facts(far=far, **today(choice=BOTH))
         self.assertEqual("知道的 2 个蛋软件都去不了。再跑一趟图，看看别处还有没有。", p_daily.egg_card(f, BOTH).say, "图还没跑完，别处可能还有")
 
-    def test_choosing_to_fight_is_asked_on_the_spot(self):
+    def test_choosing_to_catch_is_asked_on_the_spot(self):
         panel = self.panel
         self.tap(panel.edit)
-        space(panel.mimics.item("hit"))
+        space(panel.mimics.item("catch"))
         self.tick()
-        self.assertIn("倒下一个就跑开", self.asked)
+        self.assertIn("普通的，一跳出来软件就跑开，不打也不抓", self.asked)
+        self.assertIn("幻彩卡不会用", self.asked)
         self.assertEqual("不管它", self.task.config["碰到宝箱怪"], "点头以前先不改")
         self.tap(panel.question.no)
         self.assertEqual(("不管它", "leave"), (self.task.config["碰到宝箱怪"], panel.mimics.current_key()))
-        space(panel.mimics.item("hit"))
+        space(panel.mimics.item("catch"))
         self.tick()
         self.tap(panel.question.yes)
-        self.assertEqual(("打掉", "hit"), (self.task.config["碰到宝箱怪"], panel.mimics.current_key()))
+        self.assertEqual(("特殊的就抓", "catch"), (self.task.config["碰到宝箱怪"], panel.mimics.current_key()))
         space(panel.mimics.item("leave"))
         self.tick()
         self.assertEqual(("不管它", ""), (self.task.config["碰到宝箱怪"], self.asked))
 
     def catching(self):
-        """选了抓，点过头。"""
+        """选了「特殊的就抓」，点过头。"""
         from src.kibo import capture_plan
         self.enterContext(patch.object(self.actions.catch_skips, "READY", True))
         self.consent.agree(*self.actions.CATCHING)
-        self.task.config["碰到宝箱怪"] = "抓"
+        self.task.config["碰到宝箱怪"] = "特殊的就抓"
         self.agree_all()
         self.enterContext(patch.dict(capture_plan._tickets, clear=True))
         self.enterContext(patch.object(capture_plan, "_recognisable"))
@@ -762,13 +914,13 @@ class Asking(Ready, Shelled):
         self.catching()
         for _ in range(2):
             self.tap(self.panel.cards["chest"].go)
-            self.assertTrue(self.asked.startswith("打算抓：今天碰到的宝箱怪。\n用的卡："), self.asked)
+            self.assertTrue(self.asked.startswith("打算抓：今天宝箱里开出来的特殊宝箱怪。\n用的卡："), self.asked)
             self.tap(self.panel.question.yes)
         self.assertEqual(2, len(self.started))
         self.assertEqual([("", True)] * 2, [(cards, chests in tickets) for _day, _config, cards, chests, _again, tickets in self.started], "路上抓特殊奇波的那一张没点过头")
         self.tap(self.panel.cards["chest"].go)
         self.tap(self.panel.question.other)
-        self.assertEqual(("这次不抓", ""), (self.panel.question.other.text(), self.started[-1][3]))
+        self.assertEqual(("这次只记不抓", ""), (self.panel.question.other.text(), self.started[-1][3]))
         self.tap(self.panel.cards["chest"].go)
         self.tap(self.panel.question.no)
         self.assertEqual(3, len(self.started))
@@ -780,7 +932,31 @@ class Asking(Ready, Shelled):
         self.assertEqual("cards", self.actions.do_daily(BOTH, ("chest",)))
         self.shell.do(types.SimpleNamespace(do="do_daily", arg=(BOTH, "chest"), text=""))
         self.tick()
-        self.assertEqual(([], "daily", True), (self.started, self.shell.bench.current, self.asked.startswith("打算抓：今天碰到的宝箱怪。")))
+        self.assertEqual(([], "daily", True), (self.started, self.shell.bench.current, self.asked.startswith("打算抓：今天宝箱里开出来的特殊宝箱怪。")))
+
+    def test_one_list_when_the_way_there_catches_too(self):
+        """路上也去抓、又捡宝箱的：只看一张清单，上面两样都写着，捡宝箱的时候用同一张凭证、同样的张数。说了这次只记不抓，两样都不抓。"""
+        cards = self.catching()
+        self.task.config.update({"发现后": "记录并去抓", "贴地 30 米（试验）": True, "地形提前爬升": True})
+        self.tick()
+        self.assertEqual(("cards_run",), self.actions.day_ahead(BOTH, ALL)[1])
+        self.tap(self.panel.go)
+        self.assertTrue(self.asked.startswith("打算抓：这一趟路上碰到的特殊奇波，还有宝箱里开出来的特殊宝箱怪。"), self.asked)
+        self.tap(self.panel.question.yes)
+        _day, _config, run, chests, _again, tickets = self.started[-1]
+        self.assertEqual((True, "", 1), (run in tickets, chests, len(tickets)))
+        self.assertEqual((), cards._tickets[run][0].codes if run in cards._tickets else (), "哪种奇波都算在这一张里")
+        self.tap(self.panel.go)
+        self.tap(self.panel.question.other)
+        self.assertEqual((2, "", ""), (len(self.started), *self.started[-1][2:4]))
+
+    def test_the_timed_list_never_catches(self):
+        """挂机单子：清单留不到半夜，选了「特殊的就抓」也只记不抓，不停下来问。"""
+        from src.kibo import chain
+        from src.ui import chain_kinds
+        self.catching()
+        self.assertEqual("", chain_kinds.KINDS[chain.CHEST].start(types.SimpleNamespace(map=BOTH), None, None, None))
+        self.assertEqual([("", "")], [(cards, chests) for _day, _config, cards, chests, *_ in self.started])
 
     def test_the_list_changed_while_it_was_open(self):
         self.catching()
@@ -792,6 +968,71 @@ class Asking(Ready, Shelled):
         self.assertIn("一共最多 2 张", self.asked)
         self.tap(self.panel.question.yes)
         self.assertEqual(1, len(self.started))
+
+    def whose(self):
+        """开着的是哪个游戏号，self.who 换了就是换号。"""
+        from src.kibo import account
+        from src.ui.texts import t
+        self.who, self.t = "甲号", t
+        self.enterContext(patch.object(account.Accounts, "tag", property(lambda _: self.who)))
+
+    def test_another_account_while_it_was_open(self):
+        """清单摊着的时候换了游戏号，两边的张数正好一样：点的头不能算到新号头上，说清楚是换了号，重新给他看。"""
+        cards = self.catching()
+        self.whose()
+        self.tap(self.panel.cards["chest"].go)
+        before = self.asked
+        self.who = "乙号"
+        self.tap(self.panel.question.yes)
+        self.assertEqual([], self.started)
+        self.assertEqual(f"{self.t('cards.account')}\n\n{before}", self.asked)
+        with patch.object(cards, "agree", wraps=cards.agree) as agree:
+            self.tap(self.panel.question.yes)
+        self.assertEqual((1, "乙号"), (len(self.started), agree.call_args.args[0].account))
+
+    def test_another_account_while_the_run_list_was_open(self):
+        """「开始跑图」那一张也一样。已经换成凭证、还在数秒的，凭证自己记着号，到用的时候不认。"""
+        cards = self.catching()
+        self.whose()
+        self.task.config.update({"碰到宝箱怪": "不管它", "发现后": "记录并去抓", "贴地 30 米（试验）": True, "地形提前爬升": True})
+        self.tick()
+        from src.ui.panels import p_auto
+        self.enterContext(patch.object(p_auto, "no_ground", lambda: False))
+        self.shell.go("home")
+        self.shell.do(types.SimpleNamespace(do="start_run", arg=None, text=""))
+        self.tick()
+        start = self.shell._cards
+        self.assertEqual("cards", start.opened)
+        press = start._buttons()[0]
+        self.assertEqual("cards_yes", press.do)
+        self.who = "乙号"
+        self.shell.do(press)
+        self.tick()
+        self.assertEqual(([], "cards", self.t("cards.account")), (self.started, start.opened, start.cards_why.text()))
+        with patch.object(cards, "agree", wraps=cards.agree) as agree:
+            self.shell.do(start._buttons()[0])
+        offer = agree.call_args.args[0]
+        self.assertEqual((1, "乙号"), (len(self.started), offer.account))
+        ticket = cards.agree(offer)
+        self.assertIs(offer, cards.peek(ticket))
+        self.who = "甲号"
+        with self.assertRaisesRegex(cards.Refused, "另一个游戏号"):
+            cards.peek(ticket)
+
+    def test_the_list_knows_whether_it_said_mimics(self):
+        """清单上写没写开出来的特殊宝箱怪，跟着清单走，换成凭证也在：跑到一半才改的，任务照它认，不靠猜。改了那一项，先前看的那张就不算同一张了。"""
+        from src.kibo import capture_plan
+        from src.ui.panels.p_daily import cards_for
+        self.catching()
+        both, only = cards_for("run")[0], cards_for("chest")[0]
+        self.assertEqual((True, True), (both.mimics, only.mimics))
+        self.assertIn("特殊宝箱怪", both.text())
+        self.task.config["碰到宝箱怪"] = "不管它"
+        road = cards_for("run")[0]
+        self.assertFalse(road.mimics)
+        self.assertNotIn("宝箱怪", road.text())
+        self.assertNotEqual(road, both)
+        self.assertEqual([True, False], [capture_plan.peek(capture_plan.agree(one)).mimics for one in (both, road)])
 
     def test_cards_for_special_ones_on_the_way(self):
         """「发现以后」选了去抓的：从这一页开始跑图，也要先看路上用卡的清单。"""
@@ -830,19 +1071,44 @@ class Asking(Ready, Shelled):
         self.assertEqual([], self.started)
 
     def test_taking_the_yes_back_stops_it_at_once(self):
-        """正在捡宝箱的时候在设置里收回：当场停。在跑图的、收回「打宝箱怪」的不停：它每开一个箱子以前自己会再看。"""
+        """正在捡宝箱的时候在设置里收回：当场停。在跑图的不停：它每开一个箱子以前自己会再看。收回「抓宝箱怪」的，这一趟本来就不去抓的也不停。"""
         from src.ui.panels import p_set
         self.agree_all()
-        self.consent.agree(*self.actions.HITTING)
+        self.consent.agree(*self.actions.CATCHING)
         self.shell.go("setting")
         block = self.shell.widgets["setting/consent"]
-        for f, who, stops in ((CHESTING, self.actions.HITTING, False), (running(**today()), self.actions.CHESTING, False), (CHESTING, self.actions.CHESTING, True)):
+        for f, who, stops in ((CHESTING, self.actions.CATCHING, False), (running(**today()), self.actions.CHESTING, False), (CHESTING, self.actions.CHESTING, True)):
             self.consent.agree(*who)
             self.now(**{name: getattr(f, name) for name in ("phase", "chest", "at", "daily", "maps")})
             item = next(one for one in self.consent.standing() if (one.id, one.who) == who)
             with patch.object(self.actions, "press_stop") as stop, patch.object(p_set, "tell"):
                 block._end(item, "")
             self.assertEqual((stops, False), (stop.called, self.consent.given(*who)))
+
+    def test_taking_back_the_yes_for_mimics(self):
+        """收回「抓宝箱怪」，说的和做的一样。捡宝箱这一趟会去抓的：停下。正瞄着、卡还在飞的，不从外面硬停：流程自己收手，看完那一张再停。跑图路上正抓着一只的：这只不抓了，图接着跑。"""
+        from src.tasks import route_catch
+        from src.ui.panels import p_set
+        self.catching()
+        self.shell.go("setting")
+        block, chest = self.shell.widgets["setting/consent"], {name: getattr(CHESTING, name) for name in ("phase", "chest", "at", "daily", "maps")}
+        road = {name: getattr(running(**today()), name) for name in ("phase", "chest", "at", "daily", "maps")}
+        stopped, plain, only = "收回了，正在跑的先停下。", "收回了「让软件自己去抓宝箱怪」。", "收回了，这只宝箱怪不抓了，接着跑图。"
+        for name, facts, mimics, choice, doing, hand, stops, says in (
+                ("正去下一处", chest, True, "特殊的就抓", "", None, True, stopped), ("正飞过去", chest, True, "特殊的就抓", "正在飞过去", "它", True, stopped),
+                ("正瞄着", chest, True, "特殊的就抓", route_catch.AIMING, "它", False, stopped), ("清单没写宝箱怪", chest, False, "特殊的就抓", "", None, False, plain),
+                ("这一趟只记不抓", chest, None, "特殊的就抓", "", None, False, plain), ("改成了不管它", chest, True, "不管它", "", None, False, plain),
+                ("在跑图", road, True, "特殊的就抓", "", None, False, plain), ("在跑图，正抓着宝箱怪", road, True, "特殊的就抓", route_catch.AIMING, "它", False, only),
+                ("没在跑", {"phase": "idle"}, True, "特殊的就抓", "", None, False, plain)):
+            with self.subTest(name):
+                self.consent.agree(*self.actions.CATCHING)
+                self.now(**facts)
+                self.task.config["碰到宝箱怪"], self.task.catching = choice, doing
+                self.task._catcher = None if mimics is None else types.SimpleNamespace(mimics=mimics, hand=hand and {"mimic": 102106})
+                item = next(one for one in self.consent.standing() if (one.id, one.who) == self.actions.CATCHING)
+                with patch.object(self.actions, "press_stop") as stop, patch.object(p_set, "tell") as tell:
+                    block._end(item, "让软件自己去抓宝箱怪")
+                self.assertEqual((stops, says, False), (stop.called, tell.call_args.args[1], self.consent.given(*self.actions.CATCHING)))
 
     def test_counting_down_can_be_called_off_here(self):
         """用自己的桌面先数 5 秒：这一页的大按钮写「先不开始」，不能写「软件正忙着」。"""
@@ -935,7 +1201,7 @@ class Side(Asking):
     def setUp(self):
         from src.kibo import egg_sightings
         nests = {region: [egg_sightings.Nest(1, "随机蛋巢", 3000., 3000., 0., egg_sightings.HAS, None, ""), egg_sightings.Nest(2, "随机蛋巢", 5000., 5000., 0., egg_sightings.HAS, None, "")] for region in ("xysg", "fls")}
-        self.enterContext(patch.object(egg_sightings, "there", lambda region, when=None: nests.get(region, [])))
+        self.enterContext(patch.object(egg_sightings, "seen", lambda region, when=None: nests.get(region, [])))
         super().setUp()
         self.window.resize(1500, 900)
         self.service.state.return_value = env.NS(fix=True, region="xysg", x=4000., y=4000., heading=0., notice=None)
@@ -1098,7 +1364,7 @@ class Unready(Asking):
         self.assertNotIn("宝箱", newbie.tip("daily", None).words)
         for mode in ("simple", "advanced"):
             self.window._kibo_mode.choose(mode)
-            for page in [key for key in self.shell.bench.pages if key not in ("map", "tasks", "tools")]:         # 「小工具」里的是开过一次就没了的那种，另一回事
+            for page in [key for key in self.shell.bench.pages if key not in ("map", "tasks", "tools", "mods")]:         # 「小工具」「功能包」里的是开过一次就没了的那种，另一回事
                 self.shell.go(page)
                 self.tick()
                 self.assertFalse([text for text in spoken(self.window) if "宝箱" in text and once not in text], (mode, page))
@@ -1351,9 +1617,9 @@ class Kept(unittest.TestCase):
         from src.ui.texts import TEXTS
         root = Path(__file__).resolve().parents[1] / "src/ui"
         source = "".join(path.read_text("utf-8") for path in root.rglob("*.py") if path.name != "texts.py")
-        made = {f"daily.{a}_{b}" for a, some in (("first", ("chest", "egg", "hit", "catch")), ("agree", ("chest", "egg", "hit", "catch")), ("skip", ("chest", "egg")), ("tick", ("ground", "abroad", "far")),
-                                                 ("home_chest", ("none", "some", "all")), ("run", ("go", "on", "go_both", "on_both")), ("mimic", ("leave", "hit", "catch"))) for b in some}
-        made |= {f"daily.mimic_{one}_note" for one in ("leave", "hit", "catch")} | {f"state.chest.{one}" for one in ("say", "title", "line", "line_first", "done", "none")} | {f"daily.{kind}" for kind in ALL} | {"last.chest"}
+        made = {f"daily.{a}_{b}" for a, some in (("first", ("chest", "egg", "catch")), ("agree", ("chest", "egg", "catch")), ("skip", ("chest", "egg")), ("tick", ("ground", "abroad", "far")),
+                                                 ("home_chest", ("none", "some", "all")), ("run", ("go", "on", "go_both", "on_both")), ("mimic", ("leave", "catch"))) for b in some}
+        made |= {f"state.chest.{one}" for one in ("say", "title", "line", "line_first", "done", "none")} | {f"daily.{kind}" for kind in ALL} | {"last.chest"}
         mine = [key for key in TEXTS if key.startswith(("daily.", "state.chest.", "state.all.", "toast.daily"))]
         self.assertGreater(len(mine), 100)
         self.assertEqual([], [key for key in mine if key not in made and f'"{key}"' not in source])
@@ -1364,7 +1630,7 @@ class Kept(unittest.TestCase):
         source = (Path(__file__).resolve().parents[1] / "src/tasks/KiboRouteTask.py").read_text("utf-8")
         if "CHESTS, ON_MIMIC" not in source:
             self.skipTest("跑图任务那边还没合进来")
-        for one in (actions.CHESTS, actions.ON_MIMIC, *actions.MIMICS.values(), *(who for _kind, who in (actions.CHESTING, actions.HITTING, actions.CATCHING, actions.CLEARING)), actions.CLEAR):
+        for one in (actions.CHESTS, actions.ON_MIMIC, *actions.MIMICS.values(), *(who for _kind, who in (actions.CHESTING, actions.CATCHING, actions.CLEARING)), actions.CLEAR):
             self.assertIn(f'"{one}"', source)
 
 

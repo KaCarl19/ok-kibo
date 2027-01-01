@@ -1,4 +1,4 @@
-"""内部提示翻成人话：只改显示，认不出的原样保留。停下来的原因归到 23 种「要你帮忙」里。"""
+"""内部提示翻成人话：只改显示，认不出的原样保留。停下来的原因归到 24 种「要你帮忙」里。"""
 import ast
 import os
 from pathlib import Path
@@ -6,6 +6,7 @@ import re
 import unittest
 
 from src.kibo.plain_words import CASES, HELP, PC, RULES, classify, pc_kind, plain
+from src.tasks.deaf_hands import DEAF, OWN
 
 LAUNCHER = Path(__file__).resolve().parents[1] / "src/kibo/game_launcher.py"
 
@@ -58,6 +59,7 @@ MORE = {
     "游戏把号退出来了，说：『登录验证失败，请重新登录』。软件已经停下，不会自己登回去。弄清楚是怎么回事，再点一次开始。": "barred",
     "游戏服务器在维护，开了以后再点一次开始。": "upkeep",
     "游戏掉线了，说：『链接心跳超时』。软件没能自己回去，请看看网络，再点一次开始。": "dropped",
+    DEAF: "deaf", OWN: "deaf",               # 游戏一下按键都不理（deaf_hands）
     "游戏里弹出了一个要你自己点的提示框，软件没能关掉。请到后台桌面里点它右上角的 ×，再点开始。": "popup",
     # 开跑前走回大世界时停下的（channel/navigate.py、game_launcher.WAITS）
     "游戏停在「背包」，按了 3 次 Esc 都没有反应。请按 Esc 退出背包，回到大世界后再点继续。": "popup",
@@ -133,6 +135,20 @@ class ClassifyTest(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(case, classify(text))
 
+    def test_what_kind_of_window_it_is(self):
+        """「有个窗口要你点」里混着的几种要分得开：付费的只许重开一次，要登录的只能等，剧情放完就好了。首页上说的还是一种，不变。"""
+        from src.kibo.plain_words import POPUPS, cause
+        want = {"遇到氪金画面": "paid", "请自己关掉付费画面，回到大世界后再点继续。": "paid", "需要手动登录": "login", "请手动登录，进到大世界后再点继续。": "login",
+                "请自己点「复活」。角色倒下了": "dead", "还在打架，等一等再点继续。": "fight", "请先脱战后再点继续。": "fight", "游戏里正在放剧情，看完再点继续。": "story",
+                "请手动关闭公告": "notice", "需要人工确认弹窗": "popup", "需要人工确认登录、付费或弹窗": "popup", "认不出游戏停在哪一屏。请看一眼游戏": "popup"}
+        for text, one in want.items():
+            with self.subTest(text):
+                self.assertEqual(("popup", one), (classify(text), cause(text)))
+        self.assertEqual(set(POPUPS), set(want.values()))
+        for text, case in (RAW | MORE).items():
+            self.assertTrue(cause(text) in POPUPS if case == "popup" else cause(text) == case, text)
+        self.assertEqual("kicked", cause("遇到氪金画面", "kicked"), "归好了的，只拆 popup")
+
     def test_anything_else_is_the_other_case(self):
         for text in ("", None, "跑图状态", "新芽山谷 第 1/3 段 · 点 3/51", "整图全部跑完"):
             self.assertEqual("other", classify(text))
@@ -148,19 +164,20 @@ class ClassifyTest(unittest.TestCase):
 
     def test_what_the_launcher_step_says(self):
         """每一句都说清看到的是什么、去哪、做什么，界面上照原话摆，不叫人去错桌面。"""
-        from src.kibo.game_launcher import HERE, NOT_OPENED, UPDATE_FIRST
+        from src.kibo.game_launcher import HERE, NOT_OPENED, UPDATE_FIRST, UPDATE_LAUNCHER
         from src.ui.ui_state import _spoken
         want = dict(game_here="here", launcher_here="here", maybe_here="other", window_here="here", running="here", no_window="manual", no_picture="manual",
                     no_button="manual", checking="manual", no_reaction="manual", no_game="manual")
         self.assertEqual(want, {code: classify(text) for code, text in (HERE | NOT_OPENED).items()})
         self.assertEqual("update", classify(UPDATE_FIRST))
+        self.assertEqual("update", classify(UPDATE_LAUNCHER))
         for code, text in (HERE | NOT_OPENED | {"updating": UPDATE_FIRST}).items():
             with self.subTest(code):
                 self.assertEqual(text, plain(text))
                 self.assertTrue(code == "maybe_here" or all(_spoken(text)))
 
     def test_every_kind_is_reachable(self):
-        self.assertEqual(23, len(HELP))
+        self.assertEqual(24, len(HELP))
         self.assertEqual(list(HELP), [name for name, _words in CASES])
         self.assertEqual("other", HELP[-1])
         from src.kibo.game_launcher import HERE

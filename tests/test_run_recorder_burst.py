@@ -1,6 +1,7 @@
 ﻿import json
 import unittest
 from tempfile import TemporaryDirectory
+from threading import Event
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -39,6 +40,26 @@ class BurstTests(unittest.TestCase):
         self.rec.save_probe_burst(2)
         self.rec.close()
         self.assertEqual([len(r["frames"]) for r in self.indices()], [1, 0])
+
+    def test_close_wakes_the_idle_consumer(self):
+        """故意让下一次轮询来得很晚，空闲收工不用等这一拍。"""
+        from src.kibo import run_recorder
+        waiting, queue = Event(), self.rec._jobs
+        get = queue.get
+
+        def slow(**kwargs):
+            if self.rec._burst:
+                waiting.set()
+                return get(timeout=2)
+            return get(**kwargs)
+
+        with patch.object(queue, "get", slow), patch.object(run_recorder, "_CLOSE_SECONDS", .5):
+            self.feed(0)
+            self.assertTrue(waiting.wait(2))
+            self.rec.close()
+            self.assertFalse(self.rec._worker.is_alive())
+            self.assertEqual(0, queue.unfinished_tasks)
+            self.assertTrue(self.rec._log.closed)
 
     def test_index_and_images(self):
         self.frame = np.full((1080, 1920, 3), 80, np.uint8)

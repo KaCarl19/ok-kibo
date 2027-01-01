@@ -167,8 +167,8 @@ def gap_by_age(pairs):
 
 
 def place_of(text):
-    """「新芽山谷 第 1/3 段…」写成「新芽1段」，补飞统一写「补飞」，画线路线原样。"""
-    if text.startswith("补飞"):
+    """「新芽山谷 第 1/3 段…」写成「新芽1段」，回头看、回头补漏的统一写「补飞」（1.3.0 以前日志里就叫这个），画线路线原样。"""
+    if text.startswith(("回头看", "补飞")):
         return "补飞"
     match = SEGMENT.match(text)
     return f"{SHORT.get(match[1], match[1])}{match[2]}段" if match else text
@@ -223,7 +223,7 @@ def summarize(rows):
             match = SEGMENT.match(text)
             if match:
                 name, where = match[1], place_of(text)
-            elif re.match(r"\S+ 补飞 ", text):
+            elif re.match(r"\S+ (?:回头看|补飞) ", text):
                 where = "补飞"
             if refly_start is None and (where == "补飞" or text.startswith("贴地绕山：没扫到的群落")):
                 refly_start = t
@@ -293,7 +293,7 @@ def closing_line(run, name, text):
             run.totals[where] = int(total)
     elif match := re.match(r"执行 (\d+) 段，跑到段尾 (\d+) 段", text):
         run.laps[name] = int(match[1]), int(match[2])
-    elif match := re.match(r"跳点：补飞前 (\d+)，补飞后剩余 (\d+)", text):
+    elif match := re.match(r"(?:没飞到的点：回头补之前|跳点：补飞前) (\d+)(?: 个，补完还剩|，补飞后剩余) (\d+)", text):
         run.skipped += int(match[1])
         run.skipped_left += int(match[2])
     elif match := re.match(r"- 扫描目标 .+?：(.+)", text):

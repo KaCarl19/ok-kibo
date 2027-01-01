@@ -21,6 +21,7 @@ import numpy as np  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "apmap"), str(ROOT / "tools")]
+import landing  # noqa: E402
 from build_chests import SCENES  # noqa: E402
 from src.kibo import boss_territory, chest_book, chest_pick, egg_sightings, game_data, no_go, side_way, susu  # noqa: E402
 from src.kibo.game_data import WATER  # noqa: E402
@@ -36,6 +37,8 @@ EASY_M = 2.                                 # 高出这么多以内算平着进�
 FRONT_M, LAST_M = 4., 2.                    # 前面一段、最后三米至少多宽
 NEAR_M, LEVEL_M = 2.5, 1.                   # 停在目标旁边这么近；掉下去踩到的面和目标差不到这么多
 START_M, ROOM_M = 16., 1.5                  # 起点至少离停的地方这么远，前后这么远头上都空着
+STEADY, OFF_M = .9, .8                      # 停的地方偏出去这么多米上下，也要有这么多成落得住、走得到箱子跟前。只对宝箱：蛋的那几行没查过
+SAG_M, NEARLY_M = 1., 6.                    # 最后这么远，人低这么多也不能蹭到栏杆、墙头：高低差一米多就不再对了，推算自己也差一米上下。撞住的时候离停的地方不到 4 米就在那里下（side_way.ENOUGH_M），栏杆外面就是空的。也只对宝箱
 
 
 class Mesh:
@@ -45,8 +48,8 @@ class Mesh:
         data = np.load(folder / f"{scene}.npz")
         self.kind, self.matrix, self.mesh, self.layer = data["kind"], data["matrix"].astype(np.float64), data["mesh"], data["layer"]
         self.center, self.size = data["center"], data["size"]
-        self.points, self.faces = data["mesh_vertices"].astype(np.float64), data["mesh_triangles"]
-        self.point_at, self.face_at = np.append(data["mesh_vertex_starts"], len(self.points)), np.append(data["mesh_triangle_starts"], len(self.faces))
+        self.points, self.trios = data["mesh_vertices"].astype(np.float64), data["mesh_triangles"]
+        self.point_at, self.trio_at = np.append(data["mesh_vertex_starts"], len(self.points)), np.append(data["mesh_triangle_starts"], len(self.trios))
         low, high = np.zeros((len(self.point_at) - 1, 3)), np.zeros((len(self.point_at) - 1, 3))
         for i, (a, b) in enumerate(zip(self.point_at, self.point_at[1:])):
             if b > a:
@@ -57,21 +60,23 @@ class Mesh:
         self.middle = np.einsum("nij,nj->ni", self.matrix[:, :, :3], middle) + self.matrix[:, :, 3]
         self.half = np.einsum("nij,nj->ni", np.abs(self.matrix[:, :, :3]), half)
 
-    def inside(self, low, high):
-        """盒子里的碰撞面，隔 0.35 米一个点。"""
+    def faces(self, low, high):
+        """碰得到这个盒子的三角面：(几片, 三个角, 世界 x 高 z)。"""
         corners = np.array([[x, y, z] for x in (-.5, .5) for y in (-.5, .5) for z in (-.5, .5)])
         sides = np.array([(0, 1, 3), (0, 3, 2), (4, 5, 7), (4, 7, 6), (0, 1, 5), (0, 5, 4), (2, 3, 7), (2, 7, 6), (0, 2, 6), (0, 6, 4), (1, 3, 7), (1, 7, 5)])
         near = np.nonzero((self.middle + self.half >= low).all(1) & (self.middle - self.half <= high).all(1) & (self.layer != 24) & np.isin(self.kind, (0, 2)))[0]
         found = []
         for i in near:
             m = self.mesh[i]
-            points, faces = ((corners * self.size[i] + self.center[i], sides) if self.kind[i] == 0 else
-                             (self.points[self.point_at[m]:self.point_at[m + 1]], self.faces[self.face_at[m]:self.face_at[m + 1]]))
-            found.append((points @ self.matrix[i, :, :3].T + self.matrix[i, :, 3])[faces])
-        if not found:
-            return np.zeros((0, 3))
-        faces = np.concatenate(found)
-        faces = faces[(faces.max(1) >= low).all(1) & (faces.min(1) <= high).all(1)]
+            points, trios = ((corners * self.size[i] + self.center[i], sides) if self.kind[i] == 0 else
+                             (self.points[self.point_at[m]:self.point_at[m + 1]], self.trios[self.trio_at[m]:self.trio_at[m + 1]]))
+            found.append((points @ self.matrix[i, :, :3].T + self.matrix[i, :, 3])[trios])
+        faces = np.concatenate([np.zeros((0, 3, 3)), *found])
+        return faces[(faces.max(1) >= low).all(1) & (faces.min(1) <= high).all(1)]
+
+    def inside(self, low, high):
+        """盒子里的碰撞面，隔 0.35 米一个点。"""
+        faces = self.faces(low, high)
         cuts = np.ceil(np.maximum.reduce([np.linalg.norm(faces[:, a] - faces[:, b], axis=1) for a, b in ((0, 1), (1, 2), (2, 0))]) / .35).astype(int).clip(1, 1500)
         out = [np.zeros((0, 3))]
         for k in np.unique(cuts):
@@ -83,6 +88,12 @@ class Mesh:
                 points = (part[:, None, 0] * (1 - u - v)[None, :, None] + part[:, None, 1] * u[None, :, None] + part[:, None, 2] * v[None, :, None]).reshape(-1, 3)
                 out.append(points[(points >= low).all(1) & (points < high).all(1)])
         return np.concatenate(out)
+
+
+def world(harvest, scene):
+    """一张图的 (碰撞三角面, (地形高度, 左下角 x, z))。"""
+    raw = np.load(harvest / "world" / "terrain_pc" / f"{scene}.npz")
+    return Mesh(harvest / "world" / "colliders_pc", scene), (raw["height"], float(raw["x0"]), float(raw["z0"]))
 
 
 def solid(mesh, data, terrain, at):
@@ -117,8 +128,9 @@ def fits(full, radius):
     return cv2.merge([cv2.dilate(up[:, :, k].copy(), disc, borderValue=0) for k in range(up.shape[2])]) == 0
 
 
-def scan(full, low, at, aside, shut):
-    """每个方向最宽的一条直路：[{way, wide, end, far, rise, start, stop}]。aside：最好停在目标旁边几米。shut(东, 北) 说这一点去不去得。"""
+def scan(full, low, at, aside, shut, steady=None):
+    """每个方向最宽的一条直路：[{way, wide, end, far, rise, start, stop}]。aside：最好停在目标旁边几米。shut(东, 北) 说这一点去不去得。
+    steady(东, 北, 高)：停在这里下坐骑，落不落得稳。给了的，进去的最后几米低一点（SAG_M）也不能碰到东西；不给两样都不管。"""
     free = {radius: fits(full, radius) for radius in RADII}
     sky = {radius: np.logical_and.accumulate(free[radius][:, :, ::-1], 2)[:, :, ::-1] for radius in (1.5, 2.)}       # 头上一直到顶都空着
     side, tall = full.shape[0], full.shape[2]
@@ -134,6 +146,8 @@ def scan(full, low, at, aside, shut):
             for k in range(middle[2], min(tall, middle[2] + 8, roof)):
                 if room := max((radius for radius in RADII if free[radius][a, b, k]), default=0):
                     high, off = (k - middle[2]) * H, math.hypot(east, north)
+                    if steady and not steady(east, north, high):
+                        continue
                     # 别处都停不了才停的：太低了，坐骑会压着蛋、窝边、箱子，被顶到一旁；紧挨着棚子边，定位差一点就落到棚顶上
                     late = high < (1. if aside else 1.5), bool(full[a - 1:a + 2, b - 1:b + 2, middle[2] + 3:k].any())
                     stops.append(((late, abs(off - aside) > .6, -min(room, 1.5), abs(off - aside), abs(high - 1.5)), (a, b, k), (east, north, high)))
@@ -152,6 +166,9 @@ def scan(full, low, at, aside, shut):
                     start = next((n for n in range(int(START_M / H), far - int(ROOM_M / H)) if clear[n - int(ROOM_M / H):n + int(ROOM_M / H) + 1].all()), None)
                     if start is None or far * H < LEAST_M or 2 * radius < FRONT_M:
                         continue
+                    sag = np.maximum(up[:int(NEARLY_M / H) + 1] - int(SAG_M / H), 0)
+                    if steady and not free[RADII[0]][i[:len(sag)], j[:len(sag)], sag].all():
+                        break                                  # 再窄也一样，看的是最细的身子
                     last = 2 * max(one for one in RADII if free[one][i[:7], j[:7], up[:7]].all())
                     row = dict(way=way, wide=2 * radius, end=last, far=far * H, rise=rise, start=along[start], stop=stop, late=order[0])
                     score = order[0], rise > EASY_M, not aside and math.ceil(math.hypot(*stop[:2])), -row["wide"], -min(last, 5.), rise
@@ -160,6 +177,12 @@ def scan(full, low, at, aside, shut):
                         best[way] = score, row
                     break
     return [row for _, row in best.values()]
+
+
+def ways_in(full, low, at, aside, shut, steady):
+    """先只要停下来落得稳的（101001 停在栏杆外面，底下 60 米空着，进去了也必掉）。一面都不剩的照旧不看这一条：不能因此变回「去不了」。返回 (每个方向, 落不落得稳)。"""
+    rows = scan(full, low, at, aside, shut, steady)
+    return (rows, True) if rows or not steady else (scan(full, low, at, aside, shut), False)
 
 
 def choose(rows, aside):
@@ -196,17 +219,20 @@ def main():
         rows = [row for row in rows if not args.only or row[0] in args.only]
         if not rows:
             continue
-        zones, bosses = no_go.zones(region, data.scale, True), [((p.x, p.y), boss_territory.DEFAULT_M / data.scale)
+        zones, bosses = no_go.zones(region, data.scale, True, True), [((p.x, p.y), boss_territory.DEFAULT_M / data.scale)
                                                           for p in region_index(susu.load(), region).points if p.category == "地区首领"]
-        raw = np.load(args.harvest / "world" / "terrain_pc" / f"{scene}.npz")
-        mesh, terrain = Mesh(args.harvest / "world" / "colliders_pc", scene), (raw["height"], float(raw["x0"]), float(raw["z0"]))
+        mesh, terrain = world(args.harvest, scene)
         for id, at, aside in rows:
             shut = lambda east, north: chest_pick._shut(data.pixel(at[0] + east, at[2] + north), zones, bosses)
-            row = choose(scan(*solid(mesh, data, terrain, at), at, aside, shut), aside)
+            land = landing.around(mesh, terrain, at) if aside else None
+            open_ways, steady = ways_in(*solid(mesh, data, terrain, at), at, aside, shut, land and (lambda *stop: land.share(*stop, OFF_M) >= STEADY))
+            row = choose(open_ways, aside)
             found[region].pop(str(id), None)
             if row is None:
                 print(f"{region} {id}：没有一面进得去", flush=True)
                 continue
+            if not steady:
+                print(f"{region} {id}：停在哪一面都不太落得住，照旧用原来那样挑出来的", flush=True)
             found[region][str(id)] = [row["way"], *(round(float(value), 2) for value in (row["start"], row["rise"], *row["stop"]))]
             print(f"{region} {id}：{row['way']} 度，从 {row['start']:.0f} 米外、高 {row['rise']:.0f} 米开始，前面宽 {row['wide']:.0f} 米、最后三米宽 {row['end']:.0f} 米，"
                   f"停在旁边 {math.hypot(*row['stop'][:2]):.1f} 米、上面 {row['stop'][2]} 米", flush=True)

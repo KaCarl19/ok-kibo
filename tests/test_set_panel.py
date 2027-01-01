@@ -7,7 +7,9 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 from tests import _floating_env as env      # 要排在 src 前面：它先换好工作目录
-from PySide6.QtWidgets import QAbstractButton, QLabel, QLineEdit, QWidget
+from PySide6.QtCore import QEvent, Qt
+from PySide6.QtGui import QKeyEvent
+from PySide6.QtWidgets import QAbstractButton, QApplication, QLabel, QLineEdit, QWidget
 from ok.ui.qt.kit.theme import theme
 from tests.test_ui_texts import JARGON
 
@@ -172,32 +174,160 @@ class LookTests(Panels):
 
 
 class HotkeyTests(Panels):
-    def test_picks_the_framework_stop_key(self):
-        self.assertEqual("F9", self.basic()["Start/Stop"], "主人定的停止键")
-        body = self.show("hotkey")
-        self.assertEqual(["F9", "F10", "F11", "F12"], [body.key.itemText(i) for i in range(body.key.count())])
-        self.pick(body.key, "F10")
-        self.assertEqual("F10", self.basic()["Start/Stop"])
-        self.assertEqual("F10", self.on_disk("Basic Options")["Start/Stop"])
+    """暂停、停止两个键。哪些能选、存在哪、怎么占在 test_hotkeys.py。"""
+    CTRL, ALT, SHIFT, NONE = Qt.KeyboardModifier.ControlModifier, Qt.KeyboardModifier.AltModifier, Qt.KeyboardModifier.ShiftModifier, Qt.KeyboardModifier.NoModifier
 
-    def test_taken_key_is_said(self):
-        body = self.show("hotkey")
-        self.window.run_bar._kibo_hotkey_ok = False
-        self.beat()
-        self.assertIn("F9 被别的软件占了，换一个。", texts_in(body))
-        self.window.run_bar._kibo_hotkey_ok = True
-        self.beat()
-        self.assertIn("在哪个窗口都管用。没在跑的时候按它，什么都不会发生。", texts_in(body))
+    def setUp(self):
+        super().setUp()
+        from src.ui import hotkeys
+        self.keys, self.taken = hotkeys, set()
+        self.enterContext(patch.object(hotkeys, "free", lambda key: key not in self.taken))
+        self.body = self.show("hotkey")
 
-    def test_no_key_chosen_before(self):
-        """旧设置页能选「不用」。这里要看得出还没定，不能假装是 F9。"""
-        self.basic()["Start/Stop"] = "None"
-        body = self.show("hotkey")
-        self.assertEqual(-1, body.key.currentIndex())
-        self.assertEqual("还没定", body.key.placeholderText())
-        self.assertIn("用你的桌面跑，停止键必须能用。现在一个都没定。", texts_in(body))
-        self.pick(body.key, "F11")
-        self.assertEqual("F11", self.basic()["Start/Stop"])
+    def now(self):
+        return self.keys.key("pause"), self.keys.key("stop")
+
+    def key(self, box, key, held=NONE, vk=0, down=True, text=""):
+        kind = QEvent.Type.KeyPress if down else QEvent.Type.KeyRelease
+        if down:
+            QApplication.sendEvent(box, QKeyEvent(QEvent.Type.ShortcutOverride, key, held, 0, vk, 0, text))
+        QApplication.sendEvent(box, QKeyEvent(kind, key, held, 0, vk, 0, text))
+        env.pump()
+
+    def choose(self, which, key, held=NONE, vk=0):
+        box = self.body.picks[which]
+        box.clicked.emit()
+        self.key(box, key, held, vk)
+        return self.note(which)
+
+    def note(self, which):
+        return self.body.lines[which].note.text()
+
+    def test_two_rows(self):
+        self.assertEqual(["暂停、接着跑", "停止"], [line.name.text() for line in self.body.lines.values()])
+        self.assertEqual(["F10", "F9"], [box.text() for box in self.body.picks.values()])
+        self.assertEqual("按一下暂停，再按一下接着跑。在哪个窗口都管用。", self.note("pause"))
+        self.assertEqual("在哪个窗口都管用。没在跑的时候按它，什么都不会发生。", self.note("stop"))
+        self.assertFalse(self.body.back.isVisible(), "都是默认的，没有什么要改回")
+        self.assertEqual(1, len({(box.x(), box.width()) for box in self.body.picks.values()}), "两个框要对齐")
+
+    def test_press_and_it_is_kept(self):
+        box = self.body.picks["pause"]
+        box.clicked.emit()
+        self.assertEqual("按一下想要的键", box.text())
+        self.assertIn("按 Esc 就不换了", self.note("pause"))
+        self.key(box, Qt.Key.Key_F8)
+        self.assertEqual((("F8", "F9"), "F8", "F8"), (self.now(), box.text(), self.on_disk("kibo_keys")["pause"]))
+        self.choose("stop", Qt.Key.Key_F11)
+        self.assertEqual("F11", self.on_disk("Basic Options")["Start/Stop"], "旧版本也认得")
+        self.assertTrue(self.body.back.isVisible())
+
+    def test_with_others_held(self):
+        box = self.body.picks["stop"]
+        box.clicked.emit()
+        self.key(box, Qt.Key.Key_Control)
+        self.assertEqual("Ctrl+…", box.text())
+        self.key(box, Qt.Key.Key_Alt, self.CTRL)
+        self.assertEqual("Ctrl+Alt+…", box.text())
+        self.key(box, Qt.Key.Key_Control, self.CTRL | self.ALT, down=False)
+        self.assertEqual("Alt+…", box.text())
+        self.key(box, Qt.Key.Key_K, self.CTRL | self.ALT, 0x4B)
+        self.assertEqual((("F10", "Ctrl+Alt+K"), "F9"), (self.now(), self.basic()["Start/Stop"]))
+
+    def test_a_number_with_shift_is_still_that_number(self):
+        """按着 Shift 的 8，Qt 说的是星号。"""
+        self.choose("pause", Qt.Key.Key_Asterisk, self.ALT | self.SHIFT, 0x38)
+        self.assertEqual("Alt+Shift+8", self.now()[0])
+
+    def test_why_not(self):
+        for key, held, vk, words in ((Qt.Key.Key_F3, self.NONE, 0x72, "F3 不能用：游戏里按 F2、F3、F6 会打开抽卡"), (Qt.Key.Key_F6, self.CTRL, 0x75, "不能用"),
+                                     (Qt.Key.Key_W, self.ALT, 0x57, "W 是软件跑的时候自己要按的"), (Qt.Key.Key_F4, self.ALT, 0x73, "Alt+F4 是 Windows"), (Qt.Key.Key_F5, self.NONE, 0x74, "F5 游戏里要用"),
+                                     (Qt.Key.Key_K, self.NONE, 0x4B, "单用 K，打字"), (Qt.Key.Key_Tab, self.NONE, 0x09, "单用 Tab"), (Qt.Key.Key_V, self.CTRL, 0x56, "Ctrl+V 在别的软件里"),
+                                     (Qt.Key.Key_F9, self.NONE, 0x78, "和停止的键一样了"), (Qt.Key.Key_VolumeUp, self.NONE, 0xAF, "这个键用不了"), (Qt.Key.Key_K, Qt.KeyboardModifier.MetaModifier, 0x4B, "Windows 自己要用")):
+            with self.subTest(words):
+                self.assertIn(words, self.choose("pause", key, held, vk))
+                self.assertEqual((("F10", "F9"), "F10"), (self.now(), self.body.picks["pause"].text()))
+        self.choose("pause", Qt.Key.Key_F8)
+        self.assertEqual("按一下暂停，再按一下接着跑。在哪个窗口都管用。", self.note("pause"), "换成了，先前那句收掉")
+
+    def test_changed_his_mind(self):
+        box = self.body.picks["pause"]
+        box.clicked.emit()
+        self.key(box, Qt.Key.Key_Escape)
+        self.assertEqual(("F10", None), (box.text(), self.keys.waiting))
+        box.clicked.emit()
+        self.body.back.setVisible(True)
+        self.window.activateWindow()
+        box.setFocus()
+        self.body.clears["stop"].setFocus()                    # 点了别处
+        env.pump()
+        self.assertEqual((("F10", "F9"), "F10", None), (self.now(), box.text(), self.keys.waiting))
+
+    def test_enter_that_opened_it_is_not_the_key(self):
+        box = self.body.picks["pause"]
+        box.clicked.emit()
+        QApplication.sendEvent(box, QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Return, self.NONE, "", True))
+        self.key(box, Qt.Key.Key_Return, down=False)
+        self.assertTrue(box.waiting)
+
+    def test_the_keys_in_use_come_from_the_other_side(self):
+        """现在用着的两个键 Windows 直接交给我们，框自己收不到。"""
+        box = self.body.picks["pause"]
+        box.clicked.emit()
+        self.assertTrue(self.keys.offer("F9"))
+        self.assertIn("和停止的键一样了", self.note("pause"))
+        box.clicked.emit()
+        self.keys.offer("F10")
+        self.assertEqual(("F10", "按一下暂停，再按一下接着跑。在哪个窗口都管用。"), (box.text(), self.note("pause")), "还是原来那个")
+        self.assertFalse(self.keys.offer("F10"), "选完就不等了")
+
+    def test_taken_by_another_program_is_not_changed(self):
+        self.taken = {"F8"}
+        self.assertEqual("F8 被别的软件占了，没有换，还是F10。", self.choose("pause", Qt.Key.Key_F8))
+        self.assertEqual("F10", self.now()[0])
+        self.body.clears["pause"].clicked.emit()
+        self.assertEqual("F8 被别的软件占了，没有换。", self.choose("pause", Qt.Key.Key_F8))
+
+    def test_taken_since(self):
+        for which, name, key in (("stop", "_kibo_hotkey_ok", "F9"), ("pause", "_kibo_pause_ok", "F10")):
+            setattr(self.window.run_bar, name, False)
+            self.beat()
+            self.assertEqual(f"{key} 被别的软件占了，换一个。", self.note(which))
+            setattr(self.window.run_bar, name, True)
+            self.beat()
+            self.assertNotIn("占了", self.note(which))
+
+    def test_clear_and_back(self):
+        self.body.clears["pause"].clicked.emit()
+        self.assertEqual((("", "F9"), "还没定", "没定也行，用按钮暂停。"), (self.now(), self.body.picks["pause"].text(), self.note("pause")))
+        self.assertFalse(self.body.clears["pause"].isEnabled())
+        self.body.clears["stop"].clicked.emit()
+        self.assertEqual("None", self.basic()["Start/Stop"])
+        self.assertEqual("用你的桌面跑，停止键必须能用。现在一个都没定。", self.note("stop"))
+        self.body.back.clicked.emit()
+        env.pump()
+        self.assertEqual((("F10", "F9"), False), (self.now(), self.body.back.isVisible()))
+
+    def test_the_stop_key_stays_while_it_runs_on_my_desktop(self):
+        self.task.enabled = True
+        self.env.devices.capture = "WGC"
+        self.body.clears["stop"].clicked.emit()
+        self.assertEqual("F9", self.now()[1])
+        self.assertIn("停下以后再清", self.note("stop"))
+        self.env.devices.capture = "ChildSession"
+        self.body.clears["stop"].clicked.emit()
+        self.assertEqual("", self.now()[1], "在后台跑的，还有按钮能停")
+
+    def test_not_saved(self):
+        with patch.object(self.keys.book().file, "save", return_value=False):
+            self.assertIn("没存上", self.choose("pause", Qt.Key.Key_F8))
+        self.assertEqual("F8", self.now()[0])
+
+    def test_gone_while_waiting(self):
+        self.body.picks["pause"].clicked.emit()
+        self.frame.hide()
+        env.pump()
+        self.assertIsNone(self.keys.waiting)
 
 
 class NotifyTests(Panels):
@@ -509,7 +639,7 @@ class ConsentTests(Panels):
         body = self.show("consent")
         now = datetime(2026, 12, 22, 12, 0, tzinfo=timezone(timedelta(hours=8)))
         for who, name, facts, stops in (("ja:egg", "日服捡蛋", Facts(now, phase="run", picking=True), 1), ("zh-TW:chest", "繁中服捡每日宝箱", Facts(now, phase="run", flown="chest"), 1),
-                                        ("zh-TW:hunt", "繁中服打群落", Facts(now), 0)):
+                                        ("zh-TW:hunt", "繁中服反复打奇波", Facts(now), 0)):
             with self.subTest(who=who):
                 self.consent.agree("new_server", who)
                 body.feed(Feed(facts=facts))
@@ -574,15 +704,33 @@ class SoftwareTests(Panels):
 
     def test_launcher_rows_only_in_the_installed_version(self):
         body = self.show("software")
-        self.assertFalse(body.boot_line.isVisible() or body.update_line.isVisible())
+        self.assertFalse(body.opens_line.isVisible() or body.update_line.isVisible())
         launcher = {"Auto Start {app_name}": False, "Auto Update": "Automatic Update(Release Only)"}
         self.env.global_config.configs["App Launcher"] = launcher
         self.beat()
-        self.assertTrue(body.boot_line.isVisible() and body.update_line.isVisible())
-        self.flick(body.boot, True)
+        self.assertTrue(body.opens_line.isVisible() and body.update_line.isVisible())
+        self.flick(body.opens, True)
         self.assertIs(True, launcher["Auto Start {app_name}"])
         self.pick(body.update_way, "我自己更新")
         self.assertEqual("Manual Update", launcher["Auto Update"])
+
+    def test_open_by_itself_after_a_restart(self):
+        """「开机自动打开」：从哪开的都有这一行，默认关，老实写着做不到什么。以前它拨的是启动器那一项，名字不对。"""
+        from src.ui import chain_guard
+        body = self.show("software")
+        prefs = self.window._kibo_mode.prefs
+        self.assertTrue(body.boot_line.isVisible())
+        self.assertFalse(body.boot.isChecked())
+        self.assertIn("没人输的话，打不开", body.boot_line.note.text())
+        for on in (True, False):
+            self.flick(body.boot, on)
+            self.assertIs(on, prefs.data[chain_guard.BOOT])
+            self.beat()
+            self.assertIs(on, body.boot.isChecked())
+        self.flick(body.boot, True)
+        with patch.object(chain_guard.keep(), "boot_said", "blocked"):
+            self.beat()
+            self.assertIn("启动应用", body.boot_line.note.text())
 
     def test_update_choices_are_all_the_launcher_knows(self):
         from ok.util.GlobalConfig import UPDATE_METHOD_LABELS
@@ -1015,7 +1163,7 @@ class WithTheRealShell(env.Case):
         game_version.met("zh-TW", "")
         body.sync()
         self.assertIn("上回认成了繁中服", body.line.note.text())
-        for i, lang, says in ((1, "zh-CN", "照国服的来"), (2, "ja", "日服现在只能跑图、捡蛋、捡每日宝箱"), (3, "zh-TW", "繁中服现在只能跑图、捡蛋、捡每日宝箱"), (0, "", "软件看画面上的字认")):
+        for i, lang, says in ((1, "zh-CN", "照国服的来"), (2, "ja", "日服现在只能跑图、捡蛋、捡每日宝箱、反复打奇波（游戏里的文字是简体中文的才行），别的"), (3, "zh-TW", "繁中服现在只能跑图、捡蛋、捡每日宝箱、反复打奇波，别的"), (0, "", "软件看画面上的字认")):
             body.way.activated.emit(i)
             with self.subTest(lang=lang):
                 self.assertEqual((lang, i), (game_version.chosen(), body.way.currentIndex()))
@@ -1023,6 +1171,54 @@ class WithTheRealShell(env.Case):
         with patch.object(game_version, "choose", side_effect=OSError):
             body.way.activated.emit(1)
         self.assertIn("没存上", body.line.note.text())
+
+    def test_run_it_my_way(self):
+        """选的服和开着的游戏不是一个：设置里和首页那条提示旁边都能点「就按我选的跑」，点过记住这一对，随时改得回来（主人 2026-12-30）。"""
+        from tempfile import TemporaryDirectory
+        from src.kibo import consent, game_version
+        from src.ui import actions, ui_state
+        from src.ui.panels import p_set
+        folder = Path(self.enterContext(TemporaryDirectory()))
+        for name in ("SERVER", "CHOICE"):
+            self.enterContext(patch.object(game_version, name, folder / f"{name}.json"))
+        body = p_set.ServerPanel()
+        body.setParent(self.window)
+        body.show()
+        env.pump()
+        self.assertFalse(body.force.isVisible())
+        game_version.choose("zh-CN")
+        body.sync()
+        self.assertFalse(body.force.isVisible(), "还没见过开着的游戏是哪个服")
+        game_version.met("ja", "")
+        body.sync()
+        self.assertEqual((True, "我知道，就按我选的跑"), (body.force.isVisible(), body.force.text()))
+        for word in ("你选的是国服", "开着的游戏是日服", "改选日服"):
+            self.assertIn(word, body.line.note.text())
+        body.force.clicked.emit()
+        self.assertEqual(("zh-CN", "ja"), (game_version.forced("ja"), game_version.server()))
+        self.assertEqual("不强制了", body.force.text())
+        for word in ("按国服", "日服", "付费"):
+            self.assertIn(word, body.line.note.text())
+        row = next(row for row in p_set.ConsentPanel()._agreed() if "按我选的服跑" in row[0])
+        self.assertIn("选国服，游戏是日服", row[0])
+        body.force.clicked.emit()
+        self.assertEqual(("", "zh-CN"), (game_version.forced("ja"), game_version.server()))
+        body.way.activated.emit(0)
+        self.assertFalse(body.force.isVisible(), "改回自动认，就没有对不上")
+        # 首页那条提示：点了记住，接着按那一块的大按钮
+        game_version.choose("zh-CN")
+        game_version.met("ja", "")
+        shell, did = self.window._kibo_shell, []
+        shell.toast = lambda text, *_a, **_k: did.append(text)
+        main = ui_state.Button("再来", "start_run")
+        with patch.object(shell, "do", lambda press, *_a, **_k: did.append(press)):
+            shell._do_force_server(main)
+            self.assertEqual(("zh-CN", main), (game_version.forced("ja"), did[-1]))
+            consent.withdraw("force_server", "zh-CN:ja")
+            did.clear()
+            with patch.object(actions, "nod", return_value=False):
+                shell._do_force_server(main)
+            self.assertEqual((1, ""), (len(did), game_version.forced("ja")), "没存上的不开始，说一声")
 
     def test_close_choice_agrees_with_the_shell(self):
         from src.ui.panels import p_set

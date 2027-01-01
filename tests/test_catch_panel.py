@@ -315,6 +315,28 @@ class PanelTests(AutoPanels):
             self.assertEqual(["加多利"], [one.name for one in known(self.skips.Skips())])
         self.assertTrue(names <= {row[0] for row in SPECIES.values()})
 
+    def test_special_mimics_follow_this_page(self):
+        """「特殊的就抓」开通了才有那一行字。两处「加一种」都找得到宝箱怪，加上以后，开出来的那只飞过去以前就照它查。"""
+        from src.kibo import chest_book, mimics
+        from src.kibo.species_index import SPECIES
+        body = self.body_()
+        self.assertFalse(body.rare.isVisible())
+        self.enterContext(patch.object(chest_book, "CATCH_RARE", True))
+        body.sync()
+        self.assertTrue(body.rare.isVisible())
+        self.assertIn("每日宝箱里开出来的特殊宝箱怪也照这一页", body.rare.text())
+        for finder in (body.finder, body.picks_finder):
+            finder.add.clicked.emit()
+            finder.word.insert("宝箱")
+            self.assertEqual([(mimics.CODE, "宝箱怪")], [(one.id, one.name) for one in finder.list.rows.rows])
+            enter(finder.word)
+            env.pump()
+        self.assertEqual((SPECIES[mimics.CODE][0], True), ("宝箱怪", SPECIES[mimics.CODE][6]))
+        self.assertTrue(self.skips.load().surely(["宝箱怪"]))
+        self.assertEqual("它是闪光宝箱怪，你点过名不抓。", self.skips.load().why(mimics.CODE, ("闪光",)))
+        row, = catch_cards.load().rows_for(mimics.CODE, ("闪光",))
+        self.assertEqual("宝箱怪", row.name)
+
     def test_a_row_with_nothing_ticked_stays(self):
         self.write(rows=[(DORI, "加多利", ["闪光"])])
         body = self.body_()

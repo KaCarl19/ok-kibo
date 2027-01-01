@@ -221,7 +221,7 @@ class Registry(unittest.TestCase):
         self.assertEqual(len(names), len(set(names)))
 
     def test_simple_mode_pages(self):
-        self.assertEqual(["home", "map", "found", "daily", "raise", "tools", "child", "help", "setting"], [key for key, page in registry.PAGES.items() if "simple" in page.modes])
+        self.assertEqual(["home", "map", "found", "daily", "chain", "raise", "tools", "mods", "child", "help", "setting"], [key for key, page in registry.PAGES.items() if "simple" in page.modes])
 
     def test_a_page_nobody_registered(self):
         spec, page = registry.loose("abc_1", "我的脚本", "file")
@@ -878,6 +878,25 @@ class Editing(Base):
             while (widget := widget.nextInFocusChain()) not in sum(buttons, []):
                 pass
         self.assertEqual(buttons[2] + buttons[0] + buttons[1], chain)
+
+    def test_tab_order_only_checks_widgets_in_the_requested_areas(self):
+        class Button(QPushButton):
+            checked = 0
+
+            def focusPolicy(self):
+                self.checked += 1
+                return super().focusPolicy()
+
+        window = QWidget()
+        here, away = QWidget(window), QWidget(window)
+        first, moved = Button(here), Button(away)
+        in_order([here])
+        self.assertGreater(first.checked, 0)
+        self.assertEqual(moved.checked, 0, "切页不必逐个问其他页的控件能不能按 Tab")
+        moved.setParent(here)
+        in_order([here])
+        self.assertGreater(moved.checked, 0, "隐藏着但已经挪进来的也要排到")
+        self.assertIs(first.nextInFocusChain(), moved)
 
 
 if __name__ == "__main__":

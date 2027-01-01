@@ -104,9 +104,63 @@ class World:
         pass
 
 
+class Backwards(World):
+    """刚传送进来、刚骑上：读到的是身子朝哪，镜头正好反着（2026-12-31 实机，差 176 度）。"""
+
+    def yaw(self):
+        return (super().yaw() + 180.) % 360
+
+
+class Sliding(World):
+    """飞到口外的时候还没停稳，头一下按下去滑过了头。"""
+    slide = 8.
+
+    def forward(self, seconds, enough=lambda _: False):
+        super().forward(seconds, enough)
+        a, self.slide, far = math.radians(self.true), 0., self.slide
+        self.x, self.y = self.x + math.sin(a) * far / S, self.y - math.cos(a) * far / S
+        self.trail.append((self.t, self.x, self.y))
+
+
+class Numb(World):
+    """推鼠标没反应：朝着反方向一直飞。"""
+
+    def turn(self, degrees):
+        pass
+
+
 class Flying(unittest.TestCase):
     def fly(self, world, path=NODES, **more):
         follow(world, path, S, BENT.lid, **more)
+
+    def test_the_heading_was_read_backwards(self):
+        """头一下朝反方向飞出去了：不是撞住，是方向认反了。照飞出去的方向改准，掉头接着飞，不越飞越远。"""
+        for seed in range(40):
+            world = Backwards(seed, at=(1000, 1330))
+            world.z = 105.
+            self.fly(world, inside=True)
+            with self.subTest(seed):
+                self.assertLess(math.dist((world.x, world.y), NODES[-1][:2]) * S, 5.)
+                self.assertEqual(0, world.hits)
+                self.assertLess(max(y for _, x, y in world.trail), 1400 + 20. / S)
+
+    def test_going_past_the_first_point_is_not_a_bump(self):
+        """滑过了口外那一点，再飞回来就是，不能说「洞里有东西挡着」（2026-12-31 实机，两回都是这么放弃的）。"""
+        for seed in range(40):
+            world = Sliding(seed, at=(1000, 1424))
+            self.fly(world)
+            with self.subTest(seed):
+                self.assertEqual([], world.said)
+                self.assertLess(math.dist((world.x, world.y), NODES[-1][:2]) * S, 5.)
+
+    def test_it_never_wanders_off(self):
+        """怎么转都不对、离走廊越来越远：偏出二十米当场停。"""
+        for seed in range(20):
+            world = Numb(seed, at=(1000, 1390))
+            world.true = 160. + seed
+            with self.subTest(seed), self.assertRaises(Shut):
+                self.fly(world)
+            self.assertLess(math.dist((world.x, world.y), (1000, 1390)) * S, 35.)
 
     def test_in_one_mouth_and_out_of_the_other(self):
         slow = []

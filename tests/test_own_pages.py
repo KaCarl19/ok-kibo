@@ -605,6 +605,7 @@ class LeftColumn(Advanced):
 
     def test_one_step_is_one_place(self):
         """左栏下面还有没登记的页（框架自带的、导入的脚本）：自己建的往上移一下就是一位，往下也移得动。"""
+        self.size(1100, 900)                                      # 左栏要全露出来才好按位置比：再矮就要往下滚
         for name in ("脚本", "模板"):
             self.window.add_page(QWidget(), "file", name, "run")
         self.make()

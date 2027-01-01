@@ -91,7 +91,7 @@ def maps(folder, summary):
         key = REGIONS.get(name.strip(), name.strip())
         if key not in REGIONS.values():
             continue
-        gaps = re.search(r"跳点：补飞前 (\d+)，补飞后剩余 (\d+)", part)
+        gaps = re.search(r"(?:没飞到的点：回头补之前|跳点：补飞前) (\d+)(?: 个，补完还剩|，补飞后剩余) (\d+)", part)          # 后一种是 1.3.0 以前的写法
         fixed = re.search(r"假定离地 30 米的航迹覆盖 (\d+) 个", part)
         data[key] = {"跳点": int(gaps[1]) if gaps else None,
                      "剩余跳点": int(gaps[2]) if gaps else None,

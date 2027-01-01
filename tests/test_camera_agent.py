@@ -414,6 +414,36 @@ class ServerTests(unittest.TestCase):
                 self.assertEqual({"ok": True} if sent else {"ok": True, "late": True}, ca.InputServer(backend, "t").handle({"cmd": "click", "x": .12, "y": .6, "expires": expires}))
                 self.assertEqual([("click", .12, .6, expires)] if sent else [], backend.events)
 
+    def test_a_click_with_alt_is_one_piece(self):
+        """大世界里露出鼠标点一下：按住 Alt、点、松开是一条命令。分成三条的，中间识字慢了，看守先把 Alt 松了，那一下就成了挥一刀。"""
+        alt, now = ca.vk_code("alt"), [0.]
+        for broken in (None, ValueError("被挡住了"), RuntimeError("Windows 不收"), ca.TooLate("晚了")):
+            backend = FakeBackend()
+            server = ca.InputServer(backend, "t", clock=lambda: now[0])
+            server.sleep = lambda s: (backend.events.append(("sleep", s)), now.__setitem__(0, now[0] + s))
+            if broken:
+                backend.click = Mock(side_effect=broken)
+            reply = server.handle({"cmd": "click", "x": .15, "y": .04, "alt": True})
+            keys = [e for e in backend.events if e[0] in ("key", "click")]
+            self.assertEqual([("key", alt, True), *([] if broken else [("click", .15, .04)]), ("key", alt, False)], keys)
+            self.assertEqual((set(), None if not broken or isinstance(broken, ca.TooLate) else str(broken)), (server.held, reply.get("error")))
+            self.assertEqual(isinstance(broken, ca.TooLate), reply.get("late", False))
+        server = ca.InputServer(FakeBackend(), "t")
+        server.handle({"cmd": "key_down", "key": "w"})
+        self.assertIn("error", server.handle({"cmd": "click", "x": .15, "y": .04, "alt": True}), "别的键还按着，不凑")
+        self.assertEqual([("key", ca.vk_code("w"), True)], server.backend.events)
+
+    def test_alt_that_would_not_come_up_is_kept_for_the_watchdog(self):
+        backend, alt = FakeBackend(), ca.vk_code("alt")
+        server, real = ca.InputServer(backend, "t"), backend.key
+        server.sleep = lambda s: None
+        backend.key = lambda vk, down: real(vk, down) if down else (_ for _ in ()).throw(OSError("松不开"))
+        self.assertEqual({"error": "松键失败"}, server.handle({"cmd": "click", "x": .15, "y": .04, "alt": True}))
+        self.assertEqual({alt}, server.held)
+        backend.key = real
+        self.assertTrue(server.watchdog_tick())
+        self.assertEqual(("key", alt, False), backend.events[-1])
+
     def test_a_click_that_became_late_on_the_way(self):
         """鼠标挪过去要停一下，这中间过了时限，也不按。"""
         for left, pressed in ((1., True), (.02, False), (None, True)):
@@ -833,6 +863,19 @@ class LostHelperTests(unittest.TestCase):
         self.assertEqual(self.asked, [("key_up", "space")])
         self.assertEqual(client.cut, {"space"})
 
+    def test_alt_held_for_a_click_is_let_go_too(self):
+        """按着 Alt 点左上角的时候助手没了：Alt 一直按着，后面的键全成了组合键。"""
+        client = self.client
+        threading.Timer(.15, self.die).start()
+        with self.assertRaisesRegex(ca.ChildInputLost, "禁止重放"):
+            client.call("click", x=.15, y=.04, alt=True)
+        self.assertEqual({"alt", "mouse_left"}, client.cut)
+        self.assertIn(("key_up", "alt"), self.asked)
+        self.start()
+        client.regain(sleep=lambda s: None)
+        client.call("click", x=.15, y=.04, alt=True)
+        self.assertEqual({}, client._down, "做完了的不留着")
+
     def test_nothing_is_pressed_after_a_break_until_it_was_taken_up_again(self):
         """断的时候键都松了，人可能也不在原地：照断之前的样子接着按，会飞错地方。"""
         client = self.client
@@ -1249,8 +1292,153 @@ class OwnInputTests(unittest.TestCase):
 
     def test_the_helper_still_finds_the_window_itself(self):
         """自己桌面上的改动没带到后台桌面的助手里。版本号跟着命令走，加了命令才动。"""
-        self.assertEqual((15, "子会话里没找到游戏窗口"), (ca.VERSION, ca.SendInputBackend.MISSING))
-        self.assertLessEqual({"hover", "launcher_off"}, ca.COMMANDS)
+        self.assertEqual((17, "子会话里没找到游戏窗口"), (ca.VERSION, ca.SendInputBackend.MISSING))
+        self.assertLessEqual({"hover", "launcher_off", "wake"}, ca.COMMANDS)
+
+
+class Desk(Windows):
+    """后台桌面里的 Windows，会换前台。free：几回以后才肯换（平常只让刚有过输入的程序换，点过一下 Alt 才肯）。"""
+    MINE = 55
+
+    def __init__(self, stiff=False):
+        super().__init__()
+        self.stiff, self.alt, self.fronts, self.hung, self.focus, self.on, self.open = stiff, False, [], False, True, True, False
+
+    def SetForegroundWindow(self, hwnd):
+        if self.stiff and not self.alt:
+            return 0
+        self.front = hwnd
+        self.fronts.append(hwnd)
+        return 1
+
+    def press(self, vk, down):
+        super().press(vk, down)
+        self.alt |= vk == 0x12 and down
+
+    def IsHungAppWindow(self, hwnd):
+        return self.hung
+
+    def IsWindowEnabled(self, hwnd):
+        return self.on
+
+    def GetWindowThreadProcessId(self, hwnd, ref):
+        if ref is not None:
+            ref._obj.value = hwnd
+        return 700 + hwnd
+
+    def GetGUIThreadInfo(self, thread, ref):
+        ref._obj.hwndFocus = self.GAME if self.focus else None
+        return 1
+
+    def FindWindowW(self, kind, title):
+        return self.GAME
+
+
+class WakeTests(unittest.TestCase):
+    """wake：画面还在动、按键却不理的游戏，松一遍键，让前台离开它一下再回来。只在后台桌面里，绝不点鼠标。"""
+
+    def setUp(self):
+        self.os, self.now = Desk(), [100.]
+        self.enterContext(patch.multiple(ca.time, monotonic=lambda: self.now[0], sleep=lambda s: self.now.__setitem__(0, self.now[0] + s)))
+        self.session, self.console = 3, 1
+        self.enterContext(patch.object(ca, "_session_id", lambda: self.session))
+        self.enterContext(patch("ctypes.windll", SimpleNamespace(kernel32=SimpleNamespace(WTSGetActiveConsoleSessionId=lambda: self.console))))
+        names = {Windows.GAME: "AzurPromilia.exe", Windows.OTHER: "SearchHost.exe"}
+        self.enterContext(patch("psutil.Process", lambda pid: SimpleNamespace(name=lambda: names[pid])))
+        self.enterContext(patch.multiple("win32gui", CreateWindowEx=self.made, DestroyWindow=self.gone, ShowWindow=Mock(), PumpWaitingMessages=Mock(),
+                                         GetClassName=lambda hwnd: {Windows.GAME: "UnityWndClass"}.get(hwnd, "SearchWindow"), create=True))
+        backend = ca.SendInputBackend.__new__(ca.SendInputBackend)
+        backend.user32, backend.closed = self.os, []
+        self.server = ca.InputServer(backend, "tok", clock=lambda: self.now[0])
+
+    def made(self, *what):
+        self.os.open = True
+        return Desk.MINE
+
+    def gone(self, hwnd):
+        self.os.open = False
+
+    def wake(self, **more):
+        return self.server.handle({"cmd": "wake", "session": 3, **more})
+
+    def test_the_focus_leaves_and_comes_back(self):
+        got = self.wake()
+        self.assertEqual((True, True, True, "game", False), (got["ok"], got["left"], got["back"], got["front"], got["hung"]))
+        self.assertEqual(([Desk.MINE, Windows.GAME], Windows.GAME, False), (self.os.fronts, self.os.front, self.os.open), "自己开的小窗要收掉")
+        self.assertLess(self.now[0] - 100., 2.5, "主程序最多等 3 秒，超过就当助手断了")
+
+    def test_every_key_we_use_is_let_go_even_when_none_is_held(self):
+        """卡住的时候松键丢了：Windows 这边早就松了，游戏还当它按着。"""
+        self.wake()
+        ups = {vk for vk, down, _ in self.os.sent if not down}
+        self.assertLessEqual({ord("W"), ord("M"), 0x20, 0x11, 0x12, 0x10}, ups)
+        self.assertEqual([], [row for row in self.os.sent if row[1]], "一个键都不按下去")
+
+    def test_never_a_click(self):
+        """连松鼠标键也只松真按着的：没按着却来一个松开，说不准游戏当成什么。"""
+        for hands in (set(), {1}):
+            self.os.sent.clear()
+            self.os.hands = hands
+            self.wake()
+            self.assertEqual([(1, False)] * bool(hands), sorted({row[:2] for row in self.os.sent if row[0] in ca.BUTTON_EVENTS}))
+        self.assertEqual(0, self.os.moved)
+
+    def test_what_it_saw_before_touching_anything(self):
+        self.os.hands, self.os.front, self.os.focus, self.os.on = {0x12, 0x5B}, Windows.OTHER, False, False
+        got = self.wake()
+        self.assertEqual(("other", "SearchWindow", "SearchHost.exe", ["alt", "win"], False, False),
+                         (got["front"], got["front_class"], got["front_exe"], got["keys"], got["focus"], got["enabled"]))
+        self.os.front = 0
+        self.assertEqual("none", self.wake()["front"], "最前面一个窗口都没有，和游戏在最前面不是一回事")
+
+    def test_the_window_in_front_is_gone_when_asked(self):
+        self.os.front = Windows.OTHER
+        with patch("win32gui.GetClassName", side_effect=Exception("没有这个窗口")):
+            got = self.wake()
+        self.assertEqual((True, "other", "", ""), (got["ok"], got["front"], got["front_class"], got["front_exe"]))
+
+    def test_windows_wants_an_alt_first(self):
+        self.os.stiff = True
+        got = self.wake()
+        self.assertEqual((True, True, Windows.GAME), (got["left"], got["back"], self.os.front))
+        self.assertEqual({0x12}, {vk for vk, down, _ in self.os.sent if down})
+        self.assertNotIn(0x12, self.os.down)
+
+    def test_windows_never_lets_it(self):
+        """怎么都换不走：说没离开过，不赖着等，主程序三秒等不到回话就当助手断了。"""
+        self.os.SetForegroundWindow = lambda hwnd: 0
+        got = self.wake()
+        self.assertEqual((False, True, False), (got["left"], got["back"], self.os.open))
+        self.assertLess(self.now[0] - 100., 2.5)
+
+    def test_a_game_windows_calls_hung_is_left_alone(self):
+        self.os.hung = True
+        got = self.wake()
+        self.assertEqual((True, False, []), (got["hung"], got["left"], self.os.fronts))
+
+    def test_only_in_the_background_desktop(self):
+        for session, console, said in ((1, 1, 1), (None, 1, None), (3, 1, 4), (3, 1, None)):
+            with self.subTest(session=session, said=said):
+                self.session, self.console = session, console
+                self.assertIn("error", self.wake(session=said))
+        self.session, self.console = 3, 1
+        self.assertIn("error", self.wake(x=.5), "多一个字段都不收")
+        self.assertIn("error", self.server.handle({"cmd": "wake"}))
+        self.assertEqual(([], []), (self.os.fronts, self.os.sent))
+
+    def test_no_such_door_on_his_own_desktop(self):
+        self.assertNotIn("wake", ca.OwnInput.COMMANDS)
+        with self.assertRaises(ValueError):
+            OnFake(self.os).wake()
+        self.assertEqual([], self.os.fronts)
+
+    def test_the_game_is_back_in_front_even_when_something_breaks(self):
+        """换到一半出了错：游戏照样请回最前面，看到的照样交回去，日志里要写。"""
+        for broken in ("PumpWaitingMessages", "CreateWindowEx"):
+            with self.subTest(broken), patch(f"win32gui.{broken}", side_effect=OSError("坏了")):
+                got = self.wake()
+                self.assertEqual((False, True, "OSError", "game"), (got["left"], got["back"], got["why"], got["front"]))
+                self.assertEqual((Windows.GAME, False), (self.os.front, self.os.open))
 
 
 if __name__ == "__main__":

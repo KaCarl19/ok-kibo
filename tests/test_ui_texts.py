@@ -63,6 +63,21 @@ class LookupTests(unittest.TestCase):
 
 
 class SentenceTests(unittest.TestCase):
+    def test_short_instructions_still_say_what_to_do_and_what_can_go_wrong(self):
+        for key, required in (
+                ("mods.coming_how", ("安装", "更新")),
+                ("hunt.tiers_note", ("游戏里的大地图", "左上角", "等级")),
+                ("phone.first", ("Windows", "专用网络", "允许")),
+                ("phone.plain", ("家里", "没有加密", "Wi-Fi", "看到", "操作")),
+                ("grab.need", ("跟前", "20 米", "站在地上", "普通")),
+                ("tools.about", ("解谜", "地图", "自己")),
+                ("ai.unchecked", ("还没有真的连过", "第 4 步"))):
+            with self.subTest(key=key):
+                words = texts.t(key)
+                for term in required:
+                    self.assertIn(term, words)
+                self.assertLessEqual(len(words), 40)
+
     def test_no_key_written_twice(self):
         """字典里同一个编号写两遍，Python 不报错，前一句就悄悄没了。"""
         tree = ast.parse((ROOT / "src/ui/texts.py").read_text(encoding="utf-8"))

@@ -402,7 +402,7 @@ class BackfillPointTests(unittest.TestCase):
                 patch.object(KiboRouteTask, "_backfill_terrain", return_value=((), 90.)):
             ok, why = KiboRouteTask._backfill_point(me, nav, Route("补飞", "xysg", [Waypoint(100., 0.)]),
                                                     lambda: fix(0., 0.), Mock(), True)
-        self.assertEqual((ok, why), (False, "补飞受阻"))
+        self.assertEqual((ok, why), (False, "路上有东西挡着"))
         self.assertEqual(nav.flight.height, 0.)
         self.assertEqual(nav.flight.target, 50.)
 

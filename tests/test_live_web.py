@@ -21,6 +21,22 @@ from src.kibo.sweep_store import SweepStore
 
 
 class LiveWebTests(unittest.TestCase):
+    def test_clock_rollback_drops_future_cache_and_accepts_the_next_picture(self):
+        from src.kibo import live_web
+        frame = live_web.LiveFrame(SimpleNamespace(route_region="xysg"))
+        executor = Mock(_last_frame=np.zeros((24, 40, 3), np.uint8), _last_frame_time=7200., current_task=object())
+        fake = SimpleNamespace(og=SimpleNamespace(executor=executor))
+        wall, ticks = 7200., 0.
+        with patch.dict("sys.modules", ok=fake), patch.object(live_web, "time", SimpleNamespace(
+                time=lambda: wall, monotonic=lambda: ticks)):
+            self.assertEqual(7200., frame()[1])
+            wall, ticks = 3600., 1.1
+            self.assertIsNone(frame())
+            executor._last_frame_time = wall = 3601.
+            ticks += 1.1
+            self.assertEqual(3601., frame()[1])
+            executor.method.get_frame.assert_not_called()
+
     def test_frame_endpoint(self):
         with TemporaryDirectory() as folder:
             path = Path(folder)

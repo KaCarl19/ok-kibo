@@ -292,13 +292,19 @@ class RoundTests(unittest.TestCase):
             self.task._egg_round("xysg", self.nav, lambda: self.at, flying)
         return [(nest.id, egg, why) for _, nest, egg, why in self.task._run_summary.eggs]
 
+    def test_a_book_that_cannot_be_written_does_not_end_the_round(self):
+        """盘满了、被占着：这一个蛋没记下来，后面的照样去捡。"""
+        with patch.object(egg_sightings, "picked", side_effect=PermissionError("被占着")):
+            self.assertEqual([(1, "蛋·风", ""), (2, "蛋·火", ""), (3, "蛋·水", "")], self.go("蛋·风", "蛋·火", "蛋·水"))
+        self.assertEqual([1, 2, 3], [call.kwargs["egg_done"] for call in self.task._recorder.flight.call_args_list])
+
     def test_picks_them_one_after_another_and_remembers(self):
         self.assertEqual([(1, "蛋·风", ""), (2, "蛋·火", ""), (3, "蛋·水", "")], self.go("蛋·风", "蛋·火", "蛋·水"))
         self.assertEqual([(1000., True), (1200., True), (5000., False)], self.flown)      # 近的直接飞，远的先传送
         self.assertEqual({1: "picked", 2: "picked", 3: "picked"}, self.marks)
         self.assertEqual([1, 2, 3], [call.kwargs["egg_done"] for call in self.task._recorder.flight.call_args_list])
         self.assertEqual((5000., 5000., 100.), self.nav.exact_stood)                      # 下一程从石头顶上起飞，高度是准的
-        self.assertEqual(3, self.task._mark_teleport_ground.call_count)
+        self.assertEqual([dict(scan=False)] * 3, [call.kwargs for call in self.task._mark_teleport_ground.call_args_list], "捡完就走，不在原地多站一秒半记扫图账")
 
     def test_the_edge_of_the_map_is_not_a_teleport(self):
         self.nests, self.doors = [Nest(4, "随机蛋巢", 9000., 9000., 100., HAS)], self.doors[2:]
@@ -685,7 +691,7 @@ class AfterRunTests(unittest.TestCase):
 
     def test_a_run_told_to_stop_stays_stopped(self):
         """「发现后」设成记录并停止，补飞时找到了一只：不能又飞走去捡几十分钟的蛋。"""
-        self.task._run_summary = NS(cancelled="已按发现特殊奇波后的设置停止补飞", flown=False)
+        self.task._run_summary = NS(cancelled="已按发现特殊奇波后的设置停下", flown=False)
         self.assertEqual([], self.go())
         self.assertIn("发现特殊奇波", self.task.log_info.call_args.args[0])
         self.assertFalse(self.task._run_summary.flown)

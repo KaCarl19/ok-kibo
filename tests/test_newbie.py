@@ -149,7 +149,7 @@ class ListTests(unittest.TestCase):
 class TipTests(unittest.TestCase):
     def test_each_page(self):
         from src.ui.panels import registry
-        want = dict(map="tap", found="look", daily="move", tools="look", auto="move", hunt="move", box="tap", ai="send", stats="look") | {"raise": "tap"}
+        want = dict(map="tap", chain="move", found="look", daily="move", tools="tap", auto="move", hunt="move", box="tap", ai="send", stats="look", mods="look") | {"raise": "tap"}
         got = {page: tip for page in registry.PAGES if (tip := newbie.tip(page, facts())) is not None}
         self.assertEqual(want, {page: tip.label for page, tip in got.items()})
         self.assertEqual({"map", "hunt"}, {page for page, tip in got.items() if tip.first}, "自己出的只有两页")

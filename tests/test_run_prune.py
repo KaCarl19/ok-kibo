@@ -58,6 +58,25 @@ class PruneTests(unittest.TestCase):
         prune(self.root, keep=5)
         self.assertEqual(5, len(self.left(flown)))
 
+    def test_kept_runs_only_need_the_first_picture(self):
+        """保护的趟不用翻，最近要留的趟找到第一张就够了；该清的还要清完。"""
+        from unittest.mock import patch
+        from src.kibo.run_recorder import pictures_of
+
+        old, kept, marked, writing = (self.run_folder(f"2026120{k}_010000") for k in range(1, 5))
+        (marked / "keep.txt").touch()
+        seen = []
+
+        def counted(folder):
+            for picture in pictures_of(folder):
+                seen.append(folder)
+                yield picture
+
+        with patch("src.kibo.run_recorder.pictures_of", counted):
+            self.assertEqual((3, 15), prune(self.root, keep=1, writing=writing))
+        self.assertEqual([kept, old, old, old], seen)
+        self.assertEqual((2, 5, 6, 5), tuple(len(self.left(f)) for f in (old, kept, marked, writing)))
+
     def test_marked_runs_and_other_folders_stay(self):
         kept = self.run_folder("20261201_010000", extra=("keep.txt",))
         other = self.run_folder("我自己放的")
@@ -139,6 +158,24 @@ class NewestTests(unittest.TestCase):
         self.shots(9)
         self.assertEqual(4, keep_newest(self.root, r"shot_.+\.png", 2, at_once=4))
         self.assertEqual({f"shot_{k}.png" for k in (4, 5, 6, 7, 8)}, self.left())
+
+    def test_future_files_do_not_push_out_new_ones_after_clock_rollback(self):
+        from unittest.mock import patch
+        self.shots(4, age=10)
+        self.shots(2, "shot_before_{}.png", age=-3600)
+        with patch("src.kibo.run_recorder.time.time", return_value=self.now):
+            self.assertEqual(2, keep_newest(self.root, r"shot_.+\.png", 2, 20))
+        self.assertEqual({"shot_2.png", "shot_3.png", "shot_before_0.png", "shot_before_1.png"}, self.left())
+        with patch("src.kibo.run_recorder.time.time", return_value=self.now + 7200):
+            self.assertEqual(2, keep_newest(self.root, r"shot_.+\.png", 2, 20))
+
+    def test_file_clock_a_few_milliseconds_ahead_still_counts(self):
+        from unittest.mock import patch
+        self.shots(4)
+        os.utime(self.root / "shot_3.png", (self.now + .015,) * 2)
+        with patch("src.kibo.run_recorder.time.time", return_value=self.now):
+            self.assertEqual(2, keep_newest(self.root, r"shot_.+\.png", 2))
+        self.assertEqual({"shot_2.png", "shot_3.png"}, self.left())
 
     def test_one_that_is_open_is_skipped(self):
         self.shots(4)

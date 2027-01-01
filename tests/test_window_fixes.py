@@ -152,53 +152,110 @@ class WindowFixesTests(unittest.TestCase):
             mock.assert_called_once_with(self.window)
 
 
-class HotkeyTakenTests(unittest.TestCase):
-    """停止键被别的软件占着，状态条要知道。真的全局热键一个都不登记，全走假的 user32。"""
+class PauseKeyTests(unittest.TestCase):
+    """暂停键的信号也从顶栏自己的线程里来，在界面线程里办。占键、哪些键能选在 test_hotkeys.py，该做什么在 test_ui_actions.py。"""
 
     def setUp(self):
-        from ok.ui.qt.shell import run_bar
-        from src.ui.ok_patches import remember_if_the_hotkey_works
-        self.user = SimpleNamespace(UnregisterHotKey=Mock(), RegisterHotKey=Mock(return_value=0), PeekMessageW=Mock(return_value=0))
-        self.enterContext(patch.object(run_bar, "windll", SimpleNamespace(user32=self.user)))
-        self.enterContext(patch.object(run_bar.RunBar, "_rebind_hotkey", run_bar.RunBar._rebind_hotkey))
-        self.enterContext(patch.object(run_bar.RunBar, "_kibo_hotkey", False, create=True))
-        remember_if_the_hotkey_works(run_bar)
-        self.options, posted = {"Start/Stop": "F9"}, []
-        self.posted = posted
-        self.bar = type("Bar", (), {"_rebind_hotkey": run_bar.RunBar._rebind_hotkey, "_check_hotkey": run_bar.RunBar._check_hotkey})()
-        self.bar.basic_options, self.bar.current_hotkey = self.options, "UNINIT"
-        self.bar.handler = SimpleNamespace(post=lambda call, delay=0: posted.append((call, delay)))
+        with patch.dict(os.environ, {"QT_QPA_PLATFORM": "offscreen"}):
+            self.app = QApplication.instance() or QApplication([])
+        from src.ui import hotkeys, window_fixes
+        self.keys, self.window = hotkeys, QWidget()
+        self.addCleanup(self.window.deleteLater)
+        self.window.run_bar = Bar()
+        self.window.run_bar.setParent(self.window)
+        window_fixes.stop_key(self.window)
+        self.enterContext(patch.object(hotkeys, "key", lambda which: {"stop": "F9", "pause": "F10"}[which]))
+        self.enterContext(patch.object(hotkeys, "waiting", None))
 
-    def look(self):
-        """框架每 0.1 秒看一次换没换键，走的是它自己的代码。"""
-        self.bar._check_hotkey()
-        return [call for call, delay in self.posted if delay > 1]
+    def press(self, said=""):
+        """返回在哪个线程里办的。"""
+        seen = []
+        with patch("src.ui.actions.press_pause", lambda: seen.append(threading.current_thread()) or said):
+            thread = threading.Thread(target=self.window.run_bar._kibo_pause)
+            thread.start()
+            thread.join()
+            self.app.processEvents()
+        return seen
 
-    def test_taken_then_free(self):
+    def test_heard_in_the_interface_thread(self):
+        self.window._kibo_shell = SimpleNamespace(pause_heard=Mock())
+        self.assertEqual([threading.main_thread()], self.press("停不下来"))
+        self.window._kibo_shell.pause_heard.assert_called_once_with("停不下来")
+
+    def test_the_old_interface_says_it_too(self):
+        with patch("ok.ui.qt.kit.feedback.show_toast") as toast:
+            self.press()
+            toast.assert_not_called()
+            self.press("停不下来")
+        self.assertEqual("停不下来", toast.call_args.args[1])
+
+    def test_a_box_that_waits_for_a_key_gets_it(self):
+        """正在选键的时候按到了现在用着的键：是在选，不是要暂停。"""
+        self.keys.waiting = box = SimpleNamespace(take=Mock())
+        self.assertEqual([], self.press())
+        box.take.assert_called_once_with("F10")
+
+    def test_the_stop_key_stops_first(self):
+        """有事在做，按了就是真的要停，哪怕正开着选键的框。"""
+        self.keys.waiting = box = SimpleNamespace(take=Mock())
+        with patch("src.ui.actions.stop_all", lambda: [SimpleNamespace(name="自动跑图")]):
+            self.window.run_bar.toggle_requested.emit()
+        box.take.assert_not_called()
+        with patch("src.ui.actions.stop_all", lambda: []):
+            self.window.run_bar.toggle_requested.emit()
+        box.take.assert_called_once_with("F9")
+
+
+class KeysStayOutTests(unittest.TestCase):
+    """点进后台桌面那个小窗以后，组合键留在外面，停止键、暂停键才收得到。没有真的去连。"""
+
+    def view(self, **more):
+        from src.ui import ok_patches
+        calls = []
+
+        class View:
+            def _sync_native_window(self):
+                calls.append(self._rdp and self._rdp.SecuredSettings3.KeyboardHookMode)
+        ok_patches.keys_stay_out_here(View)
+        ok_patches.keys_stay_out_here(View)                    # 装两遍不能套两层
+        view = View()
+        vars(view).update(dict(_rdp=SimpleNamespace(SecuredSettings3=SimpleNamespace(KeyboardHookMode=1)), _session_active=True, is_connected=False) | more)
+        view._sync_native_window()
+        return calls
+
+    def test_written_just_before_connecting(self):
+        self.assertEqual([0], self.view())
+
+    def test_left_alone_otherwise(self):
+        self.assertEqual([1], self.view(is_connected=True), "连上以后不许再改")
+        self.assertEqual([1], self.view(_session_active=False))
+        self.assertEqual([None], self.view(_rdp=None))
+        with patch("src.ui.ok_patches.KEYS_OUT_HERE", False):
+            self.assertEqual([1], self.view())
+
+    def test_refused(self):
+        class Shut:
+            @property
+            def SecuredSettings3(self):
+                raise OSError("不让写")
+        from src.ui import ok_patches
+        done = []
+        View = type("View", (), {"_sync_native_window": lambda self: done.append(1)})
+        ok_patches.keys_stay_out_here(View)
+        view = View()
+        view._rdp, view._session_active, view.is_connected = Shut(), True, False
         with self.assertLogs("ok.kibo.ok_patches", "WARNING"):
-            retry, = self.look()
-        self.assertIs(False, self.bar._kibo_hotkey_ok)
-        self.posted.clear()
-        self.assertEqual([], self.look(), "没换键，框架自己不会再试")
-        self.assertEqual(0x4000, self.user.RegisterHotKey.call_args.args[2], "按住不放只算一下，不然松开以后好几秒里再按都不算新的")
-        self.user.RegisterHotKey.return_value = 1                # 占它的软件关了
-        retry()
-        self.assertIs(True, self.bar._kibo_hotkey_ok)
+            view._sync_native_window()
+        self.assertEqual([1], done, "照旧去连")
 
-    def test_another_key_makes_the_old_retry_pointless(self):
-        with self.assertLogs("ok.kibo.ok_patches", "WARNING"):
-            retry, = self.look()
-        self.options["Start/Stop"], self.user.RegisterHotKey.return_value = "F10", 1
-        self.look()
-        count = self.user.RegisterHotKey.call_count
-        retry()
-        self.assertEqual((True, count), (self.bar._kibo_hotkey_ok, self.user.RegisterHotKey.call_count))
-
-    def test_no_key_chosen_is_not_a_failure(self):
-        self.options["Start/Stop"] = "None"
-        self.assertEqual([], self.look())
-        self.assertIs(True, self.bar._kibo_hotkey_ok)
-        self.user.RegisterHotKey.assert_not_called()
+    def test_the_framework_still_works_that_way(self):
+        """框架在写 KeyboardHookMode 以后、去连以前叫一次 _sync_native_window。换了版本先看这里。"""
+        import inspect
+        from ok.ui.qt.child_session.rdp_view import RdpView
+        source = inspect.getsource(RdpView.connect_session)
+        write, sync, go = source.index("KeyboardHookMode = 1"), source.rindex("self._sync_native_window()", 0, source.index("rdp.Connect()")), source.index("rdp.Connect()")
+        self.assertTrue(write < sync < go)
+        self.assertIn("self._session_active = True", source[write:sync])
 
 
 class SweepTests(unittest.TestCase):

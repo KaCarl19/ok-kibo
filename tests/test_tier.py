@@ -282,6 +282,19 @@ def switch(target, region="新芽山谷", **more):
     return t.SetTier(target, region, **{"consent": True, **more})
 
 
+def abroad(game, lang="zh-TW", current="當前地圖等級"):
+    """同一个假游戏，字换成繁中服的写法。"""
+    from opencc import OpenCC
+    seen, turn = game.look, OpenCC("s2t").convert
+
+    def glance():
+        view, frame = seen()
+        words = tuple(replace(word, text=turn(word.text).replace("啓", "啟").replace("當前地圖等級", current)) for word in view.words)
+        return replace(view, lang=lang, words=words), frame
+    game.look = glance
+    return game
+
+
 class NameTests(unittest.TestCase):
     def test_a_level_can_be_said_in_several_ways(self):
         for text, level in (("5", 5), (5, 5), ("第 5 档", 5), ("第三档", 3), ("灵之星流", 5), ("换成幽之星洋", 6), ("暴走", 7),
@@ -706,6 +719,14 @@ class SwitchTests(unittest.TestCase):
         self.assertEqual((done.ok, game.keys), (False, ["m"] * 3))
         self.assertIn("3 次", done.message)
 
+    def test_a_map_that_never_showed_is_told_apart(self):
+        """大地图一眼都没见过、人还在大世界里的，可能是游戏一下按键都不理了，外面要再查。打开过的、停在别的页面的、没点头的不算。"""
+        for job, more, want in ((switch(4), dict(deaf=99), True), (read(), dict(deaf=99), True), (switch(6), {}, False), (switch(4), dict(stubborn=True), False),
+                                (t.SetTier(4, "新芽山谷", consent=False), {}, False)):
+            with self.subTest(job=type(job).__name__, more=more):
+                self.assertFalse(Game(**more).run(job).ok)
+                self.assertIs(want, job.shut_out)
+
     def test_the_answer_is_still_told_when_it_gets_stuck(self):
         # 有了结论、却关不掉面板：没解锁、冷却这句话和停在哪，两样都要说
         for target, more, note, said in ((6, {}, "locked", "没解锁"), (4, {"cooling": True}, "cooling", "冷却")):
@@ -883,6 +904,22 @@ class StopTests(unittest.TestCase):
                 self.assertEqual((done.ok, game.sent), (False, []))
                 self.assertIn("外服", done.message)
 
+    def test_the_traditional_client_when_it_is_allowed(self):
+        """反复打奇波给了繁中服才做，从头走得通：读、换、调回来。「目前地圖等級」是那边可能的写法，也认。日服给了繁中服也不做。"""
+        for current in ("當前地圖等級", "目前地圖等級"):
+            for start, job, done in ((5, read(langs=("zh-CN", "zh-TW")), (True, (5, (1, 2, 3, 4, 5)))), (5, switch(1, langs=("zh-CN", "zh-TW")), (True, 1)),
+                                     (1, switch(5, langs=("zh-CN", "zh-TW")), (True, 5))):
+                game = abroad(Game(start), current=current)
+                with self.subTest(current=current, start=start, job=type(job).__name__):
+                    got = game.run(job)
+                    self.assertEqual(done, (got.ok, got.value), got.message)
+                    self.assertEqual("world", game.place)
+                    self.assertTrue(game.sent)
+        for job in (switch(4, langs=("zh-CN", "zh-TW")), read(langs=("zh-CN", "zh-TW"))):
+            game = abroad(Game(), "ja")
+            done = game.run(job)
+            self.assertEqual((False, []), (done.ok, game.sent))
+
     def test_a_map_without_a_tier(self):
         game = Game(place="map")
         words = look(*ON_MAP, ("新芽山谷", .499, .049))
@@ -989,6 +1026,7 @@ class PortTests(unittest.TestCase):
 
     def world(self, plan, game, **more):
         from tests.test_hunt_loop import World
+        from src.kibo.hunt_loop import Result
 
         class Wired(World):
             job = tierjob = None
@@ -1017,7 +1055,7 @@ class PortTests(unittest.TestCase):
                 if isinstance(move, (t.Press, t.Tap)):
                     game.act(move)
                 self.tier = game.tier
-                return move if isinstance(move, t.Done) else None
+                return Result(move.ok, move.value, move.note or move.message) if isinstance(move, t.Done) else None         # 和 HuntPort._drive 一样包一层
         return Wired(plan, **more)
 
     def test_the_loop_reads_lowers_and_restores(self):

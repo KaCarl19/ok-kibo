@@ -1,4 +1,4 @@
-"""飞过时认出哪些蛋巢有蛋：米数对得上哪个巢就是哪个，靠近看过又没有才说没有，每周三凌晨四点重来。"""
+"""飞过时认出哪些蛋巢有蛋：米数对得上哪个巢就是哪个，靠近看过又没有才说没有，每 3 天凌晨四点重来。"""
 import json
 import math
 import tempfile
@@ -48,6 +48,15 @@ class SightingsTests(unittest.TestCase):
         self.assertEqual({1: eggs.HAS, 2: eggs.NONE, 3: eggs.HAS, 4: eggs.UNKNOWN}, self.states("2026-12-22 20:00"))
         todo = eggs.todo("xysg", at("2026-12-22 20:00"))
         self.assertEqual([(1, 100., 100., 50.), (3, 700., 100., 50.)], [(n.id, n.x, n.y, n.height) for n in todo])
+
+    def test_a_run_across_the_change_is_judged_by_what_it_saw_after(self):
+        """3 点 40 分开跑，路过时 1 号有蛋；4 点换了一批，4 点 20 分又从旁边过，没有。以前照「认出过图标」算有，害「去捡蛋」白飞一趟。固定的不换，照旧。"""
+        run = self.fly("20261231_034000", 1, 3)
+        with open(run / "log.jsonl", "a", encoding="utf-8") as stream:
+            for x in range(60, 141, 5):
+                stream.write(json.dumps({"t": 2400. + x * .1, "type": "flight", "region": "xysg", "located_fix": True, "x": x, "y": 100., "exact_z": 80.}) + "\n")
+        eggs.update(run)
+        self.assertEqual({1: eggs.NONE, 2: eggs.UNKNOWN, 3: eggs.HAS, 4: eggs.UNKNOWN}, self.states("2026-12-31 04:30"), "3 号是固定的，不换")
 
     def test_nests_out_of_reach_are_known_but_not_left(self):
         """地形挡着的照随包的表；首领旁边的照这台电脑学到的圈现比；地形换了版、表没跟上的，当都去得了。"""
@@ -124,14 +133,43 @@ class SightingsTests(unittest.TestCase):
         eggs.gone("xysg", 2, at("2026-12-22 19:00"))                   # 走到跟前看过，没有
         self.assertEqual(eggs.NONE, self.states("2026-12-22 20:00")[2])
 
-    def test_everything_random_starts_over_on_wednesday_at_four(self):
-        """2026-12-23 是星期三。随机蛋巢每周那时候换一批；固定的那几个捡了以后隔 70 小时才再有。"""
+    def test_everything_random_starts_over_every_third_day_at_four(self):
+        """随机蛋巢 12-22、12-25、12-28 凌晨 4 点换，星期三不换；固定的那几个捡了以后隔 70 小时又有。"""
         eggs.update(self.fly("20261222_160000", 1, 2, 3))
-        self.assertEqual(eggs.HAS, self.states("2026-12-23 03:59")[1])
-        self.assertEqual({1: eggs.UNKNOWN, 2: eggs.UNKNOWN, 3: eggs.HAS}, {i: s for i, s in self.states("2026-12-23 04:00").items() if i < 4})
+        self.assertEqual([eggs.HAS] * 2, [self.states(when)[1] for when in ("2026-12-23 04:00", "2026-12-25 03:59")])
+        self.assertEqual({1: eggs.UNKNOWN, 2: eggs.UNKNOWN, 3: eggs.HAS}, {i: s for i, s in self.states("2026-12-25 04:00").items() if i < 4})
         eggs.picked("xysg", 3, at("2026-12-23 05:00"))
         self.assertEqual(eggs.TAKEN, self.states("2026-12-26 02:00")[3])
-        self.assertEqual(eggs.UNKNOWN, self.states("2026-12-26 03:30")[3])
+        self.assertNotIn(3, [nest.id for nest in eggs.todo("xysg", at("2026-12-26 02:00"))])
+        due = {nest.id: nest for nest in eggs.known("xysg", at("2026-12-26 03:00"))}[3]
+        self.assertEqual((eggs.DUE, at("2026-12-26 03:00")), (due.state, due.at))
+        self.assertIn(3, [nest.id for nest in eggs.todo("xysg", at("2026-12-26 03:00"))], "满了就直接去捡，不用先飞过看见")
+        for day, begun in ((21, 19), (22, 22), (24, 22), (25, 25), (30, 28), (31, 31)):
+            self.assertEqual(at(f"2026-12-{begun} 04:00"), eggs.round_of(at(f"2026-12-{day} 04:00")))
+        self.assertEqual("1 月 3 日凌晨 4 点", eggs.next_day(at("2026-12-31 04:00")))
+
+    def test_an_empty_fixed_one_counts_from_the_first_time_it_was_empty(self):
+        """捡走以后又飞过看见是空的，还是上回那一次，不能重新数 70 小时；随机的照旧记最新的。"""
+        eggs.picked("xysg", 3, at("2026-12-28 05:00"))
+        eggs.gone("xysg", 3, at("2026-12-29 05:00"))
+        eggs.picked("xysg", 1, at("2026-12-28 05:00"))
+        eggs.gone("xysg", 1, at("2026-12-29 05:00"))
+        nests = {nest.id: nest for nest in eggs.known("xysg", at("2026-12-29 06:00"))}
+        self.assertEqual((eggs.TAKEN, at("2026-12-28 05:00")), (nests[3].state, nests[3].at))
+        self.assertEqual((eggs.NONE, at("2026-12-29 05:00")), (nests[1].state, nests[1].at))
+        self.assertEqual((at("2026-12-31 03:00"), at("2026-12-31 04:00")), tuple(eggs.next_at(nests[i], at("2026-12-29 06:00")) for i in (3, 1)))
+        self.assertIsNone(eggs.next_at(eggs.Nest(9, "固定蛋点", 0., 0., 0.)))
+        eggs.gone("xysg", 3, at("2026-12-31 05:00"))                         # 满了去看，还是没有：从这一回重新数
+        self.assertEqual(eggs.NONE, {nest.id: nest for nest in eggs.known("xysg", at("2026-12-31 06:00"))}[3].state)
+
+    def test_what_changes_by_itself(self):
+        """界面攒着的几时要重新问：换了一批、哪一处等满了。"""
+        eggs.picked("xysg", 3, at("2026-12-28 05:00"))
+        before, full, new = (eggs.turns(at(when)) for when in ("2026-12-31 02:59", "2026-12-31 03:00", "2026-12-31 04:00"))
+        self.assertEqual(3, len({before, full, new}))
+        self.assertEqual(before, eggs.turns(at("2026-12-28 06:00")))
+        eggs.FILE.unlink()
+        self.assertEqual((at("2026-12-28 04:00"), 0), eggs.turns(at("2026-12-29 04:00")))
 
     def test_a_short_glimpse_is_not_proof_of_an_empty_nest(self):
         eggs.update(self.fly("20261222_160000", start=0, stop=60))     # 只在 1 号边上掠过几拍
@@ -156,6 +194,90 @@ class SightingsTests(unittest.TestCase):
         self.assertEqual([], eggs.known("fls", at("2026-12-22 20:00")))
         eggs.FILE.write_text("{坏的", encoding="utf-8")
         self.assertEqual(eggs.UNKNOWN, self.states("2026-12-22 20:00")[1])
+
+    def test_two_writers_keep_both_updates(self):
+        """第一份读完旧账后慢了一步，不能把另一份刚记下的抹掉。"""
+        from threading import Event
+        from concurrent.futures import ThreadPoolExecutor
+
+        first, second = Event(), Event()
+        load = eggs._load
+
+        def slow(*args, **kwargs):
+            rows = load(*args, **kwargs)
+            if not first.is_set():
+                first.set()
+                second.wait(.2)
+            return rows
+
+        def pick():
+            self.assertTrue(first.wait(2))
+            eggs.picked("fls", 2)
+            second.set()
+
+        with patch.object(eggs, "_load", slow), ThreadPoolExecutor(1) as pool:
+            later = pool.submit(pick)
+            eggs.picked("xysg", 1)
+            later.result(timeout=2)
+        self.assertEqual({"fls", "xysg"}, set(eggs._load()))
+
+    def test_a_broken_book_is_set_aside_and_picking_goes_on(self):
+        """蓝屏、断电留下一份全是零的，以后还得接着记。坏的改名留着。"""
+        for k, bad in enumerate((bytes(40), b"{\xe5", b"[]", b'{"xysg": []}', b'{"xysg": {"2": null}}')):
+            with self.subTest(bad), patch.object(eggs, "now", lambda k=k: at("2026-12-22 20:00") + timedelta(seconds=k)):
+                eggs.FILE.write_bytes(bad)
+                with self.assertLogs(eggs.logger, "WARNING"):
+                    eggs.picked("xysg", 1)
+                self.assertEqual({"xysg"}, set(eggs._load()))
+                self.assertEqual(eggs.TAKEN, self.states("2026-12-22 20:01")[1])
+                self.assertIn(bad, [path.read_bytes() for path in self.folder.glob("eggs.bad_*.json")])
+
+    def test_someone_reading_the_book_only_delays_the_save(self):
+        """每日那页自己读这份账，不排队。Windows 上正开着的文件换不掉，等它看完再换。"""
+        from threading import Timer
+        eggs.picked("xysg", 1)
+        reading = eggs.FILE.open("rb")
+        self.addCleanup(reading.close)
+        Timer(.05, reading.close).start()
+        eggs.picked("xysg", 2)
+        self.assertEqual({"1", "2"}, set(eggs._load()["xysg"]))
+
+    def test_unreadable_book_is_not_overwritten(self):
+        eggs.picked("xysg", 1)
+        old = eggs.FILE.read_bytes()
+        with patch.object(Path, "read_text", side_effect=PermissionError), self.assertRaises(PermissionError):
+            eggs.picked("xysg", 2)
+        self.assertEqual(old, eggs.FILE.read_bytes())
+
+    def test_failed_replace_keeps_the_book_and_cleans_the_draft(self):
+        eggs.picked("xysg", 1)
+        old = eggs.FILE.read_bytes()
+        with patch("os.replace", side_effect=PermissionError), self.assertRaises(PermissionError):
+            eggs.picked("xysg", 2)
+        self.assertEqual(old, eggs.FILE.read_bytes())
+        self.assertEqual([eggs.FILE], list(self.folder.iterdir()))
+
+    def test_long_run_reads_one_line_at_a_time_and_ignores_an_unfinished_pick(self):
+        folder = self.fly("20261231_230000", 1)
+        path = folder / "log.jsonl"
+        tail = b'{"t": 123, "egg_done": 1}'
+        with path.open("ab") as stream:
+            stream.write(tail)
+        with patch.object(Path, "read_bytes", side_effect=AssertionError("不把整份记录搬进内存")):
+            eggs.update(folder)
+        self.assertEqual(eggs.HAS, self.states("2027-01-01 00:01")[1])
+        eggs.FILE.unlink()
+        with path.open("ab") as stream:
+            stream.write(b"\r\n")
+        eggs.update(folder)
+        self.assertNotIn("1", eggs._load()["xysg"])
+
+    def test_bad_complete_observation_does_not_save_part_of_the_run(self):
+        folder = self.fly("20261231_230000", 1)
+        with (folder / "log.jsonl").open("ab") as stream:
+            stream.write(b'{"exact_z": broken}\n')
+        self.assertEqual({}, eggs.update(folder))
+        self.assertFalse(eggs.FILE.exists())
 
 
 if __name__ == "__main__":

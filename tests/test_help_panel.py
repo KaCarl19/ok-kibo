@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import shutil
 import threading
+import time
 import unittest
 from unittest.mock import patch
 import zipfile
@@ -69,7 +70,7 @@ class GuideTests(HelpPanels):
         self.env.devices.capture = "WGC"
         body.open_at("run")
         env.pump()
-        self.assertEqual([t("help.guide_run"), *(t(f"start.then_{one}", key="F9") for one in ("desk_1", "desk_2", "rates", "desk_stop", "desk_done"))], texts_in(body)[:6])
+        self.assertEqual([t("help.guide_run"), *(t(f"start.then_{one}", key="F9") + "；暂停按 F10" * (one == "desk_stop") for one in ("desk_1", "desk_2", "rates", "desk_stop", "desk_done"))], texts_in(body)[:6])
         self.basic()["Start/Stop"] = "None"
         body.open_at("run")
         env.pump()
@@ -77,7 +78,7 @@ class GuideTests(HelpPanels):
         self.env.devices.capture = "ChildSession"
         body.open_at("run")
         env.pump()
-        self.assertIn(t("start.then_back_nokey"), texts_in(body))
+        self.assertIn(t("start.then_back_nokey") + "；暂停按 F10", texts_in(body))
 
     def test_list_again(self):
         body = self.show("guide")
@@ -234,6 +235,36 @@ class TroubleTests(HelpPanels):
                 next(self.down.iterdir()).unlink()
                 self.shown.clear()
 
+    def test_what_the_hunt_saw_goes_along(self):
+        """12-30 玩家打包来的只有日志：说找到了特殊奇波、过去一看没有，认错了什么查不出来。反复打奇波最近三趟的记录、「像特殊奇波」的那几小块画面都带上，不带截图的也带；
+        UID、用户名照样抹掉，整张的画面、一天以前的不带。"""
+        runs, now = Path("user_data") / "runs", time.time()
+        self.addCleanup(shutil.rmtree, runs, True)
+        for n in range(5):
+            frames = runs / f"2030010{n}_120000" / "frames"
+            frames.mkdir(parents=True)
+            for name, data in (("hunt_像特殊奇波_01_头上.png", b"clip%d" % n), ("hunt_像特殊奇波_02_小地图.png", b"ring%d" % n), ("hunt_000001.jpg", b"whole"), ("hunt_没打_01_名字.png", b"other")):
+                (frames / name).write_bytes(data)
+            (frames.parent / "hunt.jsonl").write_text('{"t": 1, "special": "像有", "by": "SPECIAL", "score": 0.44, "red": 37}\n[UID:12345678901_0.98] C:\\Users\\小明\\a\n', "utf-8")
+            for path in (frames.parent / "hunt.jsonl", *frames.iterdir()):
+                os.utime(path, (now - 100 * n - 90_000 * (n == 1),) * 2)
+        self.h.pack(False)
+        files = self.inside()
+        self.assertEqual({f"群落循环/2030010{n}_120000/hunt.jsonl" for n in (0, 2, 3)}, {name for name in files if name.endswith("hunt.jsonl")}, "最近三趟")
+        text = files["群落循环/20300100_120000/hunt.jsonl"].decode("utf-8")
+        self.assertIn('"score": 0.44, "red": 37', text)
+        for word in ("12345678901", "小明"):
+            self.assertNotIn(word, text)
+        clips = {name: data for name, data in files.items() if name.endswith(".png")}
+        self.assertEqual({f"群落循环/2030010{n}_120000/hunt_像特殊奇波_{what}.png" for n in (0, 2, 3, 4) for what in ("01_头上", "02_小地图")}, set(clips), "昨天以前的不带")
+        self.assertEqual(b"clip3", clips["群落循环/20300103_120000/hunt_像特殊奇波_01_头上.png"])
+        self.assertFalse([name for name in files if name.endswith(".jpg")])
+        with patch.object(self.h, "CLIPS", 3), patch.object(self.h, "HUNTS", 1):
+            next(self.down.iterdir()).unlink()
+            self.shown.clear()
+            self.h.pack(False)
+            self.assertEqual((1, 3), tuple(sum(name.startswith("群落循环/") and name.endswith(end) for name in self.inside()) for end in (".jsonl", ".png")))
+
     def test_pictures_only_when_asked(self):
         body = self.show("trouble")
         body.pack.clicked.emit()
@@ -278,7 +309,7 @@ class TroubleTests(HelpPanels):
                 self.assertIn(len(steps), (2, 3) if one.id not in ("pass", "login") else (4, 9))
                 for key, line in steps:
                     self.assertTrue(line.text().strip() and line.isVisible())
-                    self.assertIn(t(key, go=t("state.help.go_back"), key="F9").replace("下面的大按钮", "首页的大按钮"), shown)
+                    self.assertIn(t(key, go=t("state.help.go_back"), key="F9", pause="F10").replace("下面的大按钮", "首页的大按钮"), shown)
                 self.assertNotIn("下面的大按钮", shown, "这一页下面没有大按钮")
                 self.assertNotIn("{", shown)
                 self.assertEqual(one.go is not None, one.id in body.doors)
@@ -310,6 +341,17 @@ class TroubleTests(HelpPanels):
             self.assertIn("先让软件忘掉存着的", text)
         for one in ("pass", "login"):
             self.assertEqual("see_desk", next(each for each in self.h.TROUBLES if each.id == one).go.do)
+
+    def test_it_may_have_been_the_pause_key(self):
+        from src.ui import hotkeys
+        body = self.show("trouble")
+        self.flick(body.heads["paused"], True)
+        self.assertIn("碰到了暂停键，再按一下 F10 就接着跑", " ".join(texts_in(body)))
+        hotkeys.book().put(self.basic(), "pause", "")
+        self.flick(body.heads["paused"], True)
+        shown = " ".join(texts_in(body))
+        self.assertIn("写着「暂停了」的，点「接着跑」", shown)
+        self.assertNotIn("暂停键", shown)
 
     def test_stop_key_not_set(self):
         body = self.show("trouble")
@@ -419,7 +461,7 @@ class MoreTests(HelpPanels):
         self.window._kibo_mode.choose("simple")
         self.beat()
         self.assertEqual(4, sum(t("more.adv") in one for one in texts_in(body)))
-        self.assertEqual([1, 3, 2, 3], [texts_in(body).count(t(f"label.{one}")) for one in ("send", "move", "tap", "look")])
+        self.assertEqual([1, 3, 3, 2], [texts_in(body).count(t(f"label.{one}")) for one in ("send", "move", "tap", "look")])
         for id, door in body.doors.items():
             door.clicked.emit()
             self.assertEqual(("open_page", id), (self.shell.do.call_args.args[0].do, self.shell.do.call_args.args[0].arg))
@@ -437,12 +479,12 @@ class KeysTests(HelpPanels):
     def test_shows_the_keys_that_are_really_used(self):
         body = self.show("keys")
         self.assertEqual([("往前走、骑上坐骑", "W、长按空格"), ("往上飞、往下飞", "空格、Ctrl"), ("下坐骑、换坐骑", "T、长按 T"),
-                          ("换角色", "1、2、3"), ("停止", "F9")], self.pairs(body))
+                          ("换角色", "1、2、3"), ("暂停、接着跑", "F10"), ("停止", "F9")], self.pairs(body))
         self.task.config.update({"前进键": "e", "切人键": "7, 8"})
         self.basic()["Start/Stop"] = "None"
         self.beat()
         self.assertEqual(("往前走、骑上坐骑", "E、长按空格"), self.pairs(body)[0])
-        self.assertEqual([("换角色", "7、8"), ("停止", "还没定")], self.pairs(body)[3:])
+        self.assertEqual([("换角色", "7、8"), ("暂停、接着跑", "F10"), ("停止", "还没定")], self.pairs(body)[3:])
 
 
 class CheckTests(HelpPanels):

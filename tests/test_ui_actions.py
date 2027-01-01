@@ -186,6 +186,222 @@ class PauseTests(Running):
         self.task.pause.assert_called_once_with()
 
 
+class PauseKeyTests(Running):
+    """按一下暂停键。返回的是要跟他说的那句，照做了、没在跑的是空的。"""
+
+    def setUp(self):
+        super().setUp()
+        self.task.KEYS_UP_ON_PAUSE, self.executor.current_task = True, self.task
+        self.task.pause = Mock(side_effect=lambda: setattr(self.task, "paused", True))
+        self.task.unpause = Mock(side_effect=lambda: setattr(self.task, "paused", False))
+        self.now += 100
+
+    def tap(self, after=5.):
+        self.now += after
+        return actions.press_pause()
+
+    def run_it(self, **more):
+        self.task.enabled = self.task.running = True
+        for key, value in (dict(_entered=True) | more).items():
+            setattr(self.task, key, value)
+
+    def test_nothing_running_nothing_happens(self):
+        """绝不能误开一趟。"""
+        self.assertEqual(["", ""], [self.tap(), self.tap()])
+        self.start_task.assert_not_called()
+        self.task.pause.assert_not_called()
+        self.assertEqual(0, actions.counting())
+        self.executor.get_task_by_class_name = lambda _name: None
+        self.assertEqual("", self.tap(), "软件还没准备好")
+
+    def test_pause_then_go_on(self):
+        self.run_it()
+        self.assertEqual(("", True), (self.tap(), self.task.paused))
+        self.assertEqual(("", False), (self.tap(), self.task.paused))
+        self.start_task.assert_not_called()
+
+    def test_my_own_desktop_counts_first(self):
+        self.back = False
+        self.run_it()
+        self.tap()
+        self.assertEqual(("", True, actions.COUNT_S), (self.tap(), self.task.paused, actions.counting()))
+        self.step(actions.COUNT_S)
+        self.assertFalse(self.task.paused)
+
+    def test_pressed_again_while_counting(self):
+        """数到一半又按：不数了，还停着。"""
+        self.back = False
+        self.run_it()
+        self.tap()
+        self.tap()
+        self.assertIn("还停着", self.tap(1))
+        self.assertEqual((0, True), (actions.counting(), self.task.paused))
+        self.step(9)
+        self.assertTrue(self.task.paused)
+
+    def test_pressed_while_counting_to_start(self):
+        self.back = False
+        self.assertEqual("", actions.start_run())
+        self.assertIn("没有开始", self.tap(1))
+        self.step(9)
+        self.start_task.assert_not_called()
+
+    def test_quick_taps_are_one(self):
+        self.run_it()
+        self.tap()
+        for _ in range(8):                                     # 一直连着点，不会来回闪
+            self.assertEqual("", self.tap(.3))
+        self.assertTrue(self.task.paused)
+        self.task.pause.assert_called_once_with()
+        self.task.unpause.assert_not_called()
+        self.tap(1)
+        self.assertFalse(self.task.paused)
+
+    def test_opening_the_game_cannot_be_paused(self):
+        """在后台打开游戏那几分钟，任务不看暂停。先记着，进去了就停；要说清楚，不能装作已经停了。"""
+        self.run_it(_entered=False)
+        said = self.tap()
+        self.assertRegex(said, "停不下来.*进去以后就停.*F9")
+        self.assertTrue(self.task.paused, "任务自己记着，进到大世界头一次看就停")
+        self.assertRegex(self.tap(), "不停了")
+        self.assertFalse(self.task.paused)
+
+    def test_opening_again_after_a_drop(self):
+        self.run_it(info={"跑图状态": "游戏掉线，正在重开游戏"})
+        self.assertIn("停不下来", self.tap())
+        self.assertTrue(self.task.paused)
+
+    def test_on_my_own_desktop_loading_can_be_paused(self):
+        """自己的桌面上等加载，任务是听暂停的。"""
+        self.back = False
+        self.run_it(_entered=False)
+        self.assertEqual(("", True), (self.tap(), self.task.paused))
+
+    def test_waiting_in_line(self):
+        """还排着队等游戏打开：任务还没开始，框架不让暂停。轮到它了马上停。"""
+        waits = [True]
+        with patch("ok.og.app", SimpleNamespace(start_controller=SimpleNamespace(is_task_pending=lambda _task: waits[0], starting=True)), create=True):
+            self.executor.current_task = None
+            self.assertIn("停不下来", self.tap())
+            self.assertTrue(actions.holding())
+            self.step(1)
+            self.task.pause.assert_not_called()
+            self.assertIn("不停了", self.tap())
+            self.assertFalse(actions.holding())
+            self.tap()
+            waits[0], self.executor.current_task = False, self.task
+            self.run_it(_entered=False)
+            self.step(1)
+            self.task.pause.assert_called_once_with()
+            self.assertFalse(actions.holding())
+
+    def test_waiting_in_line_and_never_came(self):
+        waits = [True]
+        with patch("ok.og.app", SimpleNamespace(start_controller=SimpleNamespace(is_task_pending=lambda _task: waits[0], starting=True)), create=True):
+            self.executor.current_task = None
+            self.tap()
+            waits[0] = False
+            self.step(9)
+        self.assertFalse(actions.holding(), "没等到，那一下就不算数了，不能留给下一趟")
+
+    def test_stopping_takes_it_back(self):
+        with patch("ok.og.app", SimpleNamespace(start_controller=SimpleNamespace(is_task_pending=lambda _task: True, starting=True, cancel_task=Mock())), create=True), \
+                patch("ok.ui.qt.tasks.tasks_page.stop_task"):
+            self.executor.current_task = None
+            self.tap()
+            actions.stop_all()
+        self.assertFalse(actions.holding())
+
+    def hunt(self, phase="fight", **more):
+        loop = SimpleNamespace(phase=phase, held=False, waiting=False, question=None, _answer=None, port=SimpleNamespace(order=None), stop=Mock(), reply=Mock())
+        vars(loop).update(more)
+        self.run_it(hunt=loop)
+        return loop
+
+    def test_hunting(self):
+        self.hunt()
+        self.assertEqual(("", True), (self.tap(), self.task.paused))
+        self.assertEqual(("", False), (self.tap(), self.task.paused))
+
+    def test_hunting_is_asking(self):
+        """停着等他选一个：按一下等于替他选了，会选错。"""
+        loop = self.hunt("ask", question=SimpleNamespace(key="yours", text="抓到了没有", options=("抓到了", "没抓到")))
+        self.assertIn("等你选一个", self.tap())
+        self.assertFalse(self.task.paused)
+        loop.reply.assert_not_called()
+
+    def test_hunting_is_wrapping_up(self):
+        """这时停手，世界等级就留在低的那一档。"""
+        for phase in ("clean", "fight"):
+            self.hunt(phase, held=phase == "fight")
+            self.assertRegex(self.tap(), "收尾.*停不下来")
+            self.assertFalse(self.task.paused)
+
+    def test_hunting_waits_for_a_hand(self):
+        """它自己停下来等人帮一下，弄好了按一下就接着打，和点「弄好了，接着打」一样。"""
+        self.hunt("paused", held=True, waiting=True)
+        self.task.paused = True
+        self.assertEqual(("", False), (self.tap(), self.task.paused))
+
+    def test_only_measuring(self):
+        self.run_it()
+        self.task.config["仅校准转向"] = True
+        self.assertRegex(self.tap(), "量.*停不下来")
+        self.assertFalse(self.task.paused)
+
+    def errand(self, **more):
+        ai = make_task("AIControlTask")
+        vars(ai).update(dict(name="AI 操控通道", enabled=True, errand=SimpleNamespace(title="看一遍家园", report=None)) | more)
+        self.executor.onetime_tasks.append(ai)
+        self.executor.get_task_by_class_name = lambda name: self.task if name == "KiboRouteTask" else ai
+        return ai
+
+    def test_errands_cannot_be_paused(self):
+        ai = self.errand()
+        self.assertRegex(self.tap(), "看一遍家园.*停不下来.*做完就停.*F9")
+        ai.errand.report = object()
+        self.assertEqual("", self.tap(), "做完了，接口空开着，不算在做事")
+
+    def test_others_cannot_be_paused(self):
+        other = make_task("RecordRouteTask")
+        other.name, other.enabled = "录制我的路线", True
+        self.executor.onetime_tasks.append(other)
+        self.assertRegex(self.tap(), "录制我的路线.*停不下来")
+
+    def test_without_a_stop_key_it_names_the_button(self):
+        self.key = ""
+        self.errand()
+        said = self.tap()
+        self.assertIn("点「停止」", said)
+        self.assertNotIn("按 ", said)
+
+    def test_stopped_by_the_framework_because_the_window_shrank(self):
+        """他最小化了游戏，框架停着：按暂停是要它回来以后也别接着跑。旧界面运行栏停的整个软件，按一下是接着跑。"""
+        self.back = False
+        self.run_it(_child=None, _frame_paused=1.)
+        self.executor.paused = True
+        self.assertEqual("", self.tap())
+        self.task.pause.assert_called_once_with()
+        self.task.paused, self.task._frame_paused, self.back = False, None, True
+        self.assertEqual("", self.tap())
+        self.task.unpause.assert_called_once_with()
+
+    def test_another_program_has_it(self):
+        self.executor.exclusive_owner = "别的"
+        self.assertRegex(self.tap(), "别的程序.*停不下来")
+
+    def test_a_task_that_keeps_the_keys_down(self):
+        self.run_it(KEYS_UP_ON_PAUSE=False)
+        self.assertIn("停不下来", self.tap())
+        self.task.pause.assert_not_called()
+
+    def test_the_framework_refuses(self):
+        self.run_it()
+        self.task.pause.side_effect = Exception("Can only pause current task")
+        with self.assertLogs("src.ui.actions", "ERROR"):
+            self.assertIn("停不下来", self.tap())
+
+
 class StartTests(Running):
     def test_starts_from_the_first_part(self):
         """以前改过「从第几段开始」，忘了改回来就会少跑几段。"""
@@ -592,6 +808,31 @@ class ResumeTests(Running):
         actions.restore_map()                                           # 没有要还的就什么都不动
         self.assertEqual("两图都跑", self.task.config[actions.MAP])
 
+    def test_the_planned_switch_never_stays_on(self):
+        """「只飞今天没看过的」「只去看没看清的」只有借着的时候才是真。要还的没写下来、软件又没了，下次打开也要关掉：界面上看不到它。后一项留着，以后每一趟整图一段都不飞。"""
+        for key in (actions.LEFT, actions.LOOKS):
+            with self.subTest(key):
+                self.task.config[key] = True
+                with patch.object(actions, "_run", actions._Run()):
+                    actions.restore_map()
+                self.assertIs(False, self.task.config[key])
+
+    def test_torn_up_only_after_everything_is_back(self):
+        self.last(regions=("xysg", "fls"), seg=3)
+        actions.resume_run(3)
+        with patch.object(actions, "_run", actions._Run()):
+            self.task.enabled = False
+
+            class Dying(dict):
+                def __setitem__(self, key, value):
+                    raise RuntimeError("还到一半，软件没了")
+            mine, self.task.config = self.task.config, Dying(self.task.config)
+            self.assertRaises(RuntimeError, actions.restore_map)
+            self.assertTrue(actions.RESTORE.exists())
+            self.task.config = mine
+            actions.restore_map()
+        self.assertEqual("两图都跑", self.task.config[actions.MAP])
+
     def test_too_early_to_give_it_back(self):
         """软件刚打开，任务还没装好：要还的先留着，不能没还成就把那条记录删了。"""
         self.last(regions=("xysg", "fls"), seg=3)
@@ -604,6 +845,19 @@ class ResumeTests(Running):
             actions.restore_map()
         self.assertEqual("两图都跑", self.task.config[actions.MAP])
         self.assertFalse(actions.RESTORE.exists())
+
+    def test_the_note_after_a_crash(self):
+        """蓝屏、断电以后记录可能全是空字节：写的时候催它落盘；真坏了的丢掉，说一声，别的照常，不会每次打开都报一遍。"""
+        self.last(regions=("xysg", "fls"), seg=3)
+        with patch.object(actions.os, "fsync") as synced:
+            actions.resume_run(3)
+        self.assertTrue(synced.called)
+        for left in (b"\0" * 374, b"[1]", b"{"):
+            actions.RESTORE.write_bytes(left)
+            with patch.object(actions, "_run", actions._Run()), self.assertLogs(actions.logger, "WARNING"), self.subTest(left[:4]):
+                self.task.enabled = False
+                actions.restore_map()
+                self.assertFalse(actions.RESTORE.exists())
 
     def test_what_the_user_picked_meanwhile_wins(self):
         self.last(regions=("xysg", "fls"), seg=3)
@@ -722,7 +976,9 @@ class LineTests(Running):
         self.enterContext(patch.object(actions, "just_started", return_value=False))
         for proof, home in ((servers.Proof("zh-CN", "", False), True), (None, False)):
             with self.subTest(proof=proof), patch.multiple("src.kibo.game_launcher", here=lambda: proof, _heard=(float("-inf"), None)):
-                self.assertEqual((home, not home, not home), (actions.fights(), actions.shut("hunt"), bool(actions.newcomer("egg"))))
+                self.assertEqual((home, False, not home, not home), (actions.fights(), actions.shut("hunt"), bool(actions.newcomer("hunt")), bool(actions.newcomer("egg"))))
+                with patch.dict(servers.CAN["zh-TW"], hunt=servers.SHUT):
+                    self.assertEqual(not home, actions.shut("hunt"))
                 self.assertEqual("" if home else "first", actions.fetch_eggs("弗利斯城邦"))
                 if home:
                     self.assertIs(True, self.used[actions.CLEAR])
@@ -740,7 +996,7 @@ class LineTests(Running):
         from src.tasks import hunt_hands
         self.enterContext(patch.object(consent, "given", return_value=True))
         for lang in servers.MADE:
-            self.enterContext(patch.dict(servers.CAN[lang], egg=servers.SHUT))
+            self.enterContext(patch.dict(servers.CAN[lang], egg=servers.SHUT, hunt=servers.SHUT))
         write = self.enterContext(patch.object(hunt_hands, "write_order"))
         for lang, name in (("ja", "日服"), ("zh-TW", "繁中服")):
             with self.subTest(lang=lang), patch.object(game_version, "server", return_value=lang):
@@ -756,14 +1012,64 @@ class LineTests(Running):
         from src.tasks import hunt_hands
         given = {actions.HUNTING}
         self.enterContext(patch.object(game_version, "server", return_value="ja"))
-        self.enterContext(patch.dict(servers.CAN["ja"], hunt=servers.TRY))
         self.enterContext(patch.object(consent, "given", lambda *who: who in given))
         write = self.enterContext(patch.object(hunt_hands, "write_order"))
         order = dict(kinds=[("500002", True)], region="新芽山谷", hours=1.)
         self.assertEqual("first", actions.hunt(**order))
+        for word in ("日服反复打奇波还没有人试过", "只打 1 圈", "只有游戏画面是简体中文的才打", "奇波的名字也要是简体的", "是日文的不打，多看到几只就停下"):
+            self.assertIn(word, actions.new_words("hunt"))
+        self.assertNotIn("简体", actions.new_words("egg"))
         write.assert_not_called()
         self.start_task.assert_not_called()
         given.add(("new_server", "ja:hunt"))
+        self.assertEqual("", actions.hunt(**order))
+
+    def test_hunting_a_first_time_in_the_traditional_client(self):
+        """繁中服的反复打奇波先试一圈：没点头、没说做对没有的都不开始；说过没做对的写着等更新。捡东西照旧不还手，说过做对了也一样。"""
+        import tempfile
+        from pathlib import Path
+        from src.kibo import consent, game_version, hunt_loop, server_trial, servers
+        from src.tasks import hunt_hands
+        given = {actions.HUNTING}
+        self.assertEqual([servers.TRY] * 2, [servers.CAN[lang]["hunt"] for lang in ("zh-TW", "ja")])
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(server_trial, "STORE", folder / "trial.json"))
+        self.enterContext(patch.object(hunt_hands, "STATE", folder / "hunt_state.json"))
+        self.enterContext(patch.object(game_version, "server", return_value="zh-TW"))
+        self.enterContext(patch.object(consent, "given", lambda *who: who in given))
+        self.enterContext(patch.object(hunt_hands, "write_order"))
+        order = dict(kinds=[("500002", True)], region="新芽山谷", hours=1.)
+        with patch.dict(servers.CAN["zh-TW"], hunt=servers.SHUT):
+            self.assertTrue(actions.shut("hunt"))
+        self.assertEqual((False, ("new_server", "zh-TW:hunt"), False), (actions.shut("hunt"), actions.newcomer("hunt"), actions.fights()))
+        for word in ("繁中服反复打奇波还没有人试过", "只打 1 圈", "先换世界等级", "打完换回原来的", "叫你来抓"):
+            self.assertIn(word, actions.new_words("hunt"))
+        self.assertNotIn("简体中文", actions.new_words("hunt"), "繁中服两种文字都行")
+        self.assertIn("不还手", actions.new_words("egg"))
+        self.assertEqual("first", actions.hunt(**order))
+        given.add(("new_server", "zh-TW:hunt"))
+        self.assertEqual((), actions.newcomer("hunt"))
+        server_trial._write("zh-TW:hunt", {"at": "", "version": None, "app": server_trial._app(), "tries": 1, "ok": None})
+        self.assertEqual("first", actions.hunt(**order))
+        said, lang = actions.doubt("hunt")
+        self.assertIn("繁中服先试的那一圈没打完就停了", said)
+        self.assertIn("再试一圈", said)
+        self.assertNotIn("以后照平常", said, "半路停的，说做对了也不放开")
+        server_trial._write("zh-TW:hunt", {"at": "", "version": None, "app": server_trial._app(), "tries": 1, "ok": None, "whole": True})
+        said, lang = actions.doubt("hunt")
+        self.assertIn("繁中服先试过一回反复打奇波了", said)
+        self.assertIn("以后照平常那样打", said)
+        self.assertNotIn("还没换回去", said, "等级好好换回来了的不提")
+        hunt_loop.Store(hunt_hands.STATE).save({"schema": hunt_loop.SCHEMA, "ledger": {"restore": {"xysg": {"original": 5, "ours": [1]}}}})
+        for word in ("还没换回去：新芽山谷原来是「灵之星流」", "点左上角写着等级的按钮"):
+            self.assertIn(word, actions.doubt("hunt")[0], "半路停的，等级还低着：问的时候就写明原来是哪一档")
+        self.assertTrue(actions.judged("hunt", False, lang))
+        self.assertTrue(actions.shut("hunt"))
+        with self.assertRaisesRegex(ValueError, "上回没做对，这一样先关着.+新芽山谷原来是「灵之星流」"):
+            actions.hunt(**order)
+        self.start_task.assert_not_called()
+        server_trial._write("zh-TW:hunt", {"at": "", "version": None, "app": server_trial._app(), "tries": 1, "ok": True})
+        self.assertEqual((False, ()), (actions.fights(), actions.doubt("hunt")))
         self.assertEqual("", actions.hunt(**order))
 
     def test_the_big_button_can_go_on_picking(self):

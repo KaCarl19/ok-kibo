@@ -2,8 +2,8 @@
 
     python tools/try_package.py 装好或者解开的文件夹 v1.1.0
 
-看六样：src 里每个模块都导得进来；用到的包都是软件自己带的；随软件带的数据包展得开；主窗口和新界面建得起来；简易、进阶两种模式每一页都翻到，
-没有报错；版本号对。跑的时候电脑上别的 Python 一律看不见（PATH 只留系统自带的，PYTHON 开头的全清掉），少带了东西才验得出来。
+看七样：src 里每个模块都导得进来；用到的包都是软件自己带的；随软件带的数据包展得开；主窗口和新界面建得起来；简易、进阶两种模式每一页都翻到，
+没有报错；版本号对；核对功能包签名的零件在。跑的时候电脑上别的 Python 一律看不见（PATH 只留系统自带的，PYTHON 开头的全清掉），少带了东西才验得出来。
 
 不碰游戏：不启动定位、不接后台桌面、不抢停止键。想起别的程序、连网、写注册表、往这个文件夹外面写文件的，一律拦下来。
 只会在这个文件夹里留下 configs、logs、user_data，和头一次打开软件一样，所以别拿正在用的那份来试。
@@ -58,6 +58,8 @@ def problems(report, version):
     if report["modules"] < MIN_MODULES:
         bad.append(f"src 里只找到 {report['modules']} 个模块")
     bad += [f"{name} 用的是软件外面的：{path}" for name, path in report["outside"].items()]
+    if not report["sign"]:              # 少了它软件照样打得开，只是功能包一个都装不了，不专门看就漏过去了
+        bad.append("核对功能包签名的零件（cryptography）用不了")
     if report["data"] != "fits":
         bad.append(f"数据包没展开：{report['data']} {report['data_why']}")
     if report["version"] != version or version not in report["title"]:
@@ -243,12 +245,13 @@ def open_up(out):
     if "12345" not in text:
         watch.note(f"识字引擎读不出字：{text[:200]}")
     state = data_pack.state()
+    from src.kibo import module_sign
     return {
         "modules": modules, "failed": failed,
         "outside": {name: path for name, path in where.items() if not os.path.normcase(path).startswith(home)},
         "data": state.kind, "data_why": str(data_pack.why()), "version": settings.version, "title": window.windowTitle(),
         "app_json": json.loads((working.parent / "app.json").read_text("utf-8")).get("current_version"),
-        "pages": pages, "errors": watch.lines}
+        "pages": pages, "sign": module_sign.Ed25519PublicKey is not None, "errors": watch.lines}
 
 
 def import_one(name, failed):

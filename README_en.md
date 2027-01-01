@@ -66,7 +66,7 @@ Click a clip to see it on the website (Chinese). Unless noted, these are real re
 
 <picture><img src="https://kacarl19.github.io/ok-kibo/media/tag-risk-en.svg" height="38" alt="Uses mouse and keyboard, ban risk"></picture>
 
-It follows the real terrain close to the ground, goes around mountains, checks the places where Kibo appear, and goes back for missed spots at the end. In the latest run over both maps, 弗利斯城邦 took 26 minutes and 新芽山谷 took 19, or 50 minutes in all with the missed spots. Only 16 places where Kibo appear were not seen, all of them in caves.
+It follows the real terrain close to the ground, goes around mountains, checks the places where Kibo appear, and goes back for missed spots at the end. In one run over both maps, 弗利斯城邦 took 26 minutes and 新芽山谷 took 19, or 50 minutes in all with the missed spots. Only 16 places where Kibo appear were not seen, all of them in caves. In the latest separate runs, 新芽山谷 took 18 minutes and 弗利斯城邦 took 27, and both routes were flown to the end.
 
 The clip shows a dragon mount. If in doubt, take the [butterfly mount](#choosing-a-mount) for your first run.
 
@@ -86,7 +86,7 @@ The clip is an interface demo: the interface is real, the numbers are made up. T
 
 <picture><img src="https://kacarl19.github.io/ok-kibo/media/tag-risk-en.svg" height="38" alt="Uses mouse and keyboard, ban risk"></picture>
 
-Each sighting is one line in 发现 (Found), with a time, a place and a screenshot. It does not catch them for you. The second half of the clip is an interface demo.
+Each sighting is one line in 发现 (Found), with a time, a place and a screenshot. By default it only notes them and you catch them yourself. To let it catch them on the way, see **Catch on the way** in the [feature list](#features). The second half of the clip is an interface demo.
 
 <br clear="all">
 
@@ -136,11 +136,11 @@ Click a spot on the map, then 去这里 (Go here). It stops outside boss areas. 
 
 <picture><img src="https://kacarl19.github.io/ok-kibo/media/tag-risk-en.svg" height="38" alt="Uses mouse and keyboard, ban risk"></picture> <picture><img src="https://kacarl19.github.io/ok-kibo/media/tag-trial-en.svg" height="38" alt="Experimental"></picture>
 
-Choose a few species and it goes round their spots, hoping for a rare one. When one appears, it stops and calls you. It works on the background desktop and on your own. The longest session so far was 62 minutes, in the background. **If you own a 星云伊欧, the app equips it before it starts, so that it reaches Kibo you cannot, and puts your team back afterwards.** Finding one is pure luck and [slow](#before-you-use-repeated-farming).
+Choose a few species and it goes round their spots, hoping for a rare one. When one appears, it stops and calls you. It works on the background desktop and on your own. The longest session so far was 3 hours with more than 400 beaten, in the background. **If you own a 星云伊欧, the app equips it before it starts, so that it reaches Kibo you cannot, and puts your team back afterwards.** Finding one is pure luck and [slow](#before-you-use-repeated-farming).
 
 <br clear="all">
 
-Teams and upgrades, warehouse and homestead, and local statistics are in the [feature list](#features).
+The task list, the phone page, teams and upgrades, warehouse and homestead, and local statistics are in the [feature list](#features).
 
 <p align="center">
   <a href="https://kacarl19.github.io/ok-kibo/#demo"><picture><source media="(max-width: 600px)" srcset="https://kacarl19.github.io/ok-kibo/media/card-try-phone-en.svg"><img src="https://kacarl19.github.io/ok-kibo/media/card-try-en.svg" width="100%" alt="Try it on the website: a drawing that shows how it covers a map. Does not touch your game"></picture></a>
@@ -176,8 +176,8 @@ On the Japanese and Traditional Chinese servers you can use the map in the same 
 1. [Install](#install), open the app and choose 用我现在的桌面 (On my current desktop). It works right away. In 1.1.0 it has only had one short test, so please watch the first few runs. To keep using your PC, take the next one instead.
 2. Open the game yourself and enter the open world. [Change the game settings](#game-settings) and get on the butterfly mount.
 3. Read the risk notice, tick the box yourself, then click 开始跑图 (Start).
-4. Leave the mouse and keyboard alone while it runs. To stop, click 停止 (Stop) or press <kbd>F9</kbd>.
-5. Look at 发现 (Found) afterwards. You catch the rare Kibo yourself.
+4. Leave the mouse and keyboard alone while it runs. To stop, click 停止 (Stop) or press <kbd>F9</kbd>. To pause, press <kbd>F10</kbd>; press it again to carry on.
+5. Look at 发现 (Found) afterwards. Unless you let it catch them, you catch the rare Kibo yourself.
 
 The first run covers only 新芽山谷. The author's own runs took a little over 20 minutes.
 
@@ -211,6 +211,7 @@ None of these features start until you tick 我已了解键鼠模拟的封号风
 | Play yourself with 帮我盯着 (Watch for me) | No. It only looks at the game picture. |
 | 开始跑图 (Start) | **Yes.** You have to tick a box first. |
 | Collect eggs or daily chests, or farm Kibo repeatedly | **Yes.** It asks once more the first time. |
+| Catch rare Kibo on the way | **Yes**, and it uses up capture cards. Off by default. It shows you which cards it may use and starts only after you say yes. |
 
 For everything else, see the [feature list](#features).
 
@@ -315,10 +316,10 @@ The first run covers only 新芽山谷. The app first estimates 25 minutes; the 
 1. It counts down 5 seconds. Take your hands off the mouse and keyboard.
 2. The game comes to the front. It covers the ok-kibo window. That is normal. On your own desktop the app does not look at the game's settings, so check them yourself before you start.
 3. The flight begins. The first time, it stops in the air and turns around for about ten seconds to measure the camera. It is not stuck.
-4. To stop, press <kbd>F9</kbd>. It works in any window and can be changed in Settings.
+4. To stop, press <kbd>F9</kbd>. To take a break, press <kbd>F10</kbd>; press it again to carry on. Both work in any window and can be changed in Settings.
 5. When it is done, press <kbd>Alt</kbd>+<kbd>Tab</kbd> to come back and see what it found.
 
-In the background, keep using your PC. You can also stop it with the red 停止 (Stop) button.
+In the background, keep using your PC. You can also stop it with the red 停止 (Stop) button. If a whole-map run is not finished, it first stays where it is and asks; with no answer for 3 minutes, the run ends. <kbd>F9</kbd> stops at once without asking.
 
 The switch at the top right changes between 简易 (Simple) and 进阶 (Advanced). Simple shows only the common pages. Switching does not affect a run in progress.
 
@@ -458,7 +459,8 @@ Rays and other flying mounts have not flown a whole map yet. Mounts that can onl
 
 - **Default route:** get on the butterfly mount before you start. Others may fly too high or hit a mountain.
 - **Default route with 贴着地面飞 (Fly close to the ground):** the butterfly mount is still the best choice, but every mount in the table above works. Mounts that can only glide do not.
-- **Your own drawn route, or a planned route:** leave 用哪只坐骑 (Which mount) on 软件自己选 (Let the app choose). Put a mount with both a green and an orange icon on the wheel, meaning it can run and fly.
+- **Your own drawn route:** leave 用哪只坐骑 (Which mount) on 软件自己选 (Let the app choose). Put a mount with both a green and an orange icon on the wheel, meaning it can run and fly.
+- **A planned route (让软件规划):** same as the default route, get on the butterfly mount first. It flies the map chosen on the home page, only the places not seen today. Without the terrain data, with 贴着地面飞 (follow the terrain) turned off, or if no route can be planned, it flies the whole default route instead and says so.
 - **Your own recording, experimental:** use the mount you recorded with.
 
 </details>
@@ -481,16 +483,22 @@ On the same page, 跑图习惯 (Habits) has 切人速度 (Switching speed): how 
 
 Everything below was tested on one PC only, the author's: mostly 1920×1080, background desktop, mainland China server. Your current desktop has had far less testing: map runs had one short test in 1.1.0, and repeated farming works there since 1.2.2: the author ran one full round, as fast as in the background. Daily chests work there too, but have not been tried yet. Defeating attackers while collecting has not come up in the real game on either desktop. Features marked <kbd>Experimental</kbd> have been tested even less, so please watch the first few runs. If you cannot find a page, switch to 进阶 (Advanced) at the top right.
 
-**On the Japanese and Traditional Chinese servers**, nothing has been tested in the real game, so please stay and watch. It can fly the map. For eggs and daily chests it takes just one the first time, then stops and asks you whether it went right; it carries on only after you say yes. It does not go where something overhead means flying in from the side. If Kibo attack, it does not fight back, so your character may lose health. It does not catch anything on the way. Repeated farming, looking through the homestead and tidying the warehouse do not work there yet, and another AI program can only watch.
+**On the Japanese and Traditional Chinese servers**, nothing has been tested in the real game, so please stay and watch. It can fly the map. For eggs and daily chests it takes just one of each the first time, goes on with everything else, and asks you at the end whether it went right; it takes more only after you say yes. It does not go where something overhead means flying in from the side. If Kibo attack while it is collecting, it does not fight back, so your character may lose health. It does not catch anything on the way. Repeated farming does one lap first and then asks you: it fights ordinary Kibo only, changes the world level before it starts and puts it back afterwards, and on the Japanese server it works only if the game's text and the Kibo names are in simplified Chinese. Looking through the homestead and tidying the warehouse do not work there yet, and another AI program can only watch.
 
 **These use the mouse and keyboard, with a [ban risk](#ban-risk):**
 
 - **Daily page:** 每天刷新 on the left. Things that renew at 4:00 every morning, on one page. Pick some and it does them in one go. If you stop halfway, it continues from there next time.
+- **Task list** <kbd>Experimental</kbd>**:** 挂机单子 on the left. Line up runs, eggs, chests and farming, start now or at a set time, and let it shut down the PC once everything is done. A list normally runs once. It can also repeat until a day and hour you choose. The longest unbroken session so far was 4 hours 40 minutes, and it ended only because the author needed the account. A whole night has not been tried yet. Read [these points](#before-you-use-the-task-list) first.
 - **Automatic run:** home page, or 自动跑图 in Advanced. Works. Both maps have been completed.
-- **Let the app plan a route** <kbd>Experimental</kbd>: 自动跑图 in Advanced, route set to 让软件规划. Choose the flight height and the longest time, and it plans a route by itself.
-- **Daily chests** <kbd>Trial</kbd>**:** 每天刷新 (Daily) on the left. The purple chests move every day; the app flies to each place, looks, and opens the chest if there is one. About 1 to 3 minutes per place. It works on both desktops; on your own since 1.2.2, not tried there yet. It skips places it cannot see clearly. Since 1.2.4 it flies in from the side when something covers a chest; in 12 such places it came back safely, but none of them had a chest that day. It runs from mimics without fighting. If ordinary Kibo attack, it defeats them first. If you agreed to egg or chest collection in an older version, agree once more under 看说明 on this page. In one full round of both maps in the background it opened 26 chests in 56 places; most of the rest had no chest that day.
-- **Egg collection:** 去捡 (Collect) in the egg row under 每天刷新 (Daily) on the home page, or 去捡蛋 (Collect eggs) below the map. Works. Do a run first: the app notes which nests have eggs as it passes them. Since 1.2.4 it flies in from the side when something covers a nest; that has worked once so far. If ordinary Kibo attack, it defeats them first. If you agreed to egg or chest collection in an older version, agree once more under 看说明 on the 每天刷新 (Daily) page. On your own desktop it does this since 1.2.2; it has not come up yet. The Kibo guarding the fixed large nests are around level 82, and it does not fight them with a party far below that.
-- **Repeated farming** <kbd>Experimental</kbd>: 反复打奇波 in Advanced. It works on both desktops; on your own since 1.2.2. The longest session so far was 62 minutes, in the background; on the author's own desktop, 11 minutes, a little over one round. If the app has looked through your characters in 配队养成, it picks the most upgraded one in the party; you can also choose. It only uses normal attacks, so strong normal attacks matter most.
+  In multiplayer mode the game does not allow mounts in the city in the middle of the second map, so the app switches to single-player mode there before it flies.
+- **Catch on the way** <kbd>Experimental</kbd>**:** under 开始跑图 (Start) on the home page, set 发现以后 (When something is found) to 去抓，抓完接着跑 (Catch it, then go on). Off by default. When a rare Kibo turns up during a run, the app stops, uses capture cards and then carries on. Before it starts, it shows which cards it may use, how many per Kibo and how many in all, and it needs your yes. It uses gold cards at most and never the prismatic card. Under 自动跑图 in Advanced you can name kinds it must leave to you. In the 4-hour-40-minute task list session it met 2 (one during a run, one while farming), caught both and used 2 cards. Chosen on the home page, it works only on the mainland China server, in whole-map runs close to the ground. To have it catch while farming too, choose 自动抓 (Catch automatically) in the task list. Used cards are gone, and a catch is never certain.
+- **Catch the one in front of you** <kbd>Experimental</kbd>**:** 抓眼前这一只 under 小工具 (Tools) on the left. Walk up to a rare Kibo, stand on the ground within 20 metres of it and click. The app uses capture cards to catch it. It shows you the cards first and needs your yes. It never uses the prismatic card and does not catch ordinary Kibo. It does not work on the Traditional Chinese and Japanese servers. The author has tried it a few times; some tries worked and some did not. Used cards are gone.
+- **Keys for pause and stop:** choose them in 设置 (Settings). Defaults: F10 pauses, F9 stops.
+- **On your phone** <kbd>Experimental</kbd>**:** 小工具 (Tools) on the left. With the phone on the same Wi-Fi, scan the code and click 就是这台 (This is the one) on the PC. You can then see the progress, the map and what was found, and start, pause or stop. Tried with one Android phone: it was connected in 13 seconds, and start, pause and stop all worked. An iPhone has not been tried. Everything stays inside your home network. Other people on the same Wi-Fi might be able to see the page or click for you, so use it only on your own home Wi-Fi. Off by default.
+- **Let the app plan a route** <kbd>Experimental</kbd>: 自动跑图 in Advanced, route set to 让软件规划. It looks at which places have not been seen today and plans the quickest way round them.
+- **Daily chests** <kbd>Trial</kbd>**:** 每天刷新 (Daily) on the left. The purple chests move every day; the app flies to each place, looks, and opens the chest if there is one. About 1 to 3 minutes per place. It works on both desktops; on your own since 1.2.2, not tried there yet. It skips places it cannot see clearly. Since 1.2.4 it flies in from the side when something covers a chest; in 12 such places it came back safely, but none of them had a chest that day. It runs from mimics without fighting, then looks back from a distance: a special one is marked on the map for you to catch. That has not come up in the real game yet. If ordinary Kibo attack, it defeats them first. If you agreed to egg or chest collection in an older version, agree once more under 看说明 on this page. In one full round of both maps in the background it opened 26 chests in 56 places; most of the rest had no chest that day. In the latest round of 新芽山谷 it opened 8 in 51 minutes and could not see 15 places clearly.
+- **Egg collection:** 去捡 (Collect) in the egg row under 每天刷新 (Daily) on the home page, or 去捡蛋 (Collect eggs) below the map. Works; the latest round of 弗利斯城邦 collected 27 eggs in 30 minutes. Do a run first: the app notes which nests have eggs as it passes them. Since 1.2.4 it flies in from the side when something covers a nest; that has worked once so far. If ordinary Kibo attack, it defeats them first. If you agreed to egg or chest collection in an older version, agree once more under 看说明 on the 每天刷新 (Daily) page. On your own desktop it does this since 1.2.2; it has not come up yet. The Kibo guarding the fixed large nests are around level 82, and it does not fight them with a party far below that.
+- **Repeated farming** <kbd>Experimental</kbd>: 反复打奇波 in Advanced. It works on both desktops; on your own since 1.2.2. The longest session so far was 3 hours with more than 400 beaten, in the background; on the author's own desktop, 11 minutes, a little over one round. If the app has looked through your characters in 配队养成, it picks the most upgraded one in the party; you can also choose. It only uses normal attacks, so strong normal attacks matter most.
 - **Go to a place** <kbd>Experimental</kbd>: click a spot on the map, then 去这里 (Go here). It stops outside boss areas.
 - **Draw a line and fly it** <kbd>Experimental</kbd>: 画路线 (Draw route) on the map, then 飞这条 (Fly this).
   Lines you drew in APbetterMap can be brought over: click 搜索与图层 (Search and layers) on the map, open the 画线 (Draw) tab and click 从更好的地图导入 (Import from APbetterMap). It accepts the old app's whole folder, a route file it saved, or a share code starting with `APBR1:`. You get a list first, showing how much of each line can be flown, and tick what you want. Each stroke becomes its own line. The old app's files are not changed.
@@ -501,41 +509,61 @@ Everything below was tested on one PC only, the author's: mostly 1920×1080, bac
 **These do not touch the mouse and keyboard:**
 
 - **Map and position:** 地图 (Map). Works.
+  Egg nests are on it too. Point at one to see when it fills again: fixed nests about three days after you collect them, the ones that move around every three days.
 - **Watch for me:** 帮我盯着 on the home page. You play, it looks at the picture and notes rare Kibo.
 - **Chest finder:** 小工具 (Tools) on the left. Shows 362 one-time chests on three maps, in seven groups by how they open. You tick the ones you have opened: the app cannot tell, and it does not open them for you.
-- **Sightings:** 发现 (Found). Works. Each one has a time, a place and a screenshot; the ones still there come first. Mark one 抓到了 (Caught) or 去了没有 (Not there), and take it back if you slip.
+- **Sightings:** 发现 (Found). Works. Each one has a time, a place and a screenshot; the ones still there come first. Mark one 抓到了 (Caught) or 去了没有 (Not there), and take it back if you slip. The question marks on the map can be opened too: if you caught that one, click 抓到了 (Caught).
 - **Several game accounts:** automatic. Works. Each account's records are kept apart.
 - **Local statistics:** 统计 (Statistics) in Advanced. Counts how often each place was checked and what appeared there.
 - **Shared chance map:** <https://stats.kacarl.com/>, open to everyone (Chinese). If you like, turn on 参加大家的统计 (Join the shared statistics) under 统计 to send, anonymously, which places you checked and what appeared. **Off by default**, and you can turn it off at any time.
+- **How many until a rare one:** <https://stats.kacarl.com/farm>, open to everyone (Chinese). 统计 (Statistics) shows how many you have beaten in repeated farming and how many rare ones came. If you like, agree there separately to add your numbers anonymously. **Off by default.** Families that few people have farmed are not shown yet.
 
 **Not available yet:**
 
-- **Catching Kibo automatically:** no button yet. Please catch rare Kibo yourself.
+- **Automatic combat against bosses, gathering ore, flowers and fruit across the maps, daily tasks and events:** still being made. 功能包 (Packages) on the left keeps their places. There is nothing to click there yet.
+
+<a id="before-you-use-the-task-list"></a>
+
+<details>
+<summary><strong>Before you use the task list</strong></summary>
+
+- **How far it has been tested:** on one PC, the author's, on the mainland China server, in the background. The longest session ran for 4 hours 40 minutes: a map run, eggs, chests and farming. It never stopped to wait for anyone and ended only because the author needed the account. The farming part took 171 minutes and beat 395. A whole night has not been tried yet, so please look in from time to time at first.
+- **How often:** a list runs once and never starts again by itself the next day. With 一直循环到 (Repeat until) it goes on until the day and hour you choose, 7 days at most. Runs, eggs and chests are done once a day, again after 4 a.m. Beijing time when new ones appear. The time in between goes to farming.
+- **When it meets a rare Kibo:** normally it notes the place and goes on. You can also make it stop and wait for you. With 自动抓 (Catch automatically), it shows you once, before the list is set, the best card it may use, how many per Kibo and how many for the whole list, and it needs your yes. It catches only during runs and farming. During eggs and chests it only notes the place. If a catch fails, it notes the place and goes on. It never uses the prismatic card.
+- **Shutting down at the end:** tick 都做完就关机 (Shut down when everything is done). It counts down for 2 minutes and one click cancels it. If anything was not finished, it does not shut down and says why; to shut down anyway, also tick 没做完也关 (Shut down even if unfinished). Even then it stays on if you pressed stop, if it is waiting for you, or if your world level or team has not been put back. It does not force other programs to close. Unsaved files can hold up the shutdown, so save them first. A real shutdown has been tried once and worked.
+- **While a list is waiting or running,** keep the app open and leave the PC on, signed in, with the lid open. The screen may be off.
+- **If the app closes unexpectedly or freezes,** it opens again and continues with the job it was on. The author tried each once: it was farming again in under 6 minutes after it was killed, and in about 9 minutes after it was frozen. If you exit the app yourself, the list is cancelled and it does not open again.
+- **If the PC restarts,** it can continue too, but you have to turn this on: switch to 进阶 (Advanced), open 设置 (Settings), 软件和游戏 (App and game), and turn on 开机自动打开，接着做挂机单子 (Open after a restart and continue the task list). It is off by default. About 1 minute after you sign in to Windows, the app opens, counts down 60 seconds and continues; not if more than 12 hours have passed. If Windows asks for permission, someone has to click 是 (Yes). If Windows is waiting at the password screen, the app cannot open. Opening and continuing have both been tried, but separately.
+- **If your account is logged in on another device,** the whole list stops at once. The app never logs back in by itself.
+
+</details>
 
 <a id="before-you-use-repeated-farming"></a>
 
 <details>
 <summary><strong>Before you use repeated farming</strong></summary>
 
-- On your own desktop: open the game yourself and enter the open world first; the app does not start it for you. Leave the mouse and keyboard alone while it farms. If you switch to another window, it lets go of the keys, stops fighting and waits for you, for up to 3 minutes. Your character stands there meanwhile and may get hit. To stop, press the stop key (normally <kbd>F9</kbd>); there is no need to switch away. It still has to restore your world level, so stay in the game until it has stopped. The author has run one full round this way, so please watch the first few runs.
+- On your own desktop: open the game yourself and enter the open world first; the app does not start it for you. Leave the mouse and keyboard alone while it farms. If you switch to another window, it lets go of the keys, stops fighting and waits for you, for up to 3 minutes. Your character stands there meanwhile and may get hit. To stop, press the stop key (normally <kbd>F9</kbd>); to pause, press the pause key (normally <kbd>F10</kbd>). There is no need to switch away. Stopping still has to restore your world level, so stay in the game until it has finished. The author has run one full round this way, so please watch the first few runs.
 - **It helps a lot to own a 星云伊欧.** Whenever you attack, it shoots at the Kibo you have locked, up to 30 metres away or high above you, whichever character you play. The app keeps it out the whole time, checks every few seconds while you are on foot, and puts it away only when a rare Kibo may be near. The app works without it too, but will miss more of the high-flying ones.
-- **The app changes your team before it starts and puts it back afterwards.** It gives the character who fights a spare 星云伊欧, and if you have a ranged character who is about as strong, it lets her fight instead. It asks you the first time; to turn this off, use 开跑前替我换编队 (Change my team before farming) on the page. It writes down who had which Kibo before it touches anything, and restores that when it stops. If you closed the game halfway, it tells you how your team was and restores it when you start the next run.
-- Kibo come back 10 minutes after they are beaten, so one round is planned to fit into 10 minutes and link up with the first place again. On the author's round of 17 places and 37 Kibo, an hour of farming with a 星云伊欧 gave rounds of 9 to 12 minutes with 34 to 37 beaten. After a slow round the app visits fewer places. The page names the ones it leaves out.
-- If it did not beat enough at a place, it goes back once before the round ends.
+- **The app changes your team before it starts and puts it back afterwards.** If you have set up more than one team in the game, it first switches to the one that suits farming best (it only picks from teams you built yourself, asks you separately, and can be turned off with 先从我编好的几队里挑一队 (Pick one of my teams first)). Then it gives the character who fights a spare 星云伊欧, and if you have a ranged character who is about as strong, it lets her fight instead. It asks you the first time; to turn this off, use 开跑前替我换编队 (Change my team before farming) on the page. It writes down who had which Kibo before it touches anything, and restores that when it stops. If you closed the game halfway, it tells you how your team was and restores it when you start the next run.
+- Kibo come back 10 minutes after they are beaten, so one round is planned to fit into 10 minutes and link up with the first place again. The count starts when it is done at a place, even if it missed some or beat none. On the author's round of 17 places and 37 Kibo, an hour of farming with a 星云伊欧 gave rounds of 9 to 12 minutes with 34 to 37 beaten. Two later sessions ran for three hours each, with 428 and 446 beaten, all at world level 1. If rounds are slow, the app skips a place only when that really gives more per hour, never more than 3 places, and tries them again later. The page names the ones it leaves out.
+- If it did not beat enough at a place, it goes back once before the round ends, if there is time.
+- If it is attacked while walking or waiting, it fights back. With a rare Kibo nearby it does not; it moves away first.
 - Getting a rare one is pure luck and slow. At the author's pace, farming two kinds together takes about 20 hours on average, and a single kind takes one to four days.
 - After it has beaten the expected number it still turns a full circle and looks further away, and leaves only when none are left nearby.
 - One part of 新芽山谷 has Kibo only after the main quest 约定的夙愿之星. The families of 风灵苞, 磐甲兽, 火岩灵 and 库库 live only there. Pick one of those and the app takes it that you have finished the quest. For others that also live there (普隆, for example), a tick appears under your list: 主线「约定的夙愿之星」做完了 (main quest done). Tick it if you have, and the app goes there too. If not, leave both alone: there is nothing to fight yet.
 - Some species have very few places the app can reach; the page says why. For those that live in caves, it teleports in by the boss icon, keeps away from the boss and runs to them; it sometimes misses one that flies very high.
 - Ordinary Kibo of other species are hit only when they stand right in the way. Rare ones are never attacked, whatever the species: the app stops and calls you.
 - Tall Kibo are often not defeated; neither are high-flying ones if you have no 星云伊欧.
-- 世界等级 (World level) on the page sets the level it farms at. The default is 1, the fastest; in 弗利斯城邦 the lowest is 2. Higher levels mean stronger Kibo, slower fights and a team that goes down more easily. If you have not unlocked the level you chose, it uses the highest one you have; if something on your list does not appear at that level, it stops without fighting and asks you to change the order. Some evolved forms only appear from level 2; the page tells you which. Choosing a higher level is new and has not been tried in the real game yet, so please watch the first few runs.
+- 世界等级 (World level) on the page sets the level it farms at. The default is 1, which any team can manage; in 弗利斯城邦 the lowest is 2. Higher levels mean stronger Kibo; a team that is not built up fights slowly and goes down more easily. If you have not unlocked the level you chose, it uses the highest one you have; if something on your list does not appear at that level, it stops without fighting and asks you to change the order. Some evolved forms only appear from level 2; the page tells you which. The author tried two laps at each of three levels with a level-100 源千代 and a 星云伊欧: level 1 took about 10 minutes a lap for just under 30 beaten, level 4 about 11 minutes for around 35, level 6 a little over 13 minutes for 35 to 42. Nobody went down. Two spots were skipped that day. Please watch the first few runs.
+- **A slow connection costs you a lot of Kibo.** With the same team, a lap at 240 ms beat only 15 to 20; at 200 ms it was back to almost 30. If you use a game accelerator, start it before the game after restarting your PC.
 - When a rare one appears, it raises the level to the highest before you catch it, because levels and potential are better there; to skip this, set 抓之前先把世界等级调到 (World level before catching) to 不调 (Leave it). It restores your level when it stops. Check the top left of the in-game map afterwards.
 
 </details>
 
 ## Updating
 
-This page describes **1.2.9**. The interface is completely different from 1.0. If you are updating from 1.0, start with [what changes](#coming-from-10). If you still use 1.0.8, read the [1.0.8 guide](https://github.com/KaCarl19/ok-kibo/blob/v1.0.8/README.md) (Chinese).
+This page describes **1.3.0**. The interface is completely different from 1.0. If you are updating from 1.0, start with [what changes](#coming-from-10). If you still use 1.0.8, read the [1.0.8 guide](https://github.com/KaCarl19/ok-kibo/blob/v1.0.8/README.md) (Chinese).
 
 If a run is in progress, stop it first. How the update happens depends on how you open the app:
 
@@ -582,8 +610,9 @@ Sightings, screenshots and recordings stay on your PC. The items below are off b
 - **Your own AI:** your question and the calculated results go to the provider you chose. The AI page lists everything that was sent.
 - **Phone notifications:** the notification text and where the rare Kibo is.
 - **Shared statistics:** one small package a day with the spawn points you checked and which rare Kibo appeared where. It contains no name, no game account and no time of day. It carries a random number, used to avoid counting twice and to delete what you sent. The combined result is public on a web page.
+- **Shared farming statistics:** needs a separate yes. One small package a day: how many of each family you beat, which rare ones came, and how many you beat between one rare one and the next. No name, no game account, no place and no time of day. It carries the same random number as the package above, and deleting removes both.
 
-The app also goes online to check for and download new versions. It connects to GitHub, and sometimes to MirrorChyan, PyPI and mirrors in China. If you saved a MirrorChyan CDK in Settings, that CDK is sent to MirrorChyan.
+The app also goes online to check for and download new versions. It connects to GitHub. Each time it opens, it also fetches one small file from the ok-kibo website to see whether the game's scan range has changed; nothing is sent. It sometimes connects to MirrorChyan, PyPI and mirrors in China. If you saved a MirrorChyan CDK in Settings, that CDK is sent to MirrorChyan.
 
 <details>
 <summary><strong>Which services, and what they receive</strong></summary>
@@ -611,7 +640,7 @@ Positions are read from the picture and can be a few metres off. Those marked as
 
 ## Known problems
 
-- The author's PC has crashed with a blue screen four times while the game and the app were both open. The records of the first three show that they stopped inside the game's own anti-cheat driver; the fourth has the same stop code. Whether it also happens without the app is not known. Two of them happened while many other programs were being opened and closed, so avoid that during a run. Save your work before you open them.
+- The author's PC has crashed with a blue screen six times while the game and the app were both open. The records show that all of them stopped inside the game's own anti-cheat driver. Whether it also happens without the app is not known. Two of them happened while many other programs were being opened and closed, so avoid that during a run. Save your work before you open them.
 - The app and the game use a lot of memory. A PC with 16 GB may stutter.
 - After a game update, the app keeps using the previous terrain data and tells you so. If the game changed the map, it may bump into new things. In 1.1.1 and earlier, flying close to the ground, egg collection and repeated farming stop working until you update ok-kibo.
 
@@ -621,6 +650,17 @@ Positions are read from the picture and can be a few metres off. Those marked as
 <summary><strong>The app cannot tell where I am</strong></summary>
 
 Close the game's menus so the whole minimap at the top left is visible. The minimap must be set to 锁定方向 (Fixed direction). Do not stand on water.
+
+</details>
+
+<details>
+<summary><strong>Other programs no longer start with Windows</strong></summary>
+
+Versions before 1.3.0 had a bug. If the app was closed or crashed while it was signing in to the background desktop, Windows could keep all start-up programs switched off. That was our mistake, sorry.
+
+Update to 1.3.0 and open the app. It asks you once: press 「恢复」 (Restore), answer Yes if Windows asks, then restart the PC. If that fails, right-click the app icon, choose "Run as administrator", and try again.
+
+On a company or school PC this may have been switched off on purpose. Ask whoever manages it first.
 
 </details>
 
@@ -641,7 +681,7 @@ If you changed the camera sensitivity in the game or the mouse speed in Windows,
 <details>
 <summary><strong>My account was logged in on another device</strong></summary>
 
-The app stops and does not log back in, so it does not throw the other device out. Log out there, then click 那边退出了，接着跑 (Logged out there, go on) on the home page.
+As soon as the app notices, it stops everything, including a task list, and does not log back in, so it does not throw the other device out. The author tried it with a phone: it stopped within a second. Log out there, then click 那边退出了，接着跑 (Logged out there, go on) on the home page, or 弄好了，接着做 (Done, continue) if you were running a task list.
 
 </details>
 

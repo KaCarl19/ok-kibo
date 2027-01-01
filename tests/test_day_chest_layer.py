@@ -41,8 +41,8 @@ class DayCase(BarCase):
         like = {"closed": "", "flee": True} | like
         return [spot for spot in chest_book.spots(region) if all(getattr(spot, key) == value for key, value in like.items())]
 
-    def note(self, spot, state, minutes=5):
-        chest_book.note(spot.region, spot.id, state, self.now - timedelta(minutes=minutes))
+    def note(self, spot, state, minutes=5, why=""):
+        chest_book.note(spot.region, spot.id, state, self.now - timedelta(minutes=minutes), why)
 
     def sign(self, spot):
         return self.days.rows[spot.id][1]
@@ -132,10 +132,29 @@ class SayTests(DayCase):
             self.assertEqual(words, self.said(spot))
             self.assertEqual(spot.id, self.days.picked)
 
+    def test_a_mimic_nobody_could_look_at(self):
+        """开出来的宝箱怪没看成是不是特殊的，写明为什么：想知道的人自己去看一眼。"""
+        spot = self.spots(kind=MAYBE)[0]
+        self.note(spot, MIMIC, why="在里面，看不了是不是特殊的")
+        self.assertEqual("今天 09:25 去看过，是宝箱怪，不是宝箱。在里面，看不了是不是特殊的。", self.said(spot))
+        marks = self.service.kibo_marks.marks
+        for number, words in ((spot.id + 1, "今天 09:25 去看过，是宝箱怪，不是宝箱。在里面，看不了是不是特殊的。"), (spot.id, "今天 09:25 去看过，是宝箱怪，不是宝箱。")):
+            marks.return_value = [{"mimic": None}, {"mimic": number}]          # 他自己走过去才认准的：图上已经标着特殊的，这里不能还说看不了
+            self.assertEqual(words, self.days.words(spot.id))
+        marks.assert_called_with(spot.region)
+
+    def test_one_with_a_special_kibo_beside_it(self):
+        """旁边有特殊奇波没去开的：画的、说的都和没看清分开，要拿的人自己去得了。"""
+        spot = self.spots(kind=MAYBE)[0]
+        self.note(spot, UNSURE, why="旁边有特殊奇波")
+        self.assertEqual("special", self.sign(spot))
+        self.assertEqual("今天 09:25 去过，旁边有特殊奇波，没去开。", self.said(spot))
+
     def test_why_it_will_not_go(self):
         """随包文件里写的每一种缘故都换成了人看得懂的话。选「不管它」时，每天固定是宝箱怪的也说；没路跑的照去。
         从旁边进得去的那些，没有那张表（删了、换了一版地形）就又都去不了，一样要说得出。"""
         self.enterContext(patch.object(side_way, "sides", return_value={}))
+        self.enterContext(patch("src.kibo.no_go.enters", return_value=False))             # 进不去城的（外服、没有地形），城里那几处写着禁飞区
         chest_book._shipped.cache_clear()
         self.days._key = None
         self.addCleanup(chest_book._shipped.cache_clear)
@@ -351,8 +370,15 @@ class StripTests(DayCase):
         self.note(next(spot for spot, sign, _why in self.days.rows.values() if sign == "opened"), FAILED, 1)
         self.days.look()
         self.assertEqual((0, 1), (self.days.tally.left, self.days.tally.odd))
-        self.assertIn("有 1 处没看清或者没打开", self.strip.line.text())
+        self.assertIn("有 1 处没看清或者没打开。能在", self.strip.line.text())
         self.assertNotIn("没有要再去的", self.strip.line.text())
+        beside = [spot for spot, sign, _why in self.days.rows.values() if sign == "opened"]
+        self.note(beside[0], FAILED, 1, "旁边有特殊奇波")
+        self.days.look()
+        self.assertIn("有 1 处没看清或者没打开。有 1 处旁边有特殊奇波，没去开。能在", self.strip.line.text())
+        self.note(next(spot for spot, sign, _why in self.days.rows.values() if sign == "unclear"), OPENED, 0)
+        self.days.look()
+        self.assertIn("没有新的地方要去了。有 1 处旁边有特殊奇波，没去开。能在", self.strip.line.text())
 
     def test_two_buttons(self):
         back = Mock()

@@ -332,8 +332,9 @@ class View(unittest.TestCase):
         self.assertIs(self.at(2., {"t": 2., "event": "召回提示 T 骑乘→退出骑乘 0.66 秒"}).mounted, True)
 
     def test_backfill_and_finish_are_said_in_plain_words(self):
-        obs = self.at(2., shot(1., 0, seg="新芽山谷 补飞 扫描目标 kiboHabitat.6101691~500035~-318.96~621.38"))
-        self.assertEqual((obs.job.name, obs.job.detail, obs.job.progress), ("补飞", "飞去没扫到的群落", None))
+        for word in ("回头看", "补飞"):                              # 后一种是以前的日志
+            obs = self.at(2., shot(1., 0, seg=f"新芽山谷 {word} 扫描目标 kiboHabitat.6101691~500035~-318.96~621.38"))
+            self.assertEqual((obs.job.name, obs.job.detail, obs.job.progress), ("补飞", "飞去没扫到的群落", None))
         job = self.at(3., {"t": 3., "event": "跑完了：新芽山谷，用时 38 分钟，3/3 段到了终点，发现特殊奇波 2 只。去「大地图」看位置。"}).job
         self.assertEqual(job.state, "done")
         self.assertIn("发现特殊奇波 2 只", job.result)

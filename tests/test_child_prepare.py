@@ -7,12 +7,13 @@ import time
 import unittest
 from functools import partial
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace as NS
 from contextlib import nullcontext
 from unittest.mock import Mock, patch
 
 import src.kibo.map_service  # noqa: F401  它会把 bsm 的位置加进搜索路径
-from src.kibo import camera, game_launcher as launch, kicked
+from src.kibo import camera, game_launcher as launch, kicked, startup_apps  # noqa: F401  startup_apps 要先装好：下面有的用例把 threading 换成假的
 from src.kibo.camera_agent import ChildInputError
 from src.kibo.channel import pages
 from src.kibo.servers import Proof
@@ -209,6 +210,7 @@ class Desk:
         self.task = NS(config={launch.RISK: True}, _game_lang=None, log_info=Mock(), ocr_default_threshold=.2, ocr_fun=lambda lib: self.ocr)
         self.helper = NS(ensure=Mock(return_value=dict(session=SESSION)), call=Mock(side_effect=self.press), close=Mock())
         for each in (patch.object(launch, "time", NS(monotonic=lambda: self.now, sleep=self.sleep)),
+                     patch("src.kibo.channel.work.SHOTS", Path(case.enterContext(TemporaryDirectory()))),          # 开一件作业先清掉上一次的图：别清掉用户那里的
                      patch.object(launch, "save_shot"), patch("src.kibo.game_version.note"),
                      patch.object(launch, "game_path", return_value=Path("X:/game/AzurPromilia.exe")),
                      patch.object(launch, "launcher_path", return_value=Path("X:/app/launcher.exe")),
@@ -668,6 +670,99 @@ class EnterWorldTests(unittest.TestCase):
             desk.enter()
         self.assertEqual([], desk.sent)
 
+    def test_a_notice_that_flashes_by_is_not_a_notice(self):
+        """公告的字只闪了一眼：和别的过场一样，连着三眼都是才停。"""
+        notice = page("公告", "一大段说明写在这里", "活动一", "活动二", "活动三", "活动四", "活动五", "活动六", "关闭", "×")
+        desk = Desk(self, BLACK, notice, notice, ON_TITLE, LOADING, WORLD, opened=True)
+        desk.enter()
+        self.assertEqual([TITLE_CLICK], desk.sent)
+
+    def moving(self, looks, each=3, say="正在下载资源"):
+        """一眼约 1.7 秒。数字每 each 眼走一格。"""
+        return [page(say, f"{k // each}%") for k in range(looks)]
+
+    def test_a_download_that_moves_is_waited_for(self):
+        """更新后头一次进游戏，要下载、编译十来分钟。旧约定只等 3 分钟，进度在走也停。"""
+        for say in ("正在下载资源", "正在编译着色器"):                     # 后一种字少，像剧情：不说成在放剧情，不按 Esc
+            desk = Desk(self, *self.moving(290, say=say), ON_TITLE, LOADING, WORLD, opened=True)
+            with self.subTest(say):
+                desk.enter()
+                self.assertGreater(desk.now, 480)
+                self.assertEqual([TITLE_CLICK], desk.sent)
+                self.assertIn("游戏在准备资源，已经到 ", desk.logs)
+                self.assertNotIn("剧情", desk.logs)
+
+    def test_a_download_that_stands_still_is_not(self):
+        desk = Desk(self, *self.moving(114), opened=True)
+        with self.assertRaisesRegex(launch.LaunchPaused, "进入大世界超时"):
+            desk.enter()
+        self.assertTrue(300 < desk.now < 325, desk.now)
+        for most, low, high in ((400., 395, 410), (0., 178, 190)):           # 一直在走的也有头；写 0 就是老样子
+            desk = Desk(self, *self.moving(500), opened=True)
+            with self.subTest(most), patch.object(launch, "PROGRESS_MOST_S", most), self.assertRaisesRegex(launch.LaunchPaused, "进入大世界超时"):
+                desk.enter()
+            self.assertTrue(low < desk.now < high, desk.now)
+
+    LOADED = [page("加载中", f"{k}%") for k in (12, 50, 90) for _ in range(3)]          # 加载画面本来就写着百分数，约 15 秒
+
+    def test_numbers_seen_while_loading_do_not_hold_up_what_comes_next(self):
+        """进了游戏，字上已经没有数字了：没见过的一页照旧马上走回去，剧情照旧告诉他。不能再当两分钟「还在下载」。"""
+        desk = Desk(self, *self.LOADED, until(ODD[0], ESC), WORLD, opened=True)
+        desk.enter()
+        self.assertEqual([ESC], desk.sent)
+        self.assertLess(desk.now, 45)
+        desk = Desk(self, *self.LOADED, *[STORY] * 9, WORLD, opened=True)
+        desk.enter()
+        self.assertEqual([], desk.sent)
+        self.assertIn("请看完这段剧情", desk.logs)
+
+    @staticmethod
+    def wordy(number):
+        """字多的编译页。"""
+        return page("正在编译着色器", number, "头一回进游戏要做这一步", "快慢看显卡，中间别关游戏", "做好以后画面会顺一些", "以后再进就不用等了", "风扇响一点是正常的")
+
+    def test_a_wordy_page_that_counts_is_not_escaped(self):
+        """头一眼说不准数字在不在走，先等它变：一下 Esc 都不按。"""
+        desk = Desk(self, *[self.wordy(f"{k // 3}%") for k in range(150)], ON_TITLE, LOADING, WORLD, opened=True)
+        desk.enter()
+        self.assertEqual([TITLE_CLICK], desk.sent)
+        self.assertGreater(desk.now, 240)
+        self.assertNotIn("Esc", desk.logs)
+
+    def test_a_wordy_page_with_a_number_that_stands_still_is(self):
+        desk = Desk(self, until(self.wordy("3%"), ESC), WORLD, opened=True)
+        desk.enter()
+        self.assertEqual([ESC], desk.sent)
+        self.assertTrue(18 < desk.now < 45, desk.now)
+
+    def test_numbers_from_before_the_title_do_not_count_after_it(self):
+        """标题页以前数字走过；点进去以后这一页的数字是死的，只等 10 秒。"""
+        desk = Desk(self, *self.LOADED, ON_TITLE, LOADING, until(self.wordy("3%"), ESC), WORLD, opened=True)
+        desk.enter()
+        self.assertEqual([TITLE_CLICK, ESC], desk.sent)
+        self.assertLess(desk.now, 75)
+
+    def test_compiling_with_the_footer_of_the_title(self):
+        """底下带着备案、版本号那几行的编译页，像认不清的标题页：数字在走就等，不走的照旧停。"""
+        def compiling(number):
+            return page("首次进入需要编译着色器", number, "适龄提示", "AppVer:1.0.0.30")
+        desk = Desk(self, *[compiling(f"{k // 3}%") for k in range(150)], ON_TITLE, LOADING, WORLD, opened=True)
+        desk.enter()
+        self.assertEqual([TITLE_CLICK], desk.sent)
+        desk = Desk(self, compiling("12%"), opened=True)
+        with self.assertRaisesRegex(launch.LaunchPaused, "标题画面"):
+            desk.enter()
+        self.assertEqual([], desk.sent)
+        self.assertLess(desk.now, 45)
+
+    def test_an_update_he_has_to_answer_still_stops_at_once(self):
+        ask = page("发现新版本", "120MB/1.2GB", "立即更新")
+        desk = Desk(self, *self.moving(20), ask, opened=True)
+        with self.assertRaisesRegex(launch.LaunchPaused, "处理游戏更新"):
+            desk.enter()
+        self.assertLess(desk.now, 45)
+        self.assertEqual([], desk.sent)
+
     def test_story_or_fight_met_on_the_way_back(self):
         """关掉背包以后冒出来的剧情、打过来的奇波，也照样等，不是当场停下。"""
         fight = shown(outdoors(*FIGHT[:-1], signs=frozenset(("首领血条",))))
@@ -890,6 +985,19 @@ class EnterWorldTests(unittest.TestCase):
                 desk.enter()
             self.assertEqual([], desk.sent)
             self.assertNotIn("先回到大世界", desk.logs)
+
+    def test_the_whole_team_is_down(self):
+        """停在全队倒下的那一屏：点一下「复苏」，回到大世界，不停下来等人。旁边写着要花东西的不点。"""
+        down = shown(real("全队倒下"))
+        desk = Desk(self, until(down, ("click", .49, .74)), BLACK, WORLD, opened=True)
+        desk.game["foreground"] = True
+        desk.enter()
+        self.assertEqual([("click", .49, .74)], desk.sent)
+        desk = Desk(self, shown(real("全队倒下", ("x1", .55, .74))), opened=True)
+        desk.game["foreground"] = True
+        with self.assertRaisesRegex(launch.LaunchPaused, "怕是要花东西.*请自己点"):
+            desk.enter()
+        self.assertEqual([], desk.sent)
 
     def test_game_that_closes_on_the_way_back_is_opened_again(self):
         desk = Desk(self, until(BAG, ESC), WORLD, opened=True)
@@ -1442,6 +1550,7 @@ class SoftwareOpenTests(unittest.TestCase):
             "time": NS(**{**vars(time), "sleep": self.sleep, "monotonic": lambda: self.now}), "threading": NS(Thread=thread),      # 写日期要用到真的那些
             "ok.child_session": NS(host=NS(project_dir=lambda: "synthetic")),
             "ok.ui.qt.child_session.child_session_tab": NS(ChildSessionTab=Tab),
+            "ok.ui.qt.child_session.rdp_view": NS(RdpView=type("RdpView", (), {"_sync_native_window": lambda self: None})),
             "src.kibo.child_startup": NS(POLICY=self.policy, follow_login=self.follow_login),
             "src.kibo.map_service": NS(MapService=self.service)}))
         ok_patches.install_child_login_items()

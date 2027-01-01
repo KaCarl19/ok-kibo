@@ -62,7 +62,7 @@ class Bench(unittest.TestCase):
         self.folder, self.chests, self.notice = Path(self.enterContext(tempfile.TemporaryDirectory())), (), False
         self.nodded = True                                          # 点过「打掉缠上来的奇波」没有
         (self.folder / "frames").mkdir()
-        for target, value in (("src.kibo.no_go.zones", lambda region, scale, by_land=False: []), ("src.kibo.no_go.walled_off", lambda *a: False), ("src.kibo.boundary.inside", lambda *a: True),
+        for target, value in (("src.kibo.no_go.zones", lambda region, scale, by_land=False, enter=False: []), ("src.kibo.no_go.walled_off", lambda *a: False), ("src.kibo.boundary.inside", lambda *a: True),
                               ("src.kibo.boss_territory.load", lambda path: {}), ("src.kibo.goto._grounds", lambda region: []),
                               ("src.tasks.hunt_hands._told", lambda: lambda: self.notice), ("src.tasks.hunt_hands.team_level", lambda: 40),
                               ("src.tasks.hunt_hands.battle_data.load", lambda: None), ("src.tasks.hunt_hands.capture_plan.load", lambda: None),

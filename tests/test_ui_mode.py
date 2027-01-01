@@ -351,14 +351,14 @@ class AfterTwoFailures(Failed):
     def test_what_the_hunt_asks_can_be_answered_here_too(self):
         """旧界面的任务卡片上只写得出「等你回答」，没有地方点，人只能停掉。它问什么，就在窗口上面弹一条能点的；没答就一直有，答了就收。"""
         from src.ui import actions
-        loop = SimpleNamespace(question=Question("yours", "找到一只特殊奇波，软件停下来等你抓，不是出错。", ("抓到了", "没抓到", "先不管它")), _answer=None, port=None)
+        loop = SimpleNamespace(question=Question("yours", "找到一只特殊奇波，软件停下来等你抓，不是出错。", ("抓到了", "没抓到", "先不管它", "看过了，没有")), _answer=None, port=None)
         given, mine = [], self.window._kibo_mode
         with patch.object(actions, "_task", return_value=SimpleNamespace(hunt=loop, paused=False)), \
                 patch.object(actions, "answer_hunt", side_effect=lambda key, choice: given.append((key, choice)) or setattr(loop, "_answer", choice)):
             mine.hear()
             mine.hear()
             told = [toast for toast in self.told() if toast.message_label.text().startswith("找到一只特殊奇波")]
-            self.assertEqual((1, ["抓到了", "没抓到", "先不管它"]), (len(told), [button.text() for button in told[0].action_buttons]))
+            self.assertEqual((1, ["抓到了", "没抓到", "先不管它", "看过了，没有"]), (len(told), [button.text() for button in told[0].action_buttons]))
             told[0].close()
             env.pump(0.05)
             mine.hear()
@@ -374,7 +374,7 @@ class AfterTwoFailures(Failed):
         """窗口收到右下角以后，里面的东西一律算看不见：不能当成叉掉了，一秒多摆一条，打开时叠成一堆。收着的时候才问的，打开了再摆。"""
         from ok.ui.qt.kit.feedback import Toast
         from src.ui import actions
-        loop = SimpleNamespace(question=Question("yours", "找到一只特殊奇波，软件停下来等你抓，不是出错。", ("抓到了", "没抓到", "先不管它")), _answer=None, port=None)
+        loop = SimpleNamespace(question=Question("yours", "找到一只特殊奇波，软件停下来等你抓，不是出错。", ("抓到了", "没抓到", "先不管它", "看过了，没有")), _answer=None, port=None)
         mine = self.window._kibo_mode
         mine.ear.stop()
         up = lambda: [one for one in self.window.findChildren(Toast) if not one.isHidden() and one.message_label.text().startswith("找到一只特殊奇波")]

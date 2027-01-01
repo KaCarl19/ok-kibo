@@ -10,6 +10,7 @@ import numpy as np
 from src.kibo.apmap_client import MapState
 from src.kibo.planner import shorten_segment
 from src.kibo.route import FlightHeight, MOUNT_FAILED, Navigator, Route, Stuck, Waypoint
+from src.kibo.servers import Proof
 
 
 from src.kibo.terrain import Terrain
@@ -192,6 +193,7 @@ class CruiseTests(unittest.TestCase):
         self.assertNotEqual(points,order)
 
     def test_refresh_waits_for_world_default_no_click(self):
+        import ok.task.exceptions  # noqa: F401  下面换掉的只是 BaseTask，别的模块要的这几种错先装进来
         with patch.dict("sys.modules",{"ok":SimpleNamespace(BaseTask=object)}):
             guard=runpy.run_path(str(Path("src/tasks/KiboRouteTask.py")))["KiboRouteTask"]._refresh_guard
         ref=np.full((54,96,3),80,np.uint8)
@@ -219,7 +221,7 @@ class CruiseTests(unittest.TestCase):
 class DailyCardTests(unittest.TestCase):
     """凌晨 4 点飞着飞着弹出月卡、奖励画面：用户让关的，替他关掉接着飞。时钟、画面、关的那条路都是假的。"""
 
-    def fly_into(self, *seen, on=True, child=True, clicking=False, restore=None, lang="zh-CN", minutes=5, held=None, prepare=False):
+    def fly_into(self, *seen, on=True, child=True, clicking=False, restore=None, lang="zh-CN", minutes=5, held=None, prepare=False, proof=None):
         """seen：每看一眼是哪一屏，看完了停在最后一个上；_restore_game 关掉它以后是大世界。返回这个任务。
         held：弹出来的时候前进已经按了几秒。prepare：_restore_game 用真的，只把它里面带人回大世界的那一步换成假的。"""
         from src.kibo import game_launcher as launch
@@ -255,7 +257,7 @@ class DailyCardTests(unittest.TestCase):
         self.sent, self.waited = [], False
         locator = SimpleNamespace(state=located)
         vars(task).update(config={"我已了解键鼠模拟的封号风险": True, launch.MONTHLY: on}, _refresh_enabled=True, _refresh_paused=0., _in_navigation=True,
-                          _child=Mock(call=call) if child else None, _box_next=float("inf"), _pressed=set(), _holding=held is not None, _forward_since=1000. - (held or 0), _game_lang=lang, _monthly_ref=None,
+                          _child=Mock(call=call) if child else None, _box_next=float("inf"), _pressed=set(), _holding=held is not None, _forward_since=1000. - (held or 0), _game_lang=lang, _server_proof=proof, _monthly_ref=None,
                           _executor=Mock(), logger=Mock(), log_info=Mock(), info_set=Mock(), ocr=Mock(return_value=()), _route_locator=locator, _force_release=Mock(),
                           _stall=Mock(fired=False, stopped=False), _restore_game=Mock(side_effect=closing), _map_title_visible=Mock(return_value=False),
                           next_frame=lambda: np.full((90, 160, 3), 160 if self.world else 40, np.uint8))
@@ -294,7 +296,8 @@ class DailyCardTests(unittest.TestCase):
     def test_not_sure_or_not_asked_only_waits(self):
         for name, seen, more in (("只有一眼像", ("reward", "loading", "reward", "loading"), {}), ("认不出", ("unknown",), {}), ("氪金画面", ("paid",), {}),
                                  ("开关关着", ("reward",), dict(on=False)), ("自己的桌面", ("reward",), dict(child=False)),
-                                 ("正在点大地图", ("reward",), dict(clicking=True)), ("外服", ("reward",), dict(lang="ja"))):
+                                 ("正在点大地图", ("reward",), dict(clicking=True)), ("外服", ("reward",), dict(lang="ja")),
+                                 ("强制按国服跑的日服", ("reward",), dict(proof=Proof("ja", "试的", True)))):
             with self.subTest(name):
                 task = self.fly_into(*seen, **more)
                 task._restore_game.assert_not_called()

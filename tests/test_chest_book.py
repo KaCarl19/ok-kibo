@@ -39,8 +39,8 @@ class SpotTests(Book):
     def test_what_comes_with_the_software(self):
         """设计第 1 节那张表：打掉、抓 56 处；不管它也是 56 处，2026-12-25 起旁边没路跑的也去，另加两处稳是宝箱怪的。2026-12-26 起多 3 处从上面下得去的、14 处从旁边进的。"""
         self.assertEqual([47, 49], [len(book.spots(region)) for region in ("xysg", "fls")])
-        self.assertEqual([38, 40], [len(self.ids(region)) for region in ("xysg", "fls")])
-        self.assertEqual([39, 41], [len(self.ids(region, leave=False)) for region in ("xysg", "fls")])
+        self.assertEqual([38, 45], [len(self.ids(region)) for region in ("xysg", "fls")])
+        self.assertEqual([39, 46], [len(self.ids(region, leave=False)) for region in ("xysg", "fls")])
         self.assertEqual((), book.spots("xll"))
         self.assertEqual([], self.ids("xll"))
         self.assertEqual({3001101, 3002101}, {spot.id for region in ("xysg", "fls") for spot in book.spots(region) if spot.kind == book.MIMIC_ONLY})
@@ -104,13 +104,15 @@ class QuotaTests(Book):
            book.NONE: (102211, 102304, 102302, 102203, 102209, 102206, 102109, 102110, 102310, 102111, 102013, 102001),
            book.UNSURE: (102305, 102311, 102104, 102306, 102004, 102207, 102102), book.MIMIC: (102309,)}
 
+    CITY = 102002, 102003, 102005, 102008, 102011          # 那天还去不了的，后来放开了
+
     def rows(self, spots, **states):
         """states：编号 → 怎样，没写的没看过。"""
         return tuple(book.replace(spot, state=states.get(f"n{spot.id}", "")) for spot in spots)
 
     def trip(self, **more):
         states = {f"n{id}": state for state, ids in self.FLS.items() for id in ids} | more
-        return self.rows(book.spots("fls"), **states)
+        return self.rows([book.replace(spot, closed="在禁飞区里", side=None) if spot.id in self.CITY else spot for spot in book.spots("fls")], **states)          # 那时候城里还去不了
 
     def test_a_whole_trip(self):
         """去不了的也可能有，要算进分母。"""
@@ -173,14 +175,46 @@ class LeftTests(Book):
         self.assertEqual([mine[3]], [spot.id for spot in book.todo("xysg", DAY, again=True) if spot.group == 1007])
         self.assertEqual(1, book.tally("xysg", DAY).odd)
 
+    def test_the_ones_with_a_special_kibo_beside_are_told_apart(self):
+        """旁边有特殊奇波、没去开的，单独数得出来；还算在 odd 里，再去看看的时候照样去。以前存下的、后面添过一句的也认得。"""
+        near = "旁边有特殊奇波"
+        why = [(book.UNSURE, near), (book.UNSURE, f"{near}。照今天的名额算，那里应该有一个"), (book.UNSURE, "看不清旁边有没有特殊奇波"), (book.FAILED, "够不着宝箱"), (book.OPENED, "")]
+        for spot, (state, words) in zip(self.ids("fls")[:30:6], why):
+            book.note("fls", spot, state, DAY, words)
+        told = book.tally("fls", DAY)
+        self.assertEqual((4, 2), (told.odd, told.special))
+        self.assertEqual([True, True, False, False, False], [book.by_special(*row) for row in why])
+        self.assertEqual([f"没去开，{near}", f"没去开，{near}。照今天的名额算，那里应该有一个", "没看清，看不清旁边有没有特殊奇波", "没开成，够不着宝箱", "开了"], [book.said(*row) for row in why])
+
     def test_the_numbers_on_the_page(self):
         one, two, three, four, five = self.ids("fls")[:30:6]
         for spot, state in ((one, book.OPENED), (two, book.OPENED), (three, book.MIMIC), (four, book.UNSURE), (five, book.SEEN)):
             book.note("fls", spot, state, DAY)
         told = book.tally("fls", DAY)
-        self.assertEqual((2, 1, 1, 4, 36, 40), (told.opened, told.mimics, told.odd, told.looked, told.left, told.reach))
-        self.assertEqual([16.1, 25.1], [round(book.tally(region, DAY).daily, 1) for region in ("xysg", "fls")])
-        self.assertEqual([17.1, 26.1], [round(book.tally(region, DAY, leave=False).daily, 1) for region in ("xysg", "fls")], "每天固定的那只宝箱怪也算一个")
+        self.assertEqual((2, 1, 1, 4, 41, 45), (told.opened, told.mimics, told.odd, told.looked, told.left, told.reach))
+        self.assertEqual([16.1, 28.1], [round(book.tally(region, DAY).daily, 1) for region in ("xysg", "fls")])
+        self.assertEqual([17.1, 29.1], [round(book.tally(region, DAY, leave=False).daily, 1) for region in ("xysg", "fls")], "每天固定的那只宝箱怪也算一个")
+
+    def test_the_time_for_looking_at_mimics(self):
+        """一处平均多花几分钟去看宝箱怪：五箱里大约一箱是它；没路跑的要传送走再飞回来，久一点。选了去看每天必有的那两处的，也算。关了就是 0。"""
+        for region in ("xysg", "fls"):
+            plain, all_of_them = (book.tally(region, DAY, leave=leave) for leave in (True, False))
+            self.assertTrue(.02 < plain.look < .25, (region, plain.look))
+            self.assertGreater(all_of_them.look, plain.look)
+        self.assertGreater(book.LOOK_S[1], book.LOOK_S[0])
+        with patch.object(book, "LOOK_MIMIC_S", 0.):
+            self.assertEqual(0., book.tally("xysg", DAY).look)
+
+    def test_the_town_counts_only_where_it_can_be_entered(self):
+        """弗利斯城要换成单人模式才飞得进去。不会换的（退回关掉了、外服）城里那四处别算在还剩的里面，不然永远清不到零。"""
+        from src.kibo import no_go
+        town = {102002, 102003, 102008, 102011}
+        self.assertEqual(town, town & set(self.ids("fls")))
+        for closed in (patch.object(no_go, "CITY_OPEN", False), patch("src.kibo.game_version.server", return_value="ja")):
+            with closed:
+                self.assertEqual(set(), town & set(self.ids("fls")))
+                self.assertIn("在禁飞区里", {spot.closed for spot in book.spots("fls") if spot.id in town})
+        self.assertEqual(town, town & set(self.ids("fls")))
 
     def test_the_hopeless_mimic_comes_last(self):
         self.assertEqual(3001101, self.ids(leave=False)[-1])

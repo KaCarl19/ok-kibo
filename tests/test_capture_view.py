@@ -185,6 +185,18 @@ class LookTests(unittest.TestCase):
                     self.assertEqual([1, 5], [seen.where(PAGE[0]), seen.where(PAGE[4])])
                     self.assertIsNone(seen.where(GOLD_CARD))
 
+    def test_a_smaller_screen(self):
+        """实机 1280×720（20261230_193643）：选中的那张差一点不够像，换不到卡，一张没投。画面小，图样也要跟着糊。"""
+        for size in ((1280, 720), (1600, 900)):
+            for chosen in (1, 4):
+                with self.subTest(size=size, chosen=chosen):
+                    seen = look(cv2.resize(Screen(0).star(PAGE, chosen, (12, 7, 141, 30, 5)).img, size, interpolation=cv2.INTER_AREA))
+                    self.assertEqual((True, chosen, PAGE), (seen.inside, seen.chosen, tuple(slot.key for slot in seen.slots)))
+        made = bank()
+        soft = [made.at(720 / 1080)[1], made.at(1.)[1]]
+        self.assertFalse(np.allclose(*soft), "小画面另有一套糊过的图样")
+        self.assertIs(made.at(1.), made.at(4 / 3), "大画面照 1080p 的，不另备一套")
+
     def test_the_picked_one_is_on_the_other_page(self):
         """翻过去的那一页上没有放大的，五张一样大，整列往下挪半格。2026-12-23 主号实机：选着金卡翻到白卡那页，被当成没翻过去。"""
         for seed in (0, 3):
@@ -537,6 +549,21 @@ class CountTests(unittest.TestCase):
             with self.subTest(n, wanted=wanted):
                 self.assertEqual(wanted, view.count(frame, sight, 1, lambda part: "".join(text for _, (text, _) in sorted(rows(part), key=lambda row: row[0][0][0]))))
                 self.assertIsNone(view.count(frame, sight, 1, lambda part: "111"), "认出来的位数和亮块对不上，就是没看清")
+
+    def test_a_smaller_screen(self):
+        """1280×720 的真图上裁下来的五小块。以前照大画面的门槛切，笔画断成几截，184 读成 1、348 读成 4。"""
+        try:
+            _, rows = view._tools()
+        except (ImportError, OSError):
+            self.skipTest("没有识字的模型")
+        sheet = cv2.imread(str(Path(__file__).parent / "images/capture_counts_720.png"))
+        for n, (wanted, x, y) in enumerate(((348, 136, 378), (184, 126, 509), (569, 126, 621), (999, 126, 733), (19, 126, 845))):
+            frame, left, top = np.zeros((720, 1280, 3), np.uint8), round((x - 34) * 2 / 3), round((y - 14) * 2 / 3)
+            frame[top:top + 20, left:left + 46] = sheet[20 * n:20 * n + 20]
+            frame[0], frame[-1], frame[:, 0], frame[:, -1] = 40, 40, 40, 40          # 四边不是黑的，整张都是游戏画面
+            with self.subTest(wanted):
+                self.assertEqual(wanted, view.count(frame, view.Sight(True, 1, (view.Slot(GOLD_CARD, x, y),)), 1,
+                                                    lambda part: "".join(text for _, (text, _) in sorted(rows(part), key=lambda row: row[0][0][0]))))
 
     def test_nothing_written_there(self):
         screen = Screen(2).star(PAGE[:2], 1)

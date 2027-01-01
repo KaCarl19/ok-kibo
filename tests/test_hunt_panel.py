@@ -384,7 +384,7 @@ class Sums(unittest.TestCase):
     def test_what_is_handed_over(self):
         """一种一种地交过去，各自写着带不带进化形态；这张图上去不了的那几种不带。"""
         got = self.order(land(), BABY, (CHICK, False), (HEN, False), hours=4, after="continue", tiers=False)
-        self.assertEqual(dict(kinds=[(BABY, True), (CHICK, False)], region="xysg", hours=4., after="continue", low=None, tiers=False, who=0, raise_first=True, dress=True, past=False, most=24, anyway=True), got,
+        self.assertEqual(dict(kinds=[(BABY, True), (CHICK, False)], region="xysg", hours=4., after="continue", low=None, tiers=False, who=0, raise_first=True, dress=True, squads=True, past=False, most=24, anyway=True), got,
                          "该问的这一页都问过了，进了游戏不再问一遍，那时候人可能走开了")
         self.assertEqual([1, 4], [self.order(land(), BABY, low=low)["low"] for low in (1, 4)], "第几级每次都写：流程就在那一级打，不替他往上调")
 
@@ -400,12 +400,12 @@ class Sums(unittest.TestCase):
     def test_remembered_and_mended(self):
         """存盘的样子读回来还是它；哪一项坏了只丢那一项。"""
         from src.ui.panels.p_hunt import Draft
-        mine = self.draft(BABY, (RABBIT, False), region="fls", hours=8, after="continue", low=4, tiers=False, who=3, raise_first=False, dress=False)
+        mine = self.draft(BABY, (RABBIT, False), region="fls", hours=8, after="continue", low=4, tiers=False, who=3, raise_first=False, dress=False, squads=False)
         self.assertEqual(mine, Draft.of(mine.row()))
         self.assertEqual([1, 2, 7], [Draft.of({"low": low}).low for low in (1, 2, 7)])
         self.assertEqual([1] * 8, [Draft.of(saved).low for saved in ({}, *({"low": low} for low in (0, 8, -1, True, "2", 2., None)))], "以前的单子没有这一项，写坏了的也是，都当第 1 级")
         self.assertEqual(-1, Draft.of({"who": -1}).who)
-        for bad in (None, [], "x", {"wants": 5}, {"wants": True}, {"hours": 2.0}, {"region": "别处", "hours": True, "after": 3, "tiers": "是", "who": 4, "raise_first": 1, "dress": 0}, {"who": True}, {"who": "2"}):
+        for bad in (None, [], "x", {"wants": 5}, {"wants": True}, {"hours": 2.0}, {"region": "别处", "hours": True, "after": 3, "tiers": "是", "who": 4, "raise_first": 1, "dress": 0, "squads": 0}, {"who": True}, {"who": "2"}):
             self.assertEqual(Draft(), Draft.of(bad))
         got = Draft.of({"wants": [["没有这种", True], ["500297", True], [BABY], [RABBIT, "是"], [CHICK, True], [CHICK, False]], "hours": 7, "region": "fls"})
         self.assertEqual((1, CHICK, "fls", 2), (len(got.wants), got.wants[0].code, got.region, got.hours))
@@ -515,7 +515,9 @@ class Adding(Page):
         self.assertEqual(("先加一种想打的奇波。", False), (panel.why.text(), panel.back.isVisible()))
         self.assertEqual(("", False), self.p.barred("xysg", facts(where="desk"), {}))
         self.assertIn("没有新芽山谷的地形", self.p.barred("xysg", facts(where="desk"), {"xysg": "none"})[0])
-        self.assertEqual(("繁中服现在还不能反复打奇波。不是繁中服的，到「设置」里「是哪个服」选。", False), self.p.barred("xysg", facts(server="繁中服"), {}))
+        self.assertEqual([("", False)] * 2, [self.p.barred("xysg", facts(server=server), {}) for server in ("繁中服", "日服")], "先试一圈的不拦在这里，点开始的时候问")
+        self.enterContext(patch.dict("src.kibo.servers.CAN", {"zh-TW": {}}))
+        self.assertEqual(("繁中服现在还不能反复打奇波，还在做。玩的不是繁中服、软件认错了的，才到「设置」里「是哪个服」改。", False), self.p.barred("xysg", facts(server="繁中服"), {}))
 
     def test_where_not_picked_is_said_before_anything_else(self):
         """还没选在哪里跑的：一种都还没加，头一眼就知道要先去选，旁边就能去。不替他选。"""
@@ -538,7 +540,7 @@ class Adding(Page):
         self.assertRegex(panel.within.text(), r"^打 2 小时，出一只的机会大约 \d+%。$")
         self.assertRegex(panel.why.text(), r"^平均 .+出一只特殊的，每小时大约打 \d+ 只。会自己打开游戏", "窗口小的时候，不用往下翻也看得到")
         self.assertEqual(2, len(panel.each.text().splitlines()), "先写总的，再一种一种分开")
-        self.assertEqual({"region": "xysg", "wants": [[BABY, True], [RABBIT, True]], "hours": 2, "then": "continue", "low": 1, "tiers": True, "who": 0, "raise_first": True, "dress": True, "done": [], "guessed": []}, self.prefs.data["hunt"])
+        self.assertEqual({"region": "xysg", "wants": [[BABY, True], [RABBIT, True]], "hours": 2, "then": "continue", "low": 1, "tiers": True, "who": 0, "raise_first": True, "dress": True, "squads": True, "done": [], "guessed": []}, self.prefs.data["hunt"])
 
     def test_who_fights(self):
         """没进游戏就能选，下次打开还在，跟着单子交过去。没选过的是「自动」，以前存着 0 的也是；谁在场谁打另有一项。"""
@@ -693,7 +695,7 @@ class Adding(Page):
         panel = self.page()
         self.assertEqual([f"{n} 级 {name}" for n, name in enumerate(TIERS, 1)], [panel.low.itemText(i) for i in range(panel.low.count())])
         self.assertEqual((0, "世界等级"), (panel.low.currentIndex(), panel.low.accessibleName()))
-        self.assertIn("打的时候大世界用哪一级。越高它们越强，打得越慢；停下时调回你原来的。", panel.low_row.note.text())
+        self.assertIn("软件只用普攻，免得技能收不住、误伤特殊奇波。觉得打得慢，就选低一级：越高它们越强。停下时调回你原来的。", panel.low_row.note.text())
         self.add(panel, "目绒兔")
         self.assertEqual(1, self.p.order_of(panel.draft, panel.told)["low"], "没动过的也写着：就在第 1 级，不替他往上调")
         panel.low.setCurrentIndex(4)
@@ -715,7 +717,7 @@ class Adding(Page):
         panel = self.page()
         self.add(panel, "目绒兔")
         note = lambda: (panel.low_say.text(), panel.low_say.property("ink"))
-        plain = "打的时候大世界用哪一级。越高它们越强，打得越慢；停下时调回你原来的。"
+        plain = "软件只用普攻，免得技能收不住、误伤特殊奇波。觉得打得慢，就选低一级：越高它们越强。停下时调回你原来的。"
         self.assertEqual(("这次去打的奇波大约 10 级，你的队伍大约 30 级。", "text2"), note())
         self.assertEqual(plain + note()[0], panel.low.accessibleDescription())
         panel._set(low=2)
@@ -1265,7 +1267,7 @@ class Going(Page):
     def test_straight_on(self):
         panel = self.ordered()
         self.press(panel.go)
-        self.assertEqual([("start_hunt", dict(kinds=[(RABBIT, True)], region="xysg", hours=2., after="continue", low=1, tiers=True, who=0, raise_first=True, dress=True, past=False, most=24, anyway=True))], self.did())
+        self.assertEqual([("start_hunt", dict(kinds=[(RABBIT, True)], region="xysg", hours=2., after="continue", low=1, tiers=True, who=0, raise_first=True, dress=True, squads=True, past=False, most=24, anyway=True))], self.did())
         panel.refuse("单子上哪里不对。")
         self.assertEqual(("单子上哪里不对。", "bad"), (panel.why.text(), panel.why.property("ink")))
         panel.hours.set_current("4")
@@ -1307,6 +1309,7 @@ class Going(Page):
         self.enterContext(patch.object(self.p.consent, "agree", lambda *who: given.add(who) or True))
         panel = self.ordered()
         self.assertTrue(panel.dress_row.isVisibleTo(panel))
+        panel._set(squads=False)                                                 # 挑队那一句另外问，见下面
         self.press(panel.go)
         for word in ("星云伊欧", "换回去", "不卸装备"):
             self.assertIn(word, panel.question.text.text())
@@ -1361,20 +1364,45 @@ class Going(Page):
         self.assertEqual(([], {self.a.HUNTING}), (self.did(), given))
         self.assertEqual("好，帮我换", panel.question.yes.text())
         self.press(panel.question.yes)
-        self.assertEqual((["start_hunt"], {self.a.HUNTING, self.a.DRESSING}), ([do for do, _arg in self.did()], given))
+        self.assertEqual(([], {self.a.HUNTING, self.a.DRESSING}), (self.did(), given))
+        self.assertEqual("好，帮我挑", panel.question.yes.text())
+        self.press(panel.question.yes)
+        self.assertEqual((["start_hunt"], {self.a.HUNTING, self.a.DRESSING, self.a.PICKING_SQUAD}), ([do for do, _arg in self.did()], given))
+
+    def test_another_squad_is_asked_about_on_its_own(self):
+        """以前只问过换编队，那一句还答应过「不碰别的队」：换到他编好的另一队又单独问一回。不让换的照样打，记住，不再问。"""
+        given = {self.a.HUNTING, self.a.DRESSING}
+        self.enterContext(patch.object(self.p.consent, "given", lambda *who: who in given))
+        self.enterContext(patch.object(self.p.consent, "agree", lambda *who: given.add(who) or True))
+        panel = self.ordered()
+        self.press(panel.go)
+        self.assertIn("只是换用哪一队", panel.question.text.text())
+        self.assertEqual([], self.did())
+        self.press(panel.question.no)
+        self.assertEqual([("start_hunt", True, False)], [(do, order["dress"], order["squads"]) for do, order in self.did()])
+        self.asked.clear()
+        self.press(panel.go)
+        self.assertEqual([("start_hunt", True, False)], [(do, order["dress"], order["squads"]) for do, order in self.did()])
+        self.asked.clear()
+        self.assertTrue(panel.squads_row.isVisibleTo(panel))
+        panel._set(squads=True, who=2)                                          # 点名几号位的，说的是现在这一队：不挑，也不问
+        self.assertFalse(panel.squads_row.isVisibleTo(panel))
+        self.press(panel.go)
+        self.assertEqual(["start_hunt"], [do for do, _order in self.did()])
+        panel._set(who=0, dress=False)
+        self.assertFalse(panel.squads_row.isVisibleTo(panel), "编队都不换，也就不挑队")
 
     def test_the_first_to_try_it_on_another_server_is_asked(self):
         """外服还没人试过的：先问这一句，再问第一次用的那一句。哪一句没点头都不开始。"""
-        from src.kibo import game_version, servers
+        from src.kibo import game_version
         given = set()
         self.enterContext(patch.object(game_version, "server", return_value="ja"))
-        self.enterContext(patch.dict(servers.CAN["ja"], hunt=servers.TRY))
         self.enterContext(patch.object(self.p.consent, "given", lambda *who: who in given))
         self.enterContext(patch.object(self.p.consent, "agree", lambda *who: given.add(who) or True))
         panel = self.ordered()
         panel._set(dress=False)
         self.press(panel.go)
-        for word in ("日服打群落还没有人试过", "只打 1 圈"):
+        for word in ("日服反复打奇波还没有人试过", "只打 1 圈", "只有游戏画面是简体中文的才打"):
             self.assertIn(word, panel.question.text.text())
         self.press(panel.question.no)
         self.assertEqual(([], set()), (self.did(), given))
@@ -1384,6 +1412,57 @@ class Going(Page):
         self.assertEqual("知道了，开始打", panel.question.yes.text())
         self.press(panel.question.yes)
         self.assertEqual(["start_hunt"], [do for do, _arg in self.did()])
+
+    def test_after_the_first_try_it_asks_how_it_went(self):
+        """外服先试过一回：点开始先问做对了没有。先不说的什么都不做，下回再问；存不下来的说一声；做对了的接着开始；没做对的关上，写着等软件更新。"""
+        import tempfile
+        from pathlib import Path
+        from src.kibo import game_version, hunt_loop, server_trial
+        from src.tasks import hunt_hands
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(server_trial, "STORE", folder / "trial.json"))
+        self.enterContext(patch.object(hunt_hands, "STATE", folder / "hunt_state.json"))
+        self.enterContext(patch.object(game_version, "server", return_value="zh-TW"))
+        tried = lambda whole=True: server_trial._write("zh-TW:hunt", {"at": "", "version": None, "app": server_trial._app(), "tries": 1, "ok": None, "whole": whole})
+        tried(False)
+        half = self.ordered(server="繁中服")
+        self.press(half.go)
+        self.press(half.question.yes)
+        self.assertEqual(([], 1, "上回没打完，再试一圈。再点一次就开始。"), (self.did(), server_trial.left("zh-TW", "hunt"), half.why.text()))
+        tried()
+        panel = self.ordered(server="繁中服")
+        self.press(panel.go)
+        for word in ("繁中服先试过一回反复打奇波了", "世界等级换回来没有"):
+            self.assertIn(word, panel.question.text.text())
+        self.assertEqual(["先不说", "没做对", "做对了"], [button.text() for button in (panel.question.no, panel.question.other, panel.question.yes)])
+        self.press(panel.question.no)
+        self.assertEqual(([], True, True), (self.did(), server_trial.pending("zh-TW", "hunt"), panel.question.isHidden()))
+        self.press(panel.go)
+        with patch.object(server_trial, "_write", side_effect=OSError("满了")):
+            self.press(panel.question.yes)
+        self.assertEqual([], self.did())
+        self.assertIn("没存下来", panel.why.text())
+        self.press(panel.go)
+        self.press(panel.question.yes)
+        self.assertEqual((["start_hunt"], None), ([do for do, _arg in self.did()], server_trial.left("zh-TW", "hunt")))
+        tried()
+        self.asked.clear()
+        self.press(panel.go)
+        self.press(panel.question.other)
+        self.assertEqual(([], True), (self.did(), server_trial.wrong("zh-TW", "hunt")))
+        self.assertIn("还不能打", panel.go.text())
+        from src.ui import actions
+        with patch.object(actions, "owed_level", return_value="软件换过世界等级，还没换回去。"):
+            panel._barred = panel._trouble()
+            panel.sync()
+            self.assertIn("还不能打", panel.go.text(), "多写一句原来是哪一档，按钮上的话不能变回「开始打」")
+        self.ready(panel)
+        shut = "你说过繁中服上回没做对，这一样先关着，等软件更新了再试。"
+        self.assertEqual((False, shut), (panel.go.isEnabled(), panel.why.text()))
+        hunt_loop.Store(hunt_hands.STATE).save({"schema": hunt_loop.SCHEMA, "ledger": {"restore": {"xysg": {"original": 5, "ours": [1]}}}})
+        self.ready(panel)
+        self.assertTrue(panel.why.text().startswith(shut))
+        self.assertIn("新芽山谷原来是「灵之星流」", panel.why.text(), "关着以后软件不会再替他换回去，写明原来是哪一档")
 
     def test_maps_not_swept_today(self):
         """今天还没扫过图：先说凌晨那一批划算得多，再让他选。"""
@@ -1859,7 +1938,7 @@ class Looks(Page):
                 self.given = True
                 panel.question.no.clicked.emit()
                 each = tuple(f"{name}：打了约 312 只，出了 0 只。每小时约打 48 只、约 11.3 小时出一只。" for name in ("水灵仔一系", "目绒兔", "菜鸡一系", "木灵苞一系"))
-                yours = "yours", "找到一只异色奇波，软件停下来等你抓，不是出错。它在「目绒兔」旁边。回不到它那里：它旁边没有能落脚的平地，请你自己过去。处理完告诉我，我就收尾：", ("抓到了", "没抓到", "先不管它")
+                yours = "yours", "找到一只异色奇波，软件停下来等你抓，不是出错。它在「目绒兔」旁边。回不到它那里：它旁边没有能落脚的平地，请你自己过去。处理完告诉我，我就收尾：", ("抓到了", "没抓到", "先不管它", "看过了，没有")
                 for more in (dict(each=each), dict(each=each * 6), dict(each=each * 6, phase="ask", ask=yours)):
                     self.last = hunting(**more)
                     self.feed(panel, self.last)

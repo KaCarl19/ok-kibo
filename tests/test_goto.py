@@ -41,10 +41,35 @@ class Fake(unittest.TestCase):
             stack.enter_context(patch.object(goto, name, value))
         for name, value in ((f"{goto.__name__}.susu.load", lambda: NS(points=POINTS)), (f"{goto.__name__}._areas", lambda: AREAS),
                             (f"{goto.__name__}._sites", lambda: {"群落12": ("xysg", 1550., 1650.)}),
-                            (f"{goto.__name__}.no_go.zones", lambda region, scale, by_land=False: self.shut), (f"{goto.__name__}.no_go.walled_off", lambda region, x, y: any(dist((x, y), at) < far for at, far in self.walls)),
+                            (f"{goto.__name__}.no_go.zones", lambda region, scale, by_land=False, enter=False: self.shut), (f"{goto.__name__}.no_go.walled_off", lambda region, x, y: any(dist((x, y), at) < far for at, far in self.walls)),
                             (f"{goto.__name__}.inside", lambda region, x, y, scale: x >= self.edge)):
             stack.enter_context(patch(name, value))
         stack.enter_context(patch.dict(goto.METERS_PER_PIXEL, {"xysg": SCALE, "fls": SCALE}))
+
+
+class IntoTownTests(Fake):
+    """去弗利斯城里：先换成单人模式。传送那一下没成的再来一回，不能当成出了错整趟停下。"""
+
+    def go(self, *solo):
+        from src.tasks import city_hands, goto_hands
+        from src.tasks.KiboRouteTask import KiboRouteTask
+        here, fly = NS(located=True, region="fls", x=1., y=1., mounted=True, m_per_px=SCALE), Mock(return_value=(False, "不飞"))
+        task = NS(info_set=Mock(), log_info=Mock(), _hold_forward=Mock())
+        with (patch.object(goto_hands.no_go, "in_city", return_value=True), patch.object(KiboRouteTask, "_exact_ready", return_value=True),
+              patch.object(goto_hands, "_standing", return_value=here), patch.object(goto_hands.goto, "den", return_value=None),
+              patch.object(goto_hands, "_plan", return_value=(Goal("fls", 900., 900., "城里"), None, ())),
+              patch.object(KiboRouteTask, "_through_break", lambda task, do, good: do()), patch.object(city_hands, "solo", side_effect=solo) as asked):
+            return goto_hands._travel(task, Goal("fls", 900., 900., "城里"), Mock(), lambda: here, fly, None), asked.call_count, fly.call_count
+
+    def test_a_teleport_that_failed_is_tried_again(self):
+        got, asked, flown = self.go(RuntimeError("未确认地图标题，停止传送"), "")
+        self.assertEqual((2, 1), (asked, flown))
+        got, asked, flown = self.go(RuntimeError("未确认地图标题，停止传送"), RuntimeError("未确认地图标题，停止传送"))
+        self.assertEqual(("未确认地图标题，停止传送", 2, 0), (got[1], asked, flown))
+
+    def test_signed_out_goes_straight_up(self):
+        from src.kibo.game_launcher import SignedOut
+        self.assertRaises(SignedOut, self.go, SignedOut("号在别处登录了"))
 
 
 class FindTests(Fake):

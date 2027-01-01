@@ -4,7 +4,7 @@ import tempfile
 import threading
 import unittest
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest.mock import Mock, patch
@@ -12,12 +12,14 @@ from unittest.mock import Mock, patch
 import numpy as np
 from ok.task.TaskExecutor import TaskExecutor
 
-from src.kibo import chest_book, chest_pick, consent, egg_pick, look_down, side_way
+from src.kibo import catch_skips, chest_book, chest_pick, consent, egg_pick, look_down, servers, side_way
 from src.kibo.battle import play
 from src.kibo.channel import work
 from src.kibo.chest_book import FAILED, MAYBE, MIMIC, MIMIC_ONLY, NONE, OPENED, SEEN, SURE, UNSURE, Spot
+from src.kibo.kibo_marks import CROSSED, KiboMarks
 from src.kibo.records import BEIJING
 from src.kibo.run_summary import FOUND, BackfillEnd, RunSummary
+from src.kibo.snap import ICON_PX
 from src.kibo import chest_look
 from src.tasks import KiboRouteTask as module, chest_hands
 from src.tasks.chest_hands import LATE, PAID, PRESSED, UNREAD, ChestHands
@@ -29,7 +31,13 @@ from tests.test_side_way import Cave
 BOX = "宝箱"
 SPOT = Spot(100905, 1009, "xysg", 1000., 1000., TOP, SURE, "", True)
 FEET = (1000. + 1.4 / SCALE, 1000., TOP),
+NARROW = replace(SPOT, feet=((1.4, 0., 0.), (-1.4, 0., 0.)))          # 随包写着落脚点的窄地方，头一个就是 FEET
 Ring = lambda u, v, wide: NS(u=u, v=v, wide=wide, score=.9)
+
+
+def ring_at(right, ahead, deep):
+    """照远近看着在人右边、前面、下面这么多米的一个光圈。"""
+    return Ring(*look_down.project(right, ahead, deep), look_down.FOCAL * Eyes.WIDE / (look_down.BEHIND_M + deep * math.sin(look_down.PITCH) + ahead * math.cos(look_down.PITCH)))
 
 
 class Covered(tuple):
@@ -86,6 +94,8 @@ class World(test_egg_pick.World):
         self.fresh, self.dark = True, False                     # 位置是不是这一眼认出来的；黑屏、弹出页面
         self.body = self.real_body = 0.                         # 身子比镜头往右转了多少度：手算的、真的
         self.roof, self.seen, self.winged = math.inf, False, True
+        self.good, self.fair = 0, False                         # 信得过的有几眼；这一眼够不够格说没有
+        self.swings = True                                      # 一下坐骑，镜头甩回身子背后。假的是留在原处
         self.hit, self.lying, self.gains, self.bars = None, (), lambda since: (), lambda since: False         # 几时按的 F；左边本来就有的；按完冒什么、有没有血条
         for name, value in more.items():
             setattr(self, name, value)
@@ -97,6 +107,10 @@ class World(test_egg_pick.World):
     def forward(self, seconds):
         super().forward(seconds)
         self.body, self.real_body = chest_hands.swing(self.body, pushed=seconds), chest_hands.swing(self.real_body, pushed=seconds * self.r.uniform(.85, 1.15))
+
+    def dismount(self):
+        super().dismount()
+        self.yaw_true += self.real_body if self.swings else 0.
 
     def covered(self):
         """照 2026-12-24 的照片：蝴蝶正面左右 45 度、背后左右 12 度看得见身子下面，别的方向翅膀正好盖着。"""
@@ -143,6 +157,9 @@ class World(test_egg_pick.World):
         self.down = False
         self.log.append("放平")
 
+    def heed(self):
+        pass
+
     def quiet(self):
         self.t += 2.
         return self.skies.pop(0) if len(self.skies) > 1 else self.skies[0]
@@ -158,6 +175,12 @@ class World(test_egg_pick.World):
 
     def here(self):
         return self.beside_it
+
+    def scene(self):
+        return "unknown"
+
+    def say(self, text):
+        self.log.append(text)
 
     def in_world(self):
         return not self.dark
@@ -185,8 +208,8 @@ class World(test_egg_pick.World):
         return answer
 
 
-def visit(world, eyes=None, spot=SPOT, feet=FEET, ways=(90.,)):
-    return chest_hands.visit(world, eyes or Eyes(), spot, feet, ways, SCALE)
+def visit(world, eyes=None, spot=SPOT, feet=FEET):
+    return chest_hands.visit(world, eyes or Eyes(), spot, feet, SCALE)
 
 
 class VisitCase(unittest.TestCase):
@@ -272,8 +295,8 @@ class LookTests(VisitCase):
                 return min(chest_hands.ASIDE, key=lambda aside: abs((world.body - 180 - aside + 180) % 360 - 180))
             eyes.judge = lambda *a: judge(*a) if looked.append(side()) or side() in sides else ("没看清", None)
             return visit(world, eyes), len(set(looked))
-        self.assertEqual((NONE, 2), seen({0, 30}))
-        self.assertEqual((NONE, 4), seen({30, 180}))
+        self.assertEqual((NONE, 2), seen({0, 180}), "正面看完先看背后")
+        self.assertEqual((NONE, 3), seen({30, 180}))
         for side in chest_hands.ASIDE:
             self.assertEqual((NONE, 4), seen({side}), side)
         for seed in range(10):
@@ -281,11 +304,115 @@ class LookTests(VisitCase):
                 self.assertEqual(OPENED, seen({*chest_hands.ASIDE} - {hidden}, seed, True)[0], (seed, hidden))
 
     def test_seen_once_and_then_gone_is_not_empty(self):
-        """先看到光圈，后来几面都空着：两眼不一样，不许说今天没有。"""
+        """先看到光圈，后来几面都空着：两眼不一样，不许说今天没有。那一眼大小不对，信不过，说多半没有；信得过的照旧说又没有了。"""
         world = World(3, chest=False)
         real, first = world.rings, iter([(Ring(0., .24, .11),)])
         world.rings = lambda: next(first, None) or real()
+        self.untouched(world, chest_hands.LIKELY_NONE, riding=True)
+        world = World(3, chest=False)
+        real, first, world.height = world.rings, iter([1]), lambda: world.z
+        world.rings = lambda: (ring_at(*self.there(world), world.z - TOP),) if next(first, None) else real()
         self.untouched(world, chest_hands.FLICKER, riding=True)
+
+    @staticmethod
+    def there(world):
+        """照定位，箱子该在人的右边、前面几米。"""
+        x, y = world.where()
+        return chest_hands._turned((1000 - x) * SCALE, (y - 1000) * SCALE, world.yaw_true)
+
+    def test_a_believable_look(self):
+        """信得过的一眼：离箱底 10 米以上，光圈离该在的地方不到 1.3 米，照它量的远近是账上的 0.75 到 1.4 倍。差一样都不算，「看到过」照旧记。"""
+        def look(off=0., times=1., high=15., known=True, says="有"):
+            world, eyes = World(3, x=1000., y=1000., z=TOP + high, off=(0., 0.), down=True), Eyes()
+            world.yaw, world.height = lambda: 0., lambda: world.z if known else None
+            world.rings = lambda: (ring_at(off, 0., (high if known else chest_hands.HIGH_M) * times),)
+            eyes.judge = lambda rings, *_: (says, rings[0])
+            chest_hands._look(world, eyes, SPOT, SCALE)
+            return world.good, world.seen
+        for more in ({}, dict(off=1.2), dict(times=.8), dict(times=1.35), dict(high=10.)):
+            self.assertEqual((1, True), look(**more), more)
+        for more in (dict(off=1.4), dict(times=.7), dict(times=1.5), dict(high=9.), dict(known=False)):
+            self.assertEqual((0, True), look(**more), more)
+        self.assertEqual((0, False), look(says="没看清"))
+
+    def test_probably_nothing_there(self):
+        """看了几面都没看到，看得又够格：说「多半没有」。五样里缺一样都照原来的说。"""
+        def says(tune=lambda world, eyes: None, again=False, **more):
+            world, eyes = World(3, chest=False, winged=False, **{**dict(x=1000., y=1000., z=TOP + 14.), **more}), Eyes()
+            world.height, eyes.judge = lambda: world.z, lambda *a: ("没看清", None)
+            tune(world, eyes)
+            with self.assertRaises(chest_hands.Unseen) as got:
+                chest_hands._twice(world, eyes, SPOT, SCALE, again)
+            self.assertEqual(again, got.exception.again)
+            return str(got.exception)
+
+        def moved(name, value):
+            """就地挪过以后才变成这样的。"""
+            def tune(world, eyes):
+                real = getattr(world, name)
+                setattr(world, name, lambda: value(real) if "放平" in world.log else real())
+            return tune
+        self.assertEqual(chest_hands.LIKELY_NONE, says())
+        for what, more in (("改过账的那一回", dict(again=True)), ("误差到了 4 米", dict(tune=moved("sigma", lambda real: 4.2))),
+                           ("有一眼信得过", dict(good=1)), ("眼前不是大世界", dict(dark=True)),
+                           ("离得远", dict(tune=moved("where", lambda real: (real()[0] + 8 / SCALE, real()[1])))),
+                           ("按键压着", dict(tune=lambda world, eyes: setattr(eyes, "clear", lambda u, v: False))),
+                           ("位置是记着的", dict(fresh=False)), ("镜头在树上面", dict(roof=17.)),
+                           ("最后认不出自己在哪，先前那几眼不作数", dict(tune=moved("where", lambda real: None))),
+                           ("最后不知道镜头朝哪", dict(tune=moved("yaw", lambda real: None)))):
+            with self.subTest(what):
+                self.assertEqual(chest_hands.UNCLEAR, says(**more))
+
+    def test_two_false_rings_and_then_nothing(self):
+        """空地上头两眼认出一个大小不对的光圈，照它改了账、升上去又没了：说「又没有了」，传送走重来。
+        一眼都信不过，也不能当成没看到过：那样会拿着空的接着往下走，整趟宝箱当场断掉。"""
+        for seed in range(20):
+            world, left = World(seed, chest=False), [1, 1]
+            world.rings = lambda world=world, left=left, real=world.rings: (Ring(0., .10, .24),) if left and world.riding and world.down and not world.covered() and left.pop() else real()
+            miss = self.untouched(world, chest_hands.FLICKER, riding=True)
+            self.assertEqual((True, 0), (miss.again, world.good), seed)
+
+    def test_a_ring_painted_on_the_wing(self):
+        """升降了 4 米以上，光圈一样大，就是画在翅膀上的：不下去，传送走重来。真的会跟着变。只升降 3 米的看不准，不管。"""
+        def after(first, rise, second):
+            """头一眼照光圈在下面 first 米，改完账升降 rise 米，再看在下面 second 米。放过去的停在下一步。"""
+            world, rings = World(3), iter([ring_at(0., 0., first), *[ring_at(0., 0., second)] * 3])
+            world.settle, world.height = lambda height: setattr(world, "z", height), lambda: world.z
+            world.z = TOP + 60. - rise                      # 账上和头一眼差得多，要改
+            with patch.object(chest_hands, "_twice", lambda *a: next(rings)), patch.object(egg_pick, "_over", lambda *a: setattr(world, "z", world.z + rise)), \
+                    patch.object(chest_hands, "_keep_clear", side_effect=chest_hands.Miss("放过去了")):
+                miss = self.miss(world)
+            self.assertTrue(world.riding)
+            return str(miss), miss.again
+        painted, fine = (chest_hands.FLICKER, True), ("放过去了", True)
+        for case, says in (((30.1, 0., 30.), fine), ((8., 6., 8.), painted), ((8., 6., 9.4), painted), ((8., 6., 9.7), fine), ((8., 6., 14.), fine),
+                           ((8., 3., 8.), fine), ((22., -6., 22.), painted), ((22., -6., 16.), fine)):
+            with self.subTest(case=case):
+                self.assertEqual(says, after(*case))
+        caught = 0
+        for seed in range(20):                              # 空地，翅膀上画着一个，看着在 8 米下面，方向正好对
+            world = World(seed, chest=False)
+            world.rings = lambda world=world: Covered() if world.covered() else (ring_at(*self.there(world), 8.),) if world.riding and world.down else ()
+            miss = self.miss(world)
+            self.assertNotEqual(FAILED, miss.state if world.riding else UNSURE)
+            caught += (str(miss), miss.again, world.riding) == (*painted, True)
+        self.assertGreaterEqual(caught, 16)
+
+    def test_an_unclear_view_from_the_front_is_kept(self):
+        """正面为什么一半看不清，现在谁也说不出来：头一回正面没看清的存一张。看清了的、第二回的不存。"""
+        def kept(sides, chest=False):
+            world, eyes, names = World(3, chest=chest, winged=False), Eyes(), []
+            judge, world.still = eyes.judge, names.append
+            eyes.judge = lambda *a: judge(*a) if round((world.body - 180) % 360 / 180) % 2 in sides else ("没看清", None)
+            try:
+                visit(world, eyes)
+            except chest_hands.Miss:
+                pass
+            return [name for name in names if name.endswith("_front")]
+        self.assertEqual([f"chest_{SPOT.id}_front"], kept({1}), "背后看清了")
+        self.assertEqual([f"chest_{SPOT.id}_front"], kept(set()), "看两回也只存一张")
+        self.assertEqual([], kept({0, 1}))
+        self.assertEqual([], kept({0, 1}, True))
 
     def test_the_eyes_are_told_whether_the_place_was_just_recognised(self):
         """记着的位置会偏，不许拿来嫌光圈离得远。"""
@@ -318,7 +445,7 @@ class LookTests(VisitCase):
             flashing(1.8)
 
     def test_unclear_is_looked_at_once_more_from_another_height(self):
-        """没看清、闪了一眼就没了的，不传送走一圈：就地升降 4 米、挪 2 米，低头看正面和背后两面。还不行才算没看清，不再来。"""
+        """没看清、闪了一眼就没了的，不传送走一圈：就地升 4 米（升不了就不动）、挪 2 米，低头看正面和背后两面。还不行才算没看清，不再来。"""
         def looking(seed, second, **more):
             """第一回四面都看不清，挪过以后 second(眼睛, 参数) 说了算。"""
             world, eyes = World(seed, winged=False, **more), Eyes()
@@ -334,22 +461,26 @@ class LookTests(VisitCase):
                 return "没看清", None
             eyes.judge = says
             return world, eyes, high, sides, moved
+        rose = set()
         for seed in range(12):
             world, eyes, high, sides, moved = looking(seed, lambda judge, a: ("没看清", None), chest=False)
-            miss = self.untouched(world, chest_hands.UNCLEAR, eyes=eyes, riding=True)
+            miss = self.untouched(world, chest_hands.LIKELY_NONE, eyes=eyes, riding=True)
             self.assertFalse(miss.again, "不传送走再来")
             self.assertEqual(1, len(moved), "只挪一回")
             self.assertEqual({0, 1}, set(sides), "正面、背后两面")
-            self.assertTrue(2.5 < abs(high[0][0] - moved[0][0]) < 5.5, (seed, high[0], moved))
+            up = high[0][0] - moved[0][0]
+            self.assertTrue(2.5 < up < 5.5 or abs(up) < .1, (seed, high[0], moved))
+            rose.add(up > 1.)
             self.assertTrue(10. < high[0][0] < 23., (seed, high[0]))
             self.assertTrue(.8 < high[0][1] < 3.5, (seed, high[0]))
+        self.assertEqual({True, False}, rose, "升的、不动的都试到了")
         opened = 0
         for seed in range(12):
             world, eyes, *_ = looking(seed, lambda judge, a: judge(*a))
             try:
                 opened += visit(world, eyes) == OPENED
             except chest_hands.Miss as miss:
-                self.assertNotEqual(chest_hands.UNCLEAR, str(miss))
+                self.assertNotIn(str(miss), (chest_hands.UNCLEAR, chest_hands.LIKELY_NONE))
         self.assertGreaterEqual(opened, 10, "第二眼看见了，照常下去")
         world, eyes, *_ = looking(3, lambda judge, a: judge(*a), chest=False)
         self.assertEqual(NONE, visit(world, eyes), "第二眼看清了是空的")
@@ -377,22 +508,23 @@ class LookTests(VisitCase):
         self.assertEqual((False, 1, 1), (miss.again, len(presses), ahead))
 
     def test_bumping_into_something_on_the_way_down_starts_over(self):
-        """就地往下降碰到了树顶：高度账会改成脚下的地面，低了十几米还显得很准。不照它看第二回，传送走从头量。往上碰到的不改账，接着看。"""
+        """就地往下降碰到了树顶：高度账会改成脚下的地面，低了十几米还显得很准。不照它看第二回，传送走从头量。往上碰到的不改账，接着看。
+        只有镜头已经在树上面的才往下降。"""
         ways = set()
         for seed in range(12):
             for bump in (-1, 1):
-                world = World(seed, chest=False, winged=False)
+                world = World(seed, chest=False, winged=False, roof=14. if bump < 0 else math.inf)
                 real = world.lift
                 world.lift = lambda way, seconds: real(way, seconds) or bool(world.log) and way == bump
                 miss, presses, ahead, sides = self.moved(world)
                 hit = presses == [bump] == [-1]
                 ways.add((bump, *presses))
-                self.assertEqual((chest_hands.UNCLEAR, hit), (str(miss), miss.again), (seed, bump))
+                self.assertEqual((chest_hands.UNCLEAR if bump < 0 else chest_hands.LIKELY_NONE, hit), (str(miss), miss.again), (seed, bump))
                 self.assertEqual((0, 0) if hit else (1, 2), (ahead, sides), (seed, bump))
         self.assertTrue({(-1, -1), (1, 1)} <= ways, "升的、降的都试到了")
 
     def test_it_does_not_climb_above_the_leaves(self):
-        """宝箱头上十几二十米有树的（100709、102113）：再升就到树上面去了，看见空地也只能当叶子。升不得就降，降了太低就只挪 2 米。"""
+        """宝箱头上十几二十米有树的（100709、102113）：再升就到树上面去了，看见空地也只能当叶子。镜头已经在树上面的才降，降了太低就只挪 2 米。"""
         went = set()
         for seed in range(12):
             for roof in (19.8, 18.7):
@@ -402,7 +534,8 @@ class LookTests(VisitCase):
                 got, presses, ahead, _ = self.moved(world, lambda rings, dx, dz, below, *_: ("没有", None))
                 self.assertEqual(1, ahead)
                 up = high[0] + chest_hands.SHIFT_M + chest_hands.CAMERA_M <= roof
-                self.assertEqual([1] if up else [-1] if high[0] - chest_hands.SHIFT_M >= chest_hands.HIGH_M - 1. else [], presses, (seed, roof, high))
+                down = high[0] + chest_hands.CAMERA_M > roof and high[0] - chest_hands.SHIFT_M >= chest_hands.HIGH_M - 1.
+                self.assertEqual([1] if up else [-1] if down else [], presses, (seed, roof, high))
                 if high[0] < roof - chest_hands.CAMERA_M - .5:
                     self.assertEqual(NONE, got, (seed, roof, high, str(got)))
                 went.add(tuple(presses))
@@ -493,7 +626,7 @@ class LookTests(VisitCase):
         for second in (.45, 2.2):
             got = [misread(seed, 20., 1., second) for seed in range(12)]
             self.assertNotIn(OPENED, got)
-            self.assertGreaterEqual(got.count(chest_hands.LOST_HEIGHT), 4)
+            self.assertGreaterEqual(got.count(chest_hands.APART), 4)
         self.assertGreaterEqual([misread(seed, -15., 2.2) for seed in range(12)].count(OPENED), 10, "头一眼认错、后两眼对得上的，照后两眼的")
 
     def test_the_camera_is_level_again_before_flying_back_over(self):
@@ -524,20 +657,24 @@ class LookTests(VisitCase):
         self.untouched(World(3), "落脚", riding=True, feet=())
 
     def test_turning_half_way_round_must_swap_front_and_back(self):
-        """转半圈以后还在同一边：人比算出来的高得多，不下去。"""
-        world = World(3)
-        real, spun, turn = world.rings, [], world.turn
-        world.turn = lambda degrees: (spun.append(1) if degrees == 180 else None, turn(degrees))
+        """转半圈以后还在同一边：没看准过的不下去；看准过三眼的，多半是转过去那一眼认错了，照下。"""
+        def after(good):
+            world = World(3)
+            real, spun, turn = world.rings, [], world.turn
+            world.turn = lambda degrees: (spun.append(1) if degrees == 180 and world.z - TOP < 9. else None, turn(degrees))          # 到了低处转的那半圈
 
-        def rings():
-            return tuple(Ring(ring.u, ring.v - .25, ring.wide) for ring in real()) if spun else real()
-        world.rings = rings
-        self.untouched(world, "算不准", riding=True)
+            def rings():
+                world.good = good
+                return tuple(Ring(ring.u, ring.v - .25, ring.wide) for ring in real()) if spun else real()
+            world.rings = rings
+            return world
+        self.untouched(after(0), chest_hands.APART, riding=True)
+        self.assertEqual(OPENED, visit(after(chest_hands.CERTAIN)))
 
-    def half_turn(self, sure, *looks):
-        """转两回，各看到偏多少（右, 前, 深浅差几米；None 是没看见），box 在 (0.8, -1.0)、7 米高。返回下不下去。"""
+    def half_turn(self, sure, *looks, good=0, yaw=0.):
+        """转两回，各看到偏多少（右, 前, 深浅差几米；None 是没看见），box 在 (0.8, -1.0)、7 米高。good：先前有几眼信得过。返回下不下去。"""
         looks, one = iter(looks), NS(x=1000, y=1000, height=0.)
-        port = Mock(yaw=lambda: 0., height=lambda: 7., offers=lambda: [])
+        port = Mock(yaw=lambda: yaw, height=lambda: 7., offers=lambda: [], good=good)
         turned = []
         port.turn = turned.append
 
@@ -549,7 +686,7 @@ class LookTests(VisitCase):
             return right + off[0], ahead + off[1], 7. + off[2]
         with patch.object(chest_hands, "_again", seen), patch.object(chest_hands, "_close", lambda *a: False):
             try:
-                chest_hands._half_turn(port, None, one, (.8, -1.), (0., 0.), (1000, 1000), (), .5, sure)
+                chest_hands._half_turn(port, None, one, (.8, -1.), .5, sure)
             except chest_hands.Miss:
                 return False
         return True
@@ -604,16 +741,17 @@ class LookTests(VisitCase):
         self.assertNotIn(chest_hands.TWICE, said, "最后几眼被翅膀盖着的，位置是照推的力气估的")
 
     def test_nothing_after_the_half_turn_only_counts_when_the_height_was_checked(self):
-        """转过去全被翅膀盖着：降的时候高度两头对过的照下，没对过的不下。"""
-        def after(sure):
+        """转过去全被翅膀盖着：降的时候高度两头对过的照下，没对过的不下。看准过三眼的，没对过也下。"""
+        def after(sure, good=0):
             world, spun = World(3), []
             real, turn, down = world.rings, world.turn, chest_hands._down
-            world.turn = lambda degrees: (spun.append(1) if degrees == 180 else None, turn(degrees))
-            world.rings = lambda: () if spun else real()
-            with patch.object(chest_hands, "_down", lambda *a: (*down(*a)[:3], sure)):
-                return self.untouched(world, "算不准", riding=True) if not sure else visit(world)
+            world.turn = lambda degrees: (spun.append(1) if degrees == 180 and world.z - TOP < 9. else None, turn(degrees))
+            world.rings = lambda: (setattr(world, "good", good), () if spun else real())[1]
+            with patch.object(chest_hands, "_down", lambda *a: (*down(*a)[:2], sure)):
+                return self.untouched(world, chest_hands.APART, riding=True) if not sure and not good else visit(world)
         after(False)
         self.assertEqual(OPENED, after(True))
+        self.assertEqual(OPENED, after(False, chest_hands.CERTAIN))
 
     def test_covered_or_misread_close_to_the_ground(self):
         """2026-12-24 实机：对得好好的，降到五米左右翅膀把箱子盖住，或者把里圈当成外圈、算成还有十二米高，改坏了账。"""
@@ -629,13 +767,232 @@ class LookTests(VisitCase):
                     self.assertTrue(world.riding or world.gap() < 4., seed)
             self.assertGreaterEqual(opened, 24)
 
-    def test_the_camera_looks_away_from_the_way_out(self):
-        """往镜头这边退，退的就是算好的那条路：下坐骑以前镜头背朝它。"""
-        for way in (0., 90., 225.):
-            world, at = World(3), []
-            off, world.dismount = world.dismount, lambda: (at.append(world.yaw_true), off())
-            visit(world, ways=(way,))
-            self.assertLess(abs((at[0] - way - 180 + 180) % 360 - 180), 12)
+    def test_the_first_tap_is_right_whether_or_not_the_camera_swings(self):
+        """一下坐骑，镜头就放平、甩回身子背后。下来以前先把镜头转到那里：甩不甩，头一下都朝着宝箱。以前照下来以前的镜头算，八十回里七十几回朝反了。
+        转过去半圈看不见、又多转 120 度的，镜头离身子背后最远。"""
+        for swings, hidden in ((True, False), (False, False), (True, True), (False, True)):
+            tapped = opened = 0
+            for seed in range(60):
+                world, off, ways, spun = World(seed, swings=swings, good=3), [], [], []
+                if hidden:
+                    world.turn = lambda degrees, world=world, spun=spun, real=world.turn: (spun.append(1) if degrees == 180 and world.z - TOP < 9. else None, real(degrees))
+                    world.rings = lambda spun=spun, real=world.rings: () if spun else real()
+                world.dismount = lambda world=world, off=off, real=world.dismount: (off.append(abs(world.real_body)), real())
+
+                def face(way, world=world, ways=ways, real=world.face):
+                    want = math.degrees(math.atan2(1000 - world.x, world.y - 1000))
+                    real(way)
+                    ways.append(abs((world.facing - want + 180) % 360 - 180))
+                world.face = face
+                try:
+                    opened += visit(world) == OPENED
+                except chest_hands.Miss:
+                    pass
+                self.assertLess(max(off, default=0.), 25., (swings, hidden, seed))
+                if ways and world.gap() > .3:                       # 就在箱子跟前的，朝哪边都行
+                    tapped += 1
+                    self.assertLess(ways[0], 75., (swings, hidden, seed))
+            self.assertGreater(tapped, 10)
+            self.assertGreaterEqual(opened, 57, (swings, hidden))
+
+    def test_from_the_side_the_camera_is_put_behind_the_body_too(self):
+        world, moves = World(3, body=100., real_body=100., yaw_true=0.), []
+        with patch.object(side_way, "enter", lambda *a: (2., 0.)), patch.object(chest_hands, "_get_off", lambda port, look, spot, foot, ways: moves.extend(ways)):
+            chest_hands.visit_side(world, Eyes(), SIDED, SCALE)
+        self.assertEqual((100., 0), (world.yaw_true, moves[0]), "箱子在右边 2 米；镜头转过去 100 度，它就在前面了")
+
+    def test_seen_well_enough_it_goes_down_blind(self):
+        """降到 9 米光圈就让翅膀盖住、再也看不见的：先前看准过三眼，那里就真有一个，照上一眼的位置接着降。以前 200 回只开成 115 回。"""
+        opened = 0
+        for seed in range(200):
+            world = World(seed)
+            world.rings = lambda world=world, real=world.rings: real() if world.z - TOP > 9. else ()
+            try:
+                opened += visit(world) == OPENED
+            except chest_hands.Miss:
+                self.assertEqual([], world.pressed, seed)
+        self.assertGreaterEqual(opened, 180)
+
+        def gone(seed, **more):
+            """要往下降了，一眼都接不上了。"""
+            world, looked = World(seed, **more), []
+            world.note = lambda **said: looked.append(1) if "chest_foot" in said else None
+            world.rings = lambda real=world.rings: () if looked else real()
+            return world
+        opened = 0
+        for seed in range(20):
+            try:
+                opened += visit(gone(seed, good=1)) == OPENED           # 加上找到它的那两眼，正好三眼
+            except chest_hands.Miss:
+                pass
+        self.assertGreaterEqual(opened, 18, "照定位算它在哪")
+        with patch.object(chest_hands, "_fits", return_value=False):
+            for seed in range(20):
+                self.untouched(gone(seed), "降的时候看不到宝箱了", riding=True)
+        for seed in range(20):                                          # 窄地方不照定位：偏一米就在外面，它自己又看不出来
+            self.untouched(gone(seed, good=3), "降的时候看不到宝箱了", riding=True, spot=NARROW)
+
+    def test_going_blind_it_knows_how_far_it_dived(self):
+        """低着头往前那一下要往下扎四到八米，账上没有（记录里账上 17.8 米，光圈量出来 9.8 米）。看不见了也要减掉：不然当自己还高，一直降到压着箱子，被顶到旁边两三米外才下。"""
+        off = []
+        for seed in range(60):
+            world, looked, seen = World(seed, good=3), [], []
+            world.note = lambda looked=looked, **said: looked.append(1) if "chest_foot" in said else None
+
+            def rings(real=world.rings, looked=looked, seen=seen):
+                got = real()
+                if looked and not isinstance(got, Covered):             # 降的时候只看见头一眼
+                    got = () if seen else got
+                    seen.extend(got)
+                return got
+            world.rings = rings
+            world.dismount = lambda world=world, real=world.dismount: (off.append((math.dist((world.x, world.y), FEET[0][:2]) * SCALE, world.z - TOP)), real())
+            self.assertEqual(OPENED, visit(world, spot=NARROW), seed)
+        self.assertLess(max(far for far, _ in off), 1.4)
+        self.assertGreater(min(high for _, high in off), 3.5)
+
+    def test_seen_again_low_down_after_going_blind(self):
+        """一开始降就看不见、照定位往下走的，低到 9 米又冒出来一眼：照样认，不能当场断掉。把里圈当成外圈、量出来远了一倍的那一眼不信，不拿它改账。"""
+        for share, least in ((1., 36), (.5, 28)):
+            opened = 0
+            for seed in range(40):
+                world, looked = World(seed, good=1), []
+                world.note = lambda looked=looked, **said: looked.append(1) if "chest_foot" in said else None
+
+                def rings(world=world, real=world.rings, looked=looked):
+                    seen = real()
+                    if not looked or isinstance(seen, Covered):
+                        return seen
+                    return tuple(Ring(ring.u, ring.v, ring.wide * share) for ring in seen) if world.z - TOP < 9. else ()
+                world.rings = rings
+                try:
+                    opened += visit(world) == OPENED
+                except chest_hands.Miss:
+                    self.assertEqual([], world.pressed)
+            self.assertGreaterEqual(opened, least, share)
+
+    def test_a_metre_short_is_low_enough(self):
+        """降到 8 到 9 米、对得准、隔 3 米以上两头都看见它在原处的，就在这里下：没有摔落伤害，不为那一米再降一回、再等一回。
+        只看见一头的、这一眼没看见的，照旧接着降。"""
+        def downs(start, *short, seen=lambda high: True):
+            """从 start 米开始，每一下少降 short 里写的几米。返回降了几下、停在多高。"""
+            world, lifts = World(3, x=FEET[0][0], y=1000., z=TOP + start, off=(0., 0.), yaw_true=180., down=True, winged=False, behind=look_down.BEHIND_M), []
+            world.r = NS(uniform=lambda a, b: (a + b) / 2, random=lambda: .5)
+            world.height, world.yaw = lambda: world.z, lambda: world.yaw_true
+            world.rings = lambda real=world.rings: real() if seen(world.z - TOP) else ()
+
+            def lift(way, seconds):
+                lifts.append(world.z - TOP)
+                world.z -= metres[0] - (short[len(lifts) - 1] if len(lifts) <= len(short) else 0.)
+                return False
+            metres = [0.]
+            world.seconds, world.lift = lambda way, much: metres.__setitem__(0, much) or 1., lift
+            return len(chest_hands._down(world, Eyes(), SPOT, FEET[0], SCALE)) and len(lifts), round(world.z - TOP, 1)
+        self.assertEqual((2, 8.5), downs(15., 0., 1.5))
+        self.assertEqual((3, 7.), downs(15., 0., 1.5, seen=lambda high: not 8. < high < 9.), "这一眼没看见")
+        self.assertEqual((2, 7.), downs(10.5, 1.7), "只看见一头：隔不到 3 米")
+        self.assertEqual((1, 7.), downs(10.), "本来就够低的照旧")
+
+    def test_even_then_it_stays_up(self):
+        """看准过三眼，可是不知道自己多高、镜头朝哪、在哪，或者对不准那块平地：照旧不下去。"""
+        def down(world):
+            world.x, world.y, world.z, world.down = 1000. - 3. / SCALE, 1000., TOP + 12., True
+            with self.assertRaises(chest_hands.Miss) as got:
+                chest_hands._down(world, Eyes(), SPOT, FEET[0], SCALE)
+            self.assertTrue(world.riding)
+            return str(got.exception)
+        for name in ("height", "yaw", "where"):
+            self.assertIn("降的时候看不到宝箱了", down(World(3, chest=False, good=9, **{name: lambda: None})), name)
+        self.assertIn("对不准宝箱旁边那块平地", down(World(3, good=9, forward=lambda seconds: None)))
+        self.assertFalse(self.half_turn(False, None, None, good=9, yaw=None), "镜头朝哪不知道")
+        self.assertTrue(self.half_turn(False, None, None, good=9))
+        self.assertTrue(self.half_turn(False, (0., 4., 0.), (-2., 1., 0.), good=3), "看准过三眼的，转过去对不上也不拦")
+        self.assertFalse(self.half_turn(False, (0., 4., 0.), (-2., 1., 0.), good=2))
+
+    def test_nothing_moves_before_it_is_clear(self):
+        """看清旁边没有特殊奇波以前，人一下都不挪、不降、不下来；从看到光圈起就开始看，头一眼对准以前不再干等 0.7 秒。"""
+        for skies, miss in (([True], ""), ([False], chest_hands.SPECIAL), ([None], "看不清旁边有没有特殊奇波")):
+            for seed in range(20):
+                world, did, looks = World(seed, skies=[*skies]), [], []
+                for name in ("forward", "lift", "dismount", "quiet", "heed", "rings"):
+                    def act(*args, name=name, real=getattr(world, name), world=world, did=did, **more):
+                        did.append((name, world.t))
+                        return real(*args, **more)
+                    setattr(world, name, act)
+                if miss:
+                    self.untouched(world, miss, riding=True)
+                else:
+                    self.assertEqual(OPENED, visit(world)) if seed else visit(world)
+                names = [name for name, _ in did]
+                first = names.index("heed")
+                self.assertEqual("rings", names[first - 1], "看到光圈就开始看旁边")
+                until = names.index("quiet", first)
+                self.assertLessEqual(set(names[first:until]), {"heed", "rings"}, (seed, names))
+                self.assertGreater(names[first:until].count("rings"), 1, "对准那一眼排在前面")
+                if miss:
+                    self.assertFalse({"forward", "lift", "dismount"} & set(names[until:]))
+                    continue
+                seen, aimed = [t for name, t in did[first:until] if name == "rings"][-2:]
+                self.assertLess(aimed - seen, .6, "不再等 0.7 秒")
+
+    def test_looks_for_special_ones_again_before_getting_off(self):
+        """看清旁边没有特殊奇波以后，对准、转身用掉了 30 秒：下坐骑以前再看一遍。为了看清转过 90 度的要转回来，不然朝宝箱点的方向就错了。"""
+        def after(seconds, *skies):
+            world, calm, spun, real = World(3, skies=[*skies]), [], [], chest_hands._behind
+            world.quiet = lambda real=world.quiet: (real(), calm.append(world.t))[0]
+
+            def behind(*a):
+                got, world.t = real(*a), calm[0] + seconds
+                world.turn = lambda degrees, turn=world.turn: (spun.append(degrees), turn(degrees))[1]
+                return got
+            with patch.object(chest_hands, "_behind", behind):
+                try:
+                    got = visit(world)
+                except chest_hands.Miss as miss:
+                    self.assertEqual((True, []), (world.riding, world.pressed))
+                    got = str(miss)
+            return got, spun, len(calm)
+        self.assertEqual((OPENED, [], 1), after(29., True, False), "没过多久，不多看")
+        self.assertEqual((chest_hands.SPECIAL, [], 2), after(31., True, False))
+        self.assertEqual((OPENED, [], 2), after(31., True, True))
+        self.assertEqual((OPENED, [90, -90], 3), after(31., True, None, True))
+        self.assertEqual(("看不清旁边有没有特殊奇波", [90, -90], 3), after(31., True, None, None))
+
+    def test_after_landing_it_steps_towards_the_chest_first(self):
+        """宝箱多半就在身后一米，落脚点还在身前：先朝落脚点挪，越挪越远，窄的地方就掉下去了。头几下都朝宝箱，再四面转身。人就在箱子跟前的也朝它点一下。"""
+        for box, ways in (((0., -1.), [180] * 2), ((.1, -.2), [180]), ((-.3, .1), [270]), ((.1, .2), [0]), ((0., 0.), [180]), ((3., 0.), [90] * chest_hands.NUDGES)):
+            went = []
+            with self.subTest(box=box), patch.object(chest_hands, "_behind", lambda *a: box), \
+                    patch.object(chest_hands, "_get_off", lambda port, look, spot, foot, moves: went.extend(moves) or OPENED):
+                visit(World(3))
+                self.assertEqual([*ways, *chest_hands.TURNS[1:]], went)
+        for seed in range(40):
+            world, taps = World(seed), []
+            world.face = lambda way, real=world.face, taps=taps: taps.append(way) or real(way)
+            try:
+                visit(world)
+            except chest_hands.Miss:
+                continue
+            self.assertLessEqual(len(taps), 1, seed)
+
+    def test_a_worked_out_foothold_is_lined_up_closer(self):
+        """随包写着落脚点的都是窄地方：挪到 0.7 米以内，离得高也不放宽。别处照旧。"""
+        def pushed(metres, **more):
+            world, times = World(3), []
+            world.x, world.y, world.z, world.down, world.yaw = 1000. + (1.4 + metres) / SCALE, 1000., TOP + 12., True, lambda: world.yaw_true
+            world.forward = lambda seconds, real=world.forward: times.append(seconds) or real(seconds)
+            chest_hands._down(world, Eyes(), replace(SPOT, **more), FEET[0], SCALE)
+            return bool(times)
+        shipped = dict(feet=NARROW.feet)
+        self.assertEqual((False, True, False), (pushed(.9), pushed(.9, **shipped), pushed(.4, **shipped)))
+        self.assertFalse(pushed(.6, **shipped), "不许改成 .45：12-24 实机试过，越挪越偏")
+
+    def test_what_was_missing_from_the_records(self):
+        """回来查的时候缺的两样：看的那一眼镜头朝哪，挑了哪一处落脚（往东、往北几米）。"""
+        noted = []
+        self.assertEqual(OPENED, visit(World(3, note=lambda **fields: noted.append(fields)), feet=((1000. + 1.4 / SCALE, 1000. + .5 / SCALE, TOP),)))
+        self.assertIn([1.4, -.5], [row["chest_foot"] for row in noted if "chest_foot" in row])
+        self.assertTrue(all(0 <= row["chest_yaw"] <= 360 for row in noted if "chest_says" in row))
 
     def test_in_reach_while_still_riding_it_just_gets_off(self):
         """2026-12-24 实机：低低地骑在旁边，右边就已经写着「宝箱」了。不用再对准，看不见光圈也下去。"""
@@ -888,6 +1245,27 @@ class PressTests(VisitCase):
     def test_already_asking_for_something_means_hands_off(self):
         self.untouched(World(3, text=["消耗 40"]), "花东西", FAILED)
 
+    def test_loot_seen_and_one_clean_look_is_enough(self):
+        """掉落冒出来以后再认一遍整屏没有要花东西的框，就不多看了。没看到掉落、左边本来就有的那几行，照旧看满三遍；和掉落一起冒出框来的照样停。"""
+        def looks(gains, lying=(), box=None):
+            world = World(3, gains=gains, lying=lying)
+            seen, real = [], world.words
+            world.words = lambda: seen.append(round(world.t - world.hit, 1)) or (["消耗原初之流"] if box and len(seen) >= box else real()) if world.hit is not None else real()
+            if box:
+                with self.assertRaises(chest_hands.Spend):
+                    visit(world)
+            else:
+                self.assertEqual(OPENED, visit(world))
+            return seen
+        rows = "雷元素微粒 x2", "尤尼 x200"
+        self.assertEqual(1, len(looks(lambda since: rows)))
+        late = looks(lambda since: rows if since > .5 else ())
+        self.assertEqual(2, len(late))
+        self.assertGreater(late[-1], .5, "掉落冒出来以后至少再认一遍")
+        self.assertEqual(3, len(looks(lambda since: ())))
+        self.assertEqual(3, len(looks(lambda since: rows, lying=rows)), "左边本来就有的不算")
+        looks(lambda since: rows, box=1)
+
     def test_unread_looks_again_before_a_second_press(self):
         """按下去没认清：那一行还在才按第二下。"""
         with patch.object(chest_hands, "result", lambda *a: None):
@@ -1054,16 +1432,16 @@ class PauseTests(VisitCase):
 
     def test_paused_after_lining_up_it_does_not_get_off(self):
         for kind in ("软件", "任务", "切走"):
-            for nth in range(3):
+            for nth, later in enumerate((0., .3, .69)):                          # 刚转完那半圈、站稳的时候、看最后那一眼
                 turns = []
 
                 def lined_up(world):
                     if not turns:
                         real, world.turn = world.turn, lambda degrees: (turns.append(degrees), real(degrees))[1]
                         turns.append(None)
-                    if 180 not in turns[:-1]:
+                    if 180 not in turns:
                         return False
-                    return world.t >= world.__dict__.setdefault("lined", world.t) + .1 * nth
+                    return world.t >= world.__dict__.setdefault("lined", world.t) + later
                 world = self.go(lined_up, kind)
                 self.assertEqual(("你按了暂停", True, []), (self.why, world.riding, world.pressed), (kind, nth))
 
@@ -1119,7 +1497,7 @@ class BarredTests(unittest.TestCase):
 
 class NotYetTests(unittest.TestCase):
     def test_nothing_that_was_never_seen_in_the_game_is_switched_on(self):
-        self.assertEqual((False, True), (chest_hands.FIGHTS, chest_book.READY))
+        self.assertEqual((False, False, True), (chest_book.CATCH_RARE, chest_book.can_catch(), chest_book.READY))
 
 
 class HandsTests(unittest.TestCase):
@@ -1165,9 +1543,51 @@ class HandsTests(unittest.TestCase):
         self.hands.note(egg_step="up", egg_high=3., other=1)
         self.task._recorder.flight.assert_called_once_with(chest_step="up", chest_high=3., other=1)
 
-    def quiet(self, *says, clear=9.):
-        looks, clock = iter(says), [0.]
+    def test_looking_at_the_ring_already_counts(self):
+        """看光圈的那几眼顺便看旁边：同样要连着 2 秒，头一眼从看到光圈算起，最后半秒一张一张看满。中间隔了一秒半没看的从头数；像有、看不清的照旧。"""
+        def after(looks, *says, away=0., gap=.6):
+            """看光圈看了几眼（每眼隔 gap 秒），再站着看。返回 (怎么说, 站着看了几秒，取到半秒)。"""
+            clock, answers, quiet_from, last = [0.], iter(says), [None], [-9.]
+            watch = Mock()
+
+            def glance(frame, t):
+                got = next(answers, says[-1])
+                quiet_from[0] = None if got != play.NONE else t if quiet_from[0] is None or t - last[0] > 1.5 else quiet_from[0]
+                last[0] = t
+                return got
+            watch.glance.side_effect, watch.away.side_effect = glance, lambda frame: away
+            watch.clear_for.side_effect = lambda t: 0. if quiet_from[0] is None else t - quiet_from[0]
+
+            def frame(*_):
+                clock[0] += .1
+                return self.task.next_frame.return_value
+            self.task._new_frame, self.hands.now, self.hands.look = frame, lambda: clock[0], NS(rings=lambda *_: ())
+            with patch.object(play, "Lookout", return_value=watch):
+                self.hands.rings()
+                watch.glance.assert_not_called()                 # 还没看到光圈，不费这个工夫
+                self.hands.heed()
+                for _ in range(looks):
+                    self.hands.rings()
+                    self.hands.heed()                            # 再叫一次不从头来
+                    clock[0] += gap
+                began = clock[0]
+                got = self.hands.quiet()
+                self.assertIsNone(self.hands.guard, "看完一回就算完，下一回从头看")
+            return got, round((clock[0] - began) * 2) / 2
+        self.assertEqual((True, 2.), after(0, play.NONE))
+        self.assertEqual((True, 1.), after(2, play.NONE))
+        self.assertEqual((True, .5), after(5, play.NONE), "早就满了的，也要一张一张看满半秒")
+        self.assertEqual((True, 2.), after(2, play.NONE, gap=1.6))
+        self.assertEqual((True, 2.), after(2, play.UNSURE, play.UNSURE, play.NONE))
+        self.assertEqual(False, after(2, play.NONE, play.NONE, play.FOUND, away=20.)[0])
+        self.assertEqual((True, 1.), after(2, play.FOUND, away=69.))
+        self.assertEqual((True, 2.), after(2, play.FOUND, away=69., gap=1.6), "隔太久的那几眼说远，不作数")
+        self.assertIsNone(after(2, play.UNSURE)[0])
+
+    def quiet(self, *says, clear=9., away=(0.,)):
+        looks, clock, far = iter(says), [0.], iter(away)
         watch = Mock()
+        watch.away.side_effect = lambda frame: next(far, away[-1])
         watch.glance.side_effect = lambda frame, t: clock.__setitem__(0, clock[0] + .5) or next(looks, says[-1])
         watch.clear_for.side_effect = lambda t: clear if clear is not None else 0.
         self.task._new_frame = Mock(return_value=self.task.next_frame.return_value)
@@ -1183,6 +1603,15 @@ class HandsTests(unittest.TestCase):
         self.assertIsNone(self.quiet(play.NONE, clear=1.), "安静了不到 2 秒")
         self.assertIsNone(self.quiet(play.MAYBE), "像有，不能说没有")
         self.assertIsNone(self.quiet(play.UNSURE))
+
+    def test_one_far_enough_away_is_not_beside_it(self):
+        """实机 20261230_180339：22 处里有 4 处没去开，画面上写着 69 米、81 米。"""
+        self.assertIs(True, self.quiet(play.MAYBE, play.FOUND, away=(69.,)))
+        self.assertIs(True, self.quiet(play.MAYBE, play.FOUND, away=(69., math.inf, 69.)), "中间一眼没看到，不算近")
+        self.assertIs(False, self.quiet(play.MAYBE, play.FOUND, away=(39.,)))
+        self.assertIs(False, self.quiet(play.MAYBE, play.FOUND, away=(69., 69., 20.)), "又来了一只近的")
+        self.assertIs(False, self.quiet(play.MAYBE, play.FOUND, away=(math.inf,)), "看到过，可是没有一眼量得出多远")
+        self.assertIsNone(self.quiet(*[play.FOUND, play.UNSURE] * 9, away=(69., 0.) * 9), "隔一眼就看不清一回，说不准")
 
     def test_health_bars(self):
         self.task._new_frame = Mock(return_value="画面")
@@ -1296,14 +1725,18 @@ def spot(id, x=1000., y=1000., kind=SURE, group=None, flee=True, closed=""):
     return Spot(id, group or id, "xysg", x, y, TOP, kind, closed, flee)
 
 
-class RoundTests(unittest.TestCase):
-    """一整轮：先后、记账、再去一次、什么时候停。真的账本，假的落地。"""
+class Round(unittest.TestCase):
+    """真的账本，假的落地。碰到宝箱怪以后走远看一眼的那一步先关着，见 MimicTests。"""
+    LOOK_S, arrives = 0., False
 
     def setUp(self):
+        self.enterContext(patch.object(chest_hands, "LOOK_MIMIC_S", self.LOOK_S))
         folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(patch.object(chest_book, "FILE", folder / "chests.json"))
         self.clock = at("2026-12-24 09:00")
         self.enterContext(patch.object(chest_book, "now", lambda: self.clock))
+        self.marks = KiboMarks(folder / "marks.json", lambda: self.clock.timestamp())
+        self.enterContext(patch.object(chest_hands.KiboMarks, "shared", return_value=self.marks))
         self.spots, self.quota = [spot(1), spot(2, 1200.), spot(3, 5000., 5000.)], {}
         self.enterContext(patch.object(chest_book, "_shipped", lambda region, _able=None: ({one.group: self.quota.get(one.group, 9) for one in self.spots}, tuple(self.spots) if region == "xysg" else ())))
         self.enterContext(patch.object(chest_book, "READY", True))
@@ -1327,9 +1760,9 @@ class RoundTests(unittest.TestCase):
         task._check_kibo = Mock(return_value=False)
         self.enterContext(patch.object(chest_hands, "_paused", return_value=False))
         self.nav, self.here, self.flown, self.fly_says = Mock(exact_stood=None), NS(located=True, region="xysg", x=1010., y=1000., mounted=True), [], (True, "已到达")
-        self.results, self.before = {}, lambda spot: None
+        self.results, self.before, self.away = {}, lambda spot: None, None          # away：不是去宝箱那里的几程由它接
 
-    def visit(self, port, eyes, one, feet, ways, scale):
+    def visit(self, port, eyes, one, feet, scale):
         """到了上空以后。results 是 {编号: [一次一次的结果]}：state，或者 Miss 之类的。没写的是「没有」。"""
         self.before(one)
         rows = self.results.get(one.id, [NONE])
@@ -1338,13 +1771,19 @@ class RoundTests(unittest.TestCase):
         self.here.mounted = not down
         if down:
             port.stood = FEET[0]
+        if down and got != OPENED:
+            port.good = 3                                        # 没说的都当看准过：没看准过的落空，不算这里有宝箱
         if isinstance(got, BaseException):
             raise got
         return got
 
     def go(self, regions=("xysg",)):
         def fly(region, point, label, direct):
+            if self.away and "宝箱怪" in label:
+                return self.away(point, label, direct)
             self.here.x, self.here.y, self.here.mounted = point.x, point.y, True
+            if self.arrives:
+                self.task._arrival_mark = len(self.flown) + 1        # 这一程传送落过地
             self.flown.append((next(one.id for one in self.spots if (one.x, one.y) == (point.x, point.y)), direct))
             return self.fly_says
         with patch.object(chest_hands, "visit", self.visit):
@@ -1361,6 +1800,10 @@ class RoundTests(unittest.TestCase):
 
     def said(self):
         return [call.args[0] for call in self.task.log_info.call_args_list]
+
+
+class RoundTests(Round):
+    """一整轮：先后、记账、再去一次、什么时候停。"""
 
     def test_one_after_another_and_written_down(self):
         self.results = {2: [OPENED]}
@@ -1412,9 +1855,11 @@ class RoundTests(unittest.TestCase):
                 left.unlink(missing_ok=True)
             self.flown.clear()
             self.here.x, self.here.y = 1010., 1000.
-            self.results, self.task._trial, self.task._trial_missed = {2: [got]}, None, 0
+            self.results, self.task._trial, self.task._trial_missed, self.task._trial_over = {2: [got]}, None, {}, {}
             with patch.object(chest_hands, "_leave") as leave:
-                self.assertIn("做完了，停在这里", self.go())
+                self.assertEqual("", self.go(), "试完了不是没捡完")
+            self.assertTrue(server_trial.tried(self.task, servers.CHEST))
+            self.assertTrue(any("先试的 1 个箱子做完了" in line for line in self.said()))
             self.assertEqual([1, 2], self.visited(), "头一处今天没有，不算；第二处按过就停")
             self.assertEqual(got == MIMIC, leave.called)
         self.assertIn("还没说做对没有", server_trial.why(self.task, servers.CHEST))
@@ -1531,6 +1976,27 @@ class RoundTests(unittest.TestCase):
         self.assertEqual([1, 2, 3], self.visited())
         self.assertEqual(["宝箱怪跳出来了，正在跑开", ""], [call.args[1] for call in self.task.info_set.call_args_list if call.args[0] == "跑图状态"])
 
+    def test_a_special_mimic_is_told_and_counted(self):
+        """开出来的宝箱怪归了位，头上有特殊奇波的图标：不再只写「没看清」，标在宝箱那里、提醒一句；「发现后」选的是停就停下等他。"""
+        def seen(one):
+            if one.id == 2:                                     # 去下一处的路上看到了第 1 处那个方向的图标
+                self.marks.data["marks"].append(dict(id="它", region="xysg", x=1002., y=1000., edge=True, precise_hits=0, source=CROSSED, radius=9., hits=20,
+                                                     first=self.clock.timestamp(), last=self.clock.timestamp() + 5))
+        for found, went in (("记录并继续", [1, 2, 3]), ("记录并停止", [1, 2])):
+            with self.subTest(found):
+                self.marks.data["marks"].clear()
+                chest_book.FILE.unlink(missing_ok=True)
+                self.flown, self.results, self.before = [], {1: [MIMIC]}, seen
+                self.here.x, self.here.y, self.here.mounted = 1010., 1000., True
+                self.task.config["发现后"], self.task._run_summary = found, RunSummary()
+                self.task.log_info.reset_mock()
+                got = self.go()
+                self.assertEqual((went, FOUND if len(went) == 2 else ""), (self.visited(), got))
+                self.assertEqual({"它"}, set(self.task._run_summary.maps["xysg"].sightings))
+                self.assertEqual(1, sum("开出来的宝箱怪是特殊的" in call.args[0] and call.kwargs == {"notify": True} for call in self.task.log_info.call_args_list))
+        self.go()
+        self.assertEqual(1, sum("开出来的宝箱怪是特殊的" in call.args[0] for call in self.task.log_info.call_args_list), "下一趟不再说")
+
     def test_after_a_miss_in_the_air_it_teleports_first(self):
         relocated = []
         self.before = lambda one: relocated.append(vars(self.task).pop("_backfill_relocate", False))
@@ -1543,7 +2009,7 @@ class RoundTests(unittest.TestCase):
         self.spots, self.results = self.spots[:1], {1: [OPENED]}
         self.go()
         self.assertEqual(FEET[0], self.nav.exact_stood)
-        self.task._mark_teleport_ground.assert_called()
+        self.task._mark_teleport_ground.assert_called_once_with(self.here, scan=False)          # 不在原地多站一秒半记扫图账
         self.assertFalse(self.task._in_navigation)
 
     def test_a_special_one_nearby_is_not_gone_back_to(self):
@@ -1551,6 +2017,7 @@ class RoundTests(unittest.TestCase):
         self.go()
         self.assertEqual(1, self.visited().count(1))
         self.assertEqual((1, UNSURE, chest_hands.SPECIAL), self.rows()[0])
+        self.assertTrue(any(line.endswith("，没去开，旁边有特殊奇波") for line in self.said()), self.said())
         self.task._check_kibo.assert_called()
         self.flown.clear()
         self.task._check_kibo.return_value = True                 # 「发现后」是停：跟跑图一样停在这里
@@ -1747,7 +2214,7 @@ class RoundTests(unittest.TestCase):
         halt = work.Halted("你按了暂停")
         halt.state = FAILED                                          # 假的落地照它把人放到地上
         self.spots, self.results, self.nav.exact_stood, marked, stood = self.spots[:1], {1: [halt, NONE]}, "上一处", [], []
-        self.task._mark_teleport_ground.side_effect = lambda here: marked.append(here.mounted)
+        self.task._mark_teleport_ground.side_effect = lambda here, **_: marked.append(here.mounted)
         self.before = lambda one: (marked.append("到了"), stood.append(self.nav.exact_stood), setattr(self.nav, "exact_stood", "上一处"))
         self.go()
         self.assertEqual(["到了", False, "到了"], marked)
@@ -1820,10 +2287,14 @@ class RoundTests(unittest.TestCase):
                 self.go()
                 self.assertEqual([(1, False), (2, away)], trips[:2])
 
-    def test_hitting_and_catching_are_not_written_yet(self):
-        for name in ("打掉", "抓", "乱写的", None):
-            self.task.config[module.ON_MIMIC] = name
-            self.assertEqual("leave", chest_hands.mimic(self.task))
+    def test_only_special_ones_and_only_once_it_is_opened(self):
+        """两道门都开了、国服、点过头，又选的是「特殊的就抓」才算。以前存着的「打掉」「抓」当「不管它」。"""
+        for rare, ready, name, lang, agreed, picked in ((True, True, "特殊的就抓", None, True, "catch"), (True, True, "打掉", None, True, "leave"), (True, True, "抓", None, True, "leave"), (True, True, None, None, True, "leave"),
+                                                        (False, True, "特殊的就抓", None, True, "leave"), (True, False, "特殊的就抓", None, True, "leave"), (True, True, "特殊的就抓", servers.TW, True, "leave"),
+                                                        (True, True, "特殊的就抓", None, False, "leave")):
+            self.task.config[module.ON_MIMIC], self.task._game_lang, self.given.return_value = name, lang, agreed
+            with self.subTest(rare=rare, ready=ready, name=name, lang=lang, agreed=agreed), patch.object(chest_book, "CATCH_RARE", rare), patch.object(catch_skips, "READY", ready):
+                self.assertEqual(picked, chest_hands.mimic(self.task))
 
     def test_looking_again_at_the_unclear_ones(self):
         """一处没看的都没有了，页面还叫它来：是点了「再去看看」。"""
@@ -1861,13 +2332,14 @@ class RoundTests(unittest.TestCase):
         self.spots = self.spots[:1]
         for sure, high in ((4.2, 15.), (1.5, 20.)):
             with self.subTest(sure=sure):
+                self.leaves.return_value = [TOP + 20.] if sure < 4. else []          # 镜头已经在树上面的才往下降
                 world, relocated = World(5, chest=False, winged=False, sure=sure, stood=None), []
                 world.height, lift, judge = lambda: world.z, world.lift, Eyes().judge
                 world.lift = lambda way, seconds: lift(way, seconds) or bool(world.log) and way < 0
 
                 def fly(*_):
                     relocated.append(vars(self.task).pop("_backfill_relocate", False))
-                    world.riding, world.down, world.z = True, False, TOP + high
+                    world.riding, world.down, world.z = True, False, TOP + (high if len(relocated) < 2 else 14.)
                     if len(relocated) > 1:
                         world.sure = 3.5
                     return True, "已到达"
@@ -1911,6 +2383,7 @@ class RoundTests(unittest.TestCase):
 
         def fails(why):
             def go(port, eyes, one, places, *rest):
+                port.good = 3
                 tried.append(places)
                 raise chest_hands.Miss(why, FAILED)
             return go
@@ -1931,11 +2404,72 @@ class RoundTests(unittest.TestCase):
                 raise chest_hands.Miss(first)
             return NONE
         self.spots, self.visit = self.spots[:1], glimpse
-        for first, always, times in ((chest_hands.FLICKER, True, 2), (chest_hands.FLICKER, False, 2), ("降的时候看不到宝箱了，没有下去", False, 2)):
+        for first, always, times in ((chest_hands.FLICKER, True, 1), (chest_hands.FLICKER, False, 1), ("降的时候看不到宝箱了，没有下去", True, 2), ("降的时候看不到宝箱了，没有下去", False, 2)):
             self.flown.clear()
             chest_book.FILE.unlink(missing_ok=True)
             self.go()
             self.assertEqual((times, {1: UNSURE}), (len(self.flown), self.states()), (first, always))
+
+    def test_not_flown_again_when_that_never_helped(self):
+        """当场传送走再来一回、一次都没救回来的三种，不再来：闪了一眼又没了、一眼都没看准过的；第一样是别的东西；刚传送过还是说不准多高的。
+        看准过三眼的（那里真有一个）、直飞过来才说不准多高的（传送一回就准了）、别的缘故，照旧再来。"""
+        relocated, start = [], (self.here.x, self.here.y)
+        self.before = lambda one: relocated.append(vars(self.task).pop("_backfill_relocate", False))
+
+        def go(port, eyes, one, *rest):
+            self.before(one)
+            self.here.mounted = one.id == 2 or state == UNSURE
+            if one.id == 2:
+                return NONE
+            port.good = good
+            raise chest_hands.Miss(why, state)
+        self.visit = go
+        flicker, other, high, apart = chest_hands.FLICKER, chest_hands.OTHER, chest_hands.LOST_HEIGHT, chest_hands.APART
+        for why, state, good, self.arrives, flown, away in (
+                (flicker, UNSURE, 0, False, [1, 2], [False, True]), (flicker, UNSURE, 2, False, [1, 2], [False, True]), (flicker, UNSURE, 3, False, [1, 1, 2], [False, True, True]),
+                (other, FAILED, 0, False, [1, 2], [False, False]), (other, FAILED, 3, False, [1, 2, 1], [False, False, False]),
+                (high, UNSURE, 0, True, [1, 2], [False, True]), (high, UNSURE, 0, False, [1, 1, 2], [False, True, True]), (apart, UNSURE, 0, True, [1, 1, 2], [False, True, True])):
+            with self.subTest(why=why, good=good, landed=self.arrives):
+                self.flown.clear()
+                relocated.clear()
+                self.here.x, self.here.y = start
+                chest_book.FILE.unlink(missing_ok=True)
+                self.spots = self.spots[:2]
+                self.go()
+                self.assertEqual((flown, away), (self.visited(), relocated))
+                self.assertEqual(state if good >= 3 or state == UNSURE else UNSURE, self.states()[1])
+
+    def test_not_sure_it_is_on_foot_leaves_by_teleport(self):
+        """第一样是别的东西，不当场再来了，可是这会儿看不出骑没骑、还说骑着（定位慢几秒）：高度没从脚下重新定，下一程照旧先传送走。认出站在地上的直接起飞。"""
+        relocated = []
+
+        def go(port, eyes, one, *rest):
+            relocated.append(vars(self.task).pop("_backfill_relocate", False))
+            if one.id == 2:
+                return NONE
+            port.good, self.here.mounted = 3, mounted
+            raise chest_hands.Miss(chest_hands.OTHER, FAILED)
+        self.visit, self.spots, start = go, self.spots[:2], (self.here.x, self.here.y)
+        for mounted, away in ((None, True), (True, True), (False, False)):
+            with self.subTest(mounted=mounted):
+                relocated.clear()
+                self.here.x, self.here.y = start
+                chest_book.FILE.unlink(missing_ok=True)
+                self.go()
+                self.assertEqual(away, relocated[1])
+
+    def test_something_else_in_front_lands_elsewhere_the_next_time(self):
+        """第一样是别的东西：在同一处再落，第一样还是它。一圈完了再去的那回换一处落。"""
+        feet, tried = ((1., 0., TOP), (2., 0., TOP)), []
+        self.beside.return_value, self.spots = feet, self.spots[:1]
+
+        def go(port, eyes, one, places, *rest):
+            port.good = 3
+            tried.append(places)
+            raise chest_hands.Miss(chest_hands.OTHER, FAILED)
+        self.visit = go
+        self.go()
+        self.assertEqual([feet, feet[::-1]], tried)
 
     def test_unclear_is_flown_to_once(self):
         """没看清的只飞一回，也不传送走；高度算不准的照旧再飞一回。高度账已经不可信的，下一处先传送走。"""
@@ -1943,6 +2477,7 @@ class RoundTests(unittest.TestCase):
         relocated, start = [], (self.here.x, self.here.y)
         self.before = lambda one: relocated.append(vars(self.task).pop("_backfill_relocate", False))
         for miss, flown, away in ((unseen(chest_hands.UNCLEAR), [1, 2], [False] * 2), (unseen(chest_hands.FLICKER), [1, 2], [False] * 2),
+                                  (unseen(chest_hands.LIKELY_NONE), [1, 2], [False] * 2),
                                   (unseen(chest_hands.UNCLEAR, True), [1, 2], [False, True]), (chest_hands.Miss(chest_hands.LOST_HEIGHT), [1, 1, 2], [False, True, True])):
             with self.subTest(why=str(miss)):
                 self.flown.clear()
@@ -1977,6 +2512,92 @@ class RoundTests(unittest.TestCase):
         self.assertEqual([1, 2, 3, 3], self.visited(), "再去一次还是没看清，就到这里")
         self.assertEqual((3, UNSURE, f"{chest_hands.UNCLEAR}。{chest_hands.OWED}"), self.rows()[-1])
         self.assertEqual(f"{chest_hands.UNCLEAR}。{chest_hands.OWED}", chest_book.known("xysg", self.clock)[2].why)
+
+    def test_probably_nothing_but_owed(self):
+        """说了多半没有，照名额那里却该有一个：准许再去一次，写出来换回「没看清有没有」，不然一句话自己打架。绝不记成今天没有。"""
+        self.quota_of(2, [OPENED], [NONE], [chest_hands.Unseen(chest_hands.LIKELY_NONE, again=False)])
+        self.go()
+        self.assertEqual([1, 2, 3, 3], self.visited())
+        self.assertEqual((3, UNSURE, "到了上面，没看清有没有。照今天的名额算，那里应该有一个"), self.rows()[-1])
+        self.assertEqual("到了上面，没看清有没有。照今天的名额算，那里应该有一个", chest_book.known("xysg", self.clock)[2].why)
+        self.quota_of(2, [OPENED], [chest_hands.Unseen(chest_hands.LIKELY_NONE, again=False)], [NONE], [chest_hands.Unseen(chest_hands.UNCLEAR, again=False)])
+        self.go()
+        self.assertEqual((UNSURE, chest_hands.LIKELY_NONE), next((one.state, one.why) for one in chest_book.known("xysg", self.clock) if one.id == 2))
+
+    def test_a_landing_for_nothing_is_not_called_a_chest(self):
+        """落下去够不着、写着别的东西、打完回不去的，又没看准过三眼：不算「这里有宝箱」，不占这一组今天的名额。在打架的不管几眼都是没开成。"""
+        def lands(why, good):
+            def go(port, eyes, one, *rest):
+                if one.id == 1:
+                    port.good = good
+                    raise chest_hands.Miss(why, FAILED)
+                return NONE
+            return go
+        fight = "旁边在打架，或者看不清，没有按"
+        for why, good, state in (*((why, good, state) for why in (chest_hands.TOO_FAR, chest_hands.OTHER, chest_hands.STRAYED) for good, state in ((0, UNSURE), (2, UNSURE), (3, FAILED))),
+                                 (fight, 0, FAILED), (fight, 3, FAILED)):
+            with self.subTest(why=why, good=good), patch.object(self, "visit", lands(why, good)):
+                self.quota_of(1, [NONE], [NONE])
+                self.go()
+                self.assertEqual((state, why), (self.states()[1], next(row[2] for row in self.rows()[::-1] if row[0] == 1).split("。")[0]))
+                self.assertEqual(state == UNSURE, 2 in self.visited(), "没占名额，同一组剩下的接着看")
+
+    def test_looks_that_count_are_added_up_over_the_flights(self):
+        """信得过的有几眼，一处算在一起，不是一回一回算（102205：头一回 4 眼，后一回 1 眼，真有宝箱）。过了凌晨 4 点换了一批，从头数。"""
+        started, per = [], []
+
+        def go(port, eyes, one, *rest):
+            started.append(port.good)
+            port.good += per.pop(0)
+            raise chest_hands.Miss(chest_hands.TOO_FAR, FAILED)
+        self.spots, self.visit = self.spots[:1], go
+        for looks, begin, state in (([4, 1, 1], [0, 4, 5], FAILED), ([1, 1, 1], [0, 1], UNSURE), ([2, 1, 0], [0, 2, 3], FAILED)):
+            with self.subTest(looks=looks):
+                started.clear()
+                per[:] = looks
+                chest_book.FILE.unlink(missing_ok=True)
+                self.go()
+                self.assertEqual((begin, state), (started, self.states()[1]))
+        self.clock = at("2026-12-24 03:50")
+
+        def across(port, eyes, one, *rest):
+            started.append(port.good)
+            port.good, self.clock = 3, at("2026-12-24 04:10")
+            raise chest_hands.Miss(chest_hands.TOO_FAR, FAILED, again=False)
+        started.clear()
+        chest_book.FILE.unlink(missing_ok=True)
+        self.visit = across
+        self.go()
+        self.assertEqual(0, started[1])
+
+    def test_seen_well_on_an_earlier_flight_it_is_not_probably_nothing(self):
+        """头一回看准过三眼、落下去够不着，再飞一回全看不清：不许说「看了几面都没看到，多半没有」（100904 那样的）。"""
+        self.spots = self.spots[:1]
+        world, eyes, flights = World(5, stood=None, winged=False, offers=lambda: []), Eyes(), []
+        judge, world.height = eyes.judge, lambda: world.z
+        eyes.judge = lambda *a: judge(*a) if len(flights) < 2 else ("没看清", None)
+
+        def fly(*_):
+            flights.append(world.good)
+            world.riding, world.down, world.z, world.good, world.seen = True, False, TOP + 15., 0, False          # 一回换一双手
+            return True, "已到达"
+        with patch.object(chest_hands, "ChestHands", return_value=world), patch.object(chest_hands, "eyes", lambda: eyes):
+            chest_hands.trip(self.task, ["xysg"], self.nav, lambda: NS(located=True, region="xysg", x=world.x, y=world.y, mounted=world.riding), fly)
+        self.assertGreaterEqual(flights[1], chest_hands.CERTAIN)
+        self.assertEqual((2, (1, UNSURE, chest_hands.UNCLEAR)), (len(flights), self.rows()[-1]))
+
+    def test_the_bonus_flight_does_not_buy_another_one(self):
+        """打掉缠上来的、回不去原处的，多给一回：三回都白落、一眼都没看准过，一圈完了也不再去。"""
+        self.spots, stray = self.spots[:1], chest_hands.Miss(chest_hands.STRAYED, FAILED, extra=True)
+
+        def go(port, eyes, one, *rest):
+            raise misses[min(len(self.flown), len(misses)) - 1]
+        self.visit = go
+        for misses, times in (([stray, *[chest_hands.Miss(chest_hands.TOO_FAR, FAILED)] * 3], 3), ([chest_hands.Miss(chest_hands.TOO_FAR, FAILED)] * 3, 2)):
+            self.flown.clear()
+            chest_book.FILE.unlink(missing_ok=True)
+            self.go()
+            self.assertEqual((times, {1: UNSURE}), (len(self.flown), self.states()))
 
     def test_a_quota_that_does_not_add_up_sends_nobody(self):
         """名额比说不清的还多：多半是有人先开过几个，或者有一处「没有」看错了。只记进记录，不照它多跑，也不写那句话。"""
@@ -2035,6 +2656,640 @@ class RoundTests(unittest.TestCase):
         self.task._colony_points = lambda region: [(1010., 1000.), (3000., 3000.)]
         self.go()
         self.assertEqual([(1010., 1000.), (3000., 3000.)], self.beside.call_args.args[4])
+
+
+class MimicTests(Round):
+    """开出宝箱怪以后（主人 2026-12-30）：走远了看一眼是不是特殊的，普通的不管，特殊的标出来、提醒；选了「特殊的就抓」的去抓。时间是假的，抓的那一位也是假的。"""
+    LOOK_S = 12.
+
+    def setUp(self):
+        super().setUp()
+        self.t, self.icon, self.bitten, self.looks, self.during = 0., None, lambda: False, [], lambda: None          # icon：飞开以后过几秒亮图标，None 是普通的；during：看着的时候每过一阵叫一次
+        self.task.sleep.side_effect = self.pass_time
+        self.enterContext(patch.object(ChestHands, "now", lambda hands: self.t))
+        self.enterContext(patch.object(ChestHands, "bitten", lambda hands: self.bitten()))
+        self.high, self.lifted = 150., []                        # 飞到以后人有多高；又往上升了几米
+        self.enterContext(patch.object(ChestHands, "height", lambda hands: self.high))
+        self.enterContext(patch.object(ChestHands, "seconds", lambda hands, way, metres: metres))
+        self.enterContext(patch.object(ChestHands, "lift", lambda hands, *much: self.lift(*much)))
+        self.edge = self.enterContext(patch.object(chest_hands, "flight_edge_check", return_value=lambda a, b: True))
+        self.sees = self.enterContext(patch.object(chest_pick, "sees", return_value=True))
+        self.posts = self.enterContext(patch.object(chest_pick, "lookouts", return_value=[(1000. + 30. / chest_hands.METERS_PER_PIXEL["xysg"], 1000., 140.)], create=True))
+        self.spots, self.results, self.away = [spot(1, kind=MAYBE), spot(2, 1200.), spot(3, 1400.)], {1: [MIMIC]}, self.fly_off
+        self.ride_only = []                                      # 每一程起飞的时候，是不是说了只骑着走
+        self.fly_off_says, self.arrived, self.blocked = lambda: (True, "已到达"), None, []          # blocked：每一程起飞的时候，记着哪几处飞不到
+        self.task._chest_cards, self.start = "", self.clock
+
+    def lift(self, way, metres):
+        self.lifted.append(way * metres)
+        self.high += way * metres
+
+    def pass_time(self, seconds):
+        self.t += seconds
+        self.clock = self.start + timedelta(seconds=self.t)
+        if self.arrived is not None:
+            self.during()
+        if None not in (self.arrived, self.icon) and self.t - self.arrived >= self.icon and not self.marks.data["marks"]:
+            now = self.clock.timestamp()
+            self.marks.data["marks"].append(dict(id="它", region="xysg", x=1000. + ICON_PX[0], y=1000. + ICON_PX[1], edge=False, precise_hits=3, source="小地图图标推算", radius=8., hits=3, first=now, last=now))
+
+    def visit(self, port, eyes, one, *rest):
+        got = super().visit(port, eyes, one, *rest)
+        self.here.mounted = got != MIMIC                         # 它跳出来的时候人站在地上
+        return got
+
+    def fly_off(self, point, label, direct):
+        self.ride_only.append((label, vars(self.task).get("_ride_only", False)))
+        self.looks.append((label, round((point.x - 1000.) * chest_hands.METERS_PER_PIXEL["xysg"]), round((1000. - point.y) * chest_hands.METERS_PER_PIXEL["xysg"]), direct, vars(self.task).pop("_backfill_relocate", False)))
+        self.blocked.append(list(self.task._backfill_blocked))
+        says = self.fly_off_says()
+        if says[0]:
+            self.here.x, self.here.y, self.here.mounted, self.arrived = point.x, point.y, True, self.t
+        return says
+
+    def choose(self, catch=True, *, ends="caught", found="记录并继续", fine=True, mimics=True, then=lambda: None):
+        """选了「特殊的就抓」。ends：抓的那一位说怎么样了；空的是没有这一位（没看过清单）。mimics：清单上写没写宝箱怪。then：抓的时候还出了什么事。"""
+        self.enterContext(patch.object(chest_book, "CATCH_RARE", True))
+        self.enterContext(patch.object(catch_skips, "READY", True))
+        self.task.config.update({module.ON_MIMIC: "特殊的就抓" if catch else "不管它", "发现后": found})
+        self.taken = []
+
+        def take(mark):
+            self.assertTrue(self.task._catcher.chests)
+            self.taken.append((mark["id"], mark["mimic"]))
+            self.marks.note_catch(mark["id"], ends, "说过了")
+            then()
+            return fine
+        self.task._catcher = NS(chests=False, take=take, mimics=mimics) if ends else None
+
+    def told(self):
+        return [call.args[0] for call in self.task.log_info.call_args_list if call.kwargs.get("notify") and "开出来的宝箱怪是特殊的" in call.args[0]]
+
+    def test_an_ordinary_one_is_looked_at_and_left(self):
+        """往跑得开的那边（东）飞出去三十米，等满 12 秒没有图标：不打、不抓，接着去下一处。"""
+        self.choose()
+        self.assertEqual("", self.go())
+        self.assertEqual([("离宝箱怪远一点", 30, 0, True, False)], self.looks)
+        self.assertGreaterEqual(self.t, 12.)
+        self.assertEqual(([1, 2, 3], [], [], {1: MIMIC, 2: NONE, 3: NONE}), (self.visited(), self.taken, self.told(), self.states()))
+        self.assertIn("捡宝箱：它头上没有特殊奇波的图标，是只普通的，不打也不抓", self.said())
+        self.assertEqual(("", None), ([call.args[1] for call in self.task.info_set.call_args_list if call.args[0] == "跑图状态"][-1], self.task._chest_mimic))
+        self.assertIsNone(self.nav.exact_stood, "早就不站在箱子旁边了")
+
+    def test_a_special_one_is_marked_even_when_he_leaves_them_alone(self):
+        """门关着的时候也看：标在地图上、说一声，不去抓，接着捡。「发现后」选的是停就停下等他。"""
+        for found, went in (("记录并继续", [1, 2, 3]), ("记录并停止", [1])):
+            with self.subTest(found):
+                self.marks.data["marks"].clear()
+                chest_book.FILE.unlink(missing_ok=True)
+                self.icon, self.flown, self.looks, self.task._run_summary = 3., [], [], RunSummary()
+                self.here.x, self.task.config["发现后"] = 1010., found
+                self.task.log_info.reset_mock()
+                self.assertEqual("" if len(went) > 1 else FOUND, self.go())
+                self.assertEqual((went, 1, 1), (self.visited(), len(self.looks), len(self.told())))
+                self.assertTrue(self.told()[0].endswith("标在地图上了"), "没有别的可说")
+                self.assertEqual({"它": 1}, {mark["id"]: mark["mimic"] for mark in self.marks.marks()})
+                self.assertEqual({"它"}, set(self.task._run_summary.maps["xysg"].sightings))
+
+    def test_a_special_one_is_caught_once(self):
+        """看见图标就不等满。抓完从站着的地方接着捡；宝箱账上还是宝箱怪。"""
+        self.choose()
+        self.icon = 2.
+        self.assertEqual("", self.go())
+        self.assertEqual(([("它", 1)], 1, [1, 2, 3], MIMIC), (self.taken, len(self.told()), self.visited(), self.states()[1]))
+        self.assertLess(self.t, 6.)
+        self.assertFalse(self.task._catcher.chests, "捡完了就不归这一头管了")
+
+    def test_after_a_catch_that_left_it_in_the_air(self):
+        """办完骑着停在半路、说不准自己多高的：下一处先传送走。"""
+        self.choose(fine=False)
+        self.icon, seen = 2., []
+        self.before = lambda one: seen.append((one.id, vars(self.task).pop("_backfill_relocate", False)))
+        self.go()
+        self.assertEqual([(1, False), (2, True), (3, False)], seen)
+
+    def test_not_caught_and_he_wants_to_stop(self):
+        """「发现后」选的是停：抓到了、它跑了的接着捡，没抓成的停下等他。"""
+        for ends, went in (("caught", [1, 2, 3]), ("gone", [1, 2, 3]), ("left", [1]), ("spared", [1])):
+            with self.subTest(ends):
+                self.marks.data["marks"].clear()
+                chest_book.FILE.unlink(missing_ok=True)
+                self.flown, self.icon, self.task._run_summary, self.here.x = [], 2., RunSummary(), 1010.
+                self.choose(ends=ends, found="记录并停止")
+                self.assertEqual((FOUND if went == [1] else "", went), (self.go(), self.visited()))
+
+    def test_seen_on_the_way_there_does_not_stop_the_catch(self):
+        """「发现后」选的是停、又说好特殊的就抓：飞着就看准了它的，先不停，等去抓过了再说。没说好去抓的、旁边另一只，当场就停。"""
+        self.task.book = Mock()
+        for handles, stops in ((True, False), (False, True), (None, True)):
+            with self.subTest(handles):
+                self.marks.data["marks"], self.icon, self.arrived, self.task._kibo_recorded = [], 0., 0., set()
+                self.pass_time(1.)
+                self.task.config["发现后"] = "记录并停止"
+                self.task._catcher = None if handles is None else NS(handles=lambda mark: handles)
+                here = NS(region="xysg", located=True, fix=True, m_per_px=chest_hands.METERS_PER_PIXEL["xysg"], x=1010., y=1000., special_kibo=False)
+                with patch.object(KiboMarks, "shared", return_value=self.marks), patch.object(KiboRouteTask, "frame", None):
+                    self.assertEqual(stops, KiboRouteTask._check_kibo(self.task, here, NS(name="离宝箱怪远一点")))
+
+    def test_no_list_was_agreed_to(self):
+        """「这次只记不抓」、挂机单子：没有抓的那一位，说清楚只记下来。"""
+        self.choose(ends="")
+        self.icon = 2.
+        self.go()
+        self.assertEqual([1, 2, 3], self.visited())
+        self.assertTrue(self.told()[0].endswith("这一趟只记不抓，留给你"))
+
+    def test_the_list_did_not_say_mimics(self):
+        """跑到一半才改成「特殊的就抓」：路上那一位手上的清单没写宝箱怪，只标出来，说这一趟只记不抓。"""
+        self.choose(mimics=False)
+        self.icon = 2.
+        self.go()
+        self.assertEqual(([], [1, 2, 3]), (self.taken, self.visited()))
+        self.assertTrue(self.told()[0].endswith("这一趟只记不抓，留给你。下一趟开始算"))
+        self.marks.data["marks"].clear()                         # 只去捡宝箱、开头选的是「不管它」的：手上没有清单，也没有那一位
+        chest_book.FILE.unlink()
+        self.flown, self.icon, self.here.x, self.here.mounted, self.arrived = [], None, 1010., True, None
+        self.choose(False, ends="")
+        self.before = lambda one: self.task.config.update({module.ON_MIMIC: "特殊的就抓"})
+        self.during = lambda: setattr(self, "icon", 2.)
+        self.task.log_info.reset_mock()
+        self.go()
+        self.assertTrue(self.told()[0].endswith("这一趟只记不抓，留给你。下一趟开始算"))
+
+    def test_he_never_said_yes(self):
+        """没点过「抓宝箱怪」的头：照「不管它」来，只标出来。"""
+        self.choose()
+        self.icon = 2.
+        self.given.side_effect = lambda *who: who != module.CATCHING
+        self.go()
+        self.assertEqual(([], 1, [1, 2, 3]), (self.taken, len(self.told()), self.visited()))
+
+    def test_he_took_the_yes_back(self):
+        """这一趟说好去抓的，半路收回了「抓宝箱怪」：和收回「捡宝箱」一样，到这里停，写明为什么。正抓着的那一回先收好手、走开。改成「不管它」的不停。"""
+        why = f"你收回了「{module.CATCHING[1]}」的同意"
+        taken_back = lambda: setattr(self.given, "side_effect", lambda *who: who != module.CATCHING)
+        self.choose(ends="left", then=lambda: (taken_back(), setattr(self.here, "mounted", False)))
+        self.icon = 2.
+        self.assertEqual(why, self.go())
+        self.assertEqual(([1], ["离宝箱怪远一点", "离开宝箱怪"]), (self.visited(), [label for label, *_ in self.looks]))
+        for config, stops in (("特殊的就抓", True), ("不管它", False)):
+            with self.subTest(config):
+                self.marks.data["marks"].clear()
+                chest_book.FILE.unlink(missing_ok=True)
+                self.flown, self.icon, self.given.side_effect, self.task._run_summary, self.here.x, self.here.mounted = [], None, None, RunSummary(), 1010., True
+                self.task.config[module.ON_MIMIC] = "特殊的就抓"
+                self.before = lambda one, config=config: (self.task.config.update({module.ON_MIMIC: config}), taken_back()) if one.id == 2 else None
+                self.assertEqual((why, [1, 2]) if stops else ("", [1, 2, 3]), (self.go(), self.visited()))
+
+    def test_a_trip_that_only_marks_goes_on_without_the_yes(self):
+        """这一趟本来就只记不抓的（点了「这次只记不抓」、挂机单子、清单上没写宝箱怪），半路收回「抓宝箱怪」：界面只说「收回了」，宝箱照样捡完。"""
+        for more in (dict(ends=""), dict(mimics=False)):
+            with self.subTest(more):
+                chest_book.FILE.unlink(missing_ok=True)
+                self.flown, self.given.side_effect, self.task._run_summary, self.here.x, self.here.mounted = [], None, RunSummary(), 1010., True
+                self.choose(**more)
+                self.before = lambda one: one.id == 2 and setattr(self.given, "side_effect", lambda *who: who != module.CATCHING)
+                self.assertEqual(("", [1, 2, 3]), (self.go(), self.visited()))
+
+    def test_it_leaves_before_it_stops(self):
+        """没能从宝箱怪旁边走开，这时候收回了同意：先传送走，再停。不能把人站着丢在它旁边。"""
+        self.choose()
+
+        def stuck():
+            self.given.side_effect = lambda *who: who != module.CATCHING
+            return len(self.looks) > 1, "补飞受阻"
+        self.fly_off_says = stuck
+        self.assertEqual(f"你收回了「{module.CATCHING[1]}」的同意", self.go())
+        self.assertEqual(([1], ["离宝箱怪远一点", "离开宝箱怪"], None), (self.visited(), [label for label, *_ in self.looks], self.task._chest_mimic))
+
+    def test_paused_while_looking(self):
+        """看着的时候按了暂停：前面看的不作数，继续以后先传送、从头再看一回。这一处不重捡。"""
+        def pause():
+            if len(self.looks) == 1 and self.t - self.arrived > 3.:
+                self.task._pauses, self.arrived = 1, None
+        self.during, self.icon = pause, 5.
+        self.go()
+        self.assertEqual([False, True], [relocate for *_, relocate in self.looks])
+        self.assertEqual(([1, 2, 3], 1), (self.visited(), len(self.told())))
+
+    def test_the_last_one_of_the_trip(self):
+        """最后一处是它：先看，看完骑着停在三十米外，不用再传送走。没走成的照旧传送走，不回头。"""
+        self.spots = self.spots[:1]
+        self.icon = 2.
+        self.go()
+        self.assertEqual((["离宝箱怪远一点"], 1), ([label for label, *_ in self.looks], len(self.told())))
+        self.marks.data["marks"].clear()
+        chest_book.FILE.unlink()
+        self.looks, self.here.x, self.arrived = [], 1010., None
+        self.fly_off_says = lambda: (len(self.looks) > 1, "战斗中上不了坐骑")
+        self.go()
+        self.assertEqual(["离宝箱怪远一点", "离开宝箱怪", "飞回去看一眼宝箱怪"], [label for label, *_ in self.looks])
+        self.assertIn("捡宝箱：没能骑着从宝箱怪旁边走开（战斗中上不了坐骑）", self.said())
+        self.assertEqual([("离宝箱怪远一点", True), ("离开宝箱怪", False), ("飞回去看一眼宝箱怪", False)], self.ride_only[-3:], "它旁边叫不出坐骑就直接传送走，不走着退；传送过的照旧")
+        self.assertFalse(vars(self.task).get("_ride_only"))
+        self.assertEqual(2, len(self.told()), "飞回来看见了")
+
+    def test_it_kept_hitting_us_so_we_teleport_and_come_back(self):
+        """骑不上坐骑的（2026-12-31 实机，五只里三只）：传送走，再飞回来看，特殊的照样标出来。没有停得住的半空、回来也飞不成的，才写没看清，不来回试。"""
+        three, home = ["离宝箱怪远一点", "离开宝箱怪", "飞回去看一眼宝箱怪"], self.posts.return_value
+        for name, icon, posts, good, labels, told, why in (("特殊的", 2., home, lambda n: n > 1, three, 1, ""), ("普通的", None, home, lambda n: n > 1, three, 0, ""),
+                                                           ("没地方停", 2., [], lambda n: n > 1, three[:1], 0, "没看清是不是特殊的"),
+                                                           ("回来也飞不成", 2., home, lambda n: n == 2, three, 0, "没看清是不是特殊的")):
+            with self.subTest(name):
+                self.marks.data["marks"].clear()
+                chest_book.FILE.unlink(missing_ok=True)
+                self.task.log_info.reset_mock()
+                self.flown, self.looks, self.icon, self.task._run_summary, self.here.x, self.arrived = [], [], icon, RunSummary(), 1010., None
+                vars(self.task).pop("_backfill_relocate", None)
+                self.posts.return_value, self.fly_off_says = posts, lambda good=good: (good(len(self.looks)), "战斗中上不了坐骑")
+                self.assertEqual("", self.go())
+                self.assertEqual((labels, told, [1, 2, 3], why), ([label for label, *_ in self.looks], len(self.told()), self.visited(), self.task._run_summary.chests[0][3]))
+
+    def test_the_last_one_was_special_and_got_away_from_us(self):
+        """最后一处是特殊的、没抓成，人还站在它旁边：照样传送走开。「发现后」选的是停的，也先走开再停。骑着停在它跟前投过的也一样，坐骑迟早被打掉。抓到了、骑着停在三十米外的、离得远的不用。"""
+        self.spots = self.spots[:1]
+        for ends, mounted, found, x, leaves in (("left", False, "记录并继续", None, True), ("left", False, "记录并停止", None, True), ("caught", False, "记录并继续", None, False),
+                                                ("left", True, "记录并继续", None, False), ("left", False, "记录并继续", 3000., False),
+                                                ("left", True, "记录并继续", 1000. + 12. / chest_hands.METERS_PER_PIXEL["xysg"], True), ("caught", True, "记录并继续", 1000. + 12. / chest_hands.METERS_PER_PIXEL["xysg"], False)):
+            with self.subTest(ends=ends, mounted=mounted, found=found, x=x):
+                self.marks.data["marks"].clear()
+                chest_book.FILE.unlink(missing_ok=True)
+                self.flown, self.looks, self.icon, self.task._run_summary, self.here.x, self.here.mounted, self.arrived = [], [], 2., RunSummary(), 1010., True, None
+
+                def then(mounted=mounted, x=x):
+                    self.here.mounted, self.here.x = mounted, x or self.here.x
+                self.choose(ends=ends, found=found, then=then)
+                self.assertEqual(FOUND if "停止" in found else "", self.go())
+                self.assertEqual(["离宝箱怪远一点", *["离开宝箱怪"] * leaves], [label for label, *_ in self.looks])
+                self.assertIsNone(self.task._chest_mimic)
+        self.spots = [spot(1, kind=MAYBE), spot(2, 1200.)]                 # 后面还有一处的：下一程先传送走，不另外跑一趟
+        self.marks.data["marks"].clear()
+        chest_book.FILE.unlink(missing_ok=True)
+        self.flown, self.looks, self.icon, self.task._run_summary, self.here.x, self.here.mounted, self.arrived, went = [], [], 2., RunSummary(), 1010., True, None, []
+        self.choose(ends="left", then=lambda: setattr(self.here, "mounted", False))
+        self.before = lambda one: went.append((one.id, vars(self.task).pop("_backfill_relocate", False)))
+        self.go()
+        self.assertEqual(([(1, False), (2, True)], ["离宝箱怪远一点"]), (went, [label for label, *_ in self.looks]))
+
+    def test_when_it_cannot_get_away_he_is_asked_once(self):
+        """怎么都走不开的：请他看一眼，只说一次；还当它在旁边，后面去捡蛋的时候不许挥刀（clear_hands）。"""
+        self.spots, self.fly_off_says = self.spots[:1], lambda: (False, "没传送成")
+        self.go()
+        self.assertEqual((["离宝箱怪远一点", "离开宝箱怪", "离开宝箱怪"], ("xysg", self.spots[0].id)), ([label for label, *_ in self.looks], (self.task._chest_mimic[0], self.task._chest_mimic[1].id)))
+        self.assertEqual(1, sum("没能从宝箱怪旁边走开，请看一眼游戏" in line for line in self.said()))
+
+    def test_still_being_hit_or_stuck_counts_as_not_left(self):
+        """看的时候一直在挨打、骑着却飞不开：照「离开」处理。最后一处的传送走，后面还有的，下一程先传送。看清了四眼、最后又挨打的也一样。"""
+        hit = lambda: None if self.t - self.arrived < 8. else setattr(self, "bitten", lambda: True)
+        for name, more, word in (("一直挨打", dict(bitten=lambda: True), "没看清它是不是特殊的，不等了"), ("后来挨打", dict(during=hit), "是只普通的"),
+                                 ("先挨打，到最后没挨打，看清的不到四眼", dict(bitten=lambda: self.t - self.arrived < 11.), "没看清它是不是特殊的，不等了")):
+            for spots in ([spot(1, kind=MAYBE)], [spot(1, kind=MAYBE), spot(2, 1200.)]):
+                with self.subTest(name, spots=len(spots)):
+                    chest_book.FILE.unlink(missing_ok=True)
+                    self.spots, self.flown, self.looks, self.here.x, self.here.mounted, self.arrived, went = spots, [], [], 1010., True, None, []
+                    self.bitten, self.during, self.fly_off_says = lambda: False, lambda: None, lambda: (True, "已到达")
+                    vars(self).update(more)
+                    self.before = lambda one: (went.append(vars(self.task).pop("_backfill_relocate", False)), setattr(self.here, "mounted", True))
+                    self.task.log_info.reset_mock()
+                    self.go()
+                    self.assertIn(word, "".join(self.said()))
+                    self.assertEqual(["离宝箱怪远一点", *["离开宝箱怪"] * (len(spots) == 1)], [label for label, *_ in self.looks])
+                    self.assertEqual([False, True][:len(spots)], went)
+                    self.assertIsNone(self.task._chest_mimic)
+
+    def test_it_only_counts_from_near_enough(self):
+        """说是飞到了、其实停在六十米外：图标看不清，不能说它是普通的。先再飞一次，还是远的就是没看清，不在那里干等。"""
+        far = 60. / chest_hands.METERS_PER_PIXEL["xysg"]
+        for good, flights in ((2, 2), (9, 2), (1, 1)):                      # 第几次才飞准
+            with self.subTest(good=good):
+                chest_book.FILE.unlink(missing_ok=True)
+                self.task.log_info.reset_mock()
+                self.flown, self.looks, self.here.x, self.here.mounted, self.arrived, real = [], [], 1010., True, None, self.fly_off
+
+                def astray(point, label, direct, good=good):
+                    says = real(point, label, direct)
+                    if len(self.looks) < good:
+                        self.here.x = 1000. + far
+                    return says
+                began = self.t
+                with patch.object(self, "away", astray):
+                    self.go()
+                self.assertEqual([("离宝箱怪远一点", 30, 0, True, False)] * flights, self.looks)
+                self.assertEqual(good <= 2, "捡宝箱：它头上没有特殊奇波的图标，是只普通的，不打也不抓" in self.said())
+                self.assertEqual(good > 2, any("没看清它是不是特殊的" in line and "60 米" in line for line in self.said()))
+                if good > 2:
+                    self.assertLess(self.t - began, 6.)
+                self.assertEqual(([1, 2, 3], None), (self.visited(), self.task._chest_mimic), "离得远了，不算还在它旁边")
+
+    def test_blown_away_while_looking(self):
+        """看着看着被风吹到四十米以外了：那几眼不算。"""
+        self.during = lambda: self.t - self.arrived > 1. and setattr(self.here, "x", 1000. + 50. / chest_hands.METERS_PER_PIXEL["xysg"])
+        self.go()
+        self.assertIn("捡宝箱：没看清它是不是特殊的，不等了", self.said())
+
+    def test_the_yes_is_taken_back_while_it_gets_away(self):
+        """骑不上的那一下、传送的那一下收回了「捡宝箱」：先走开再停，走开了就不再飞回去看。"""
+        for when, labels in ((1, ["离宝箱怪远一点", "离开宝箱怪"]), (2, ["离宝箱怪远一点", "离开宝箱怪"])):
+            with self.subTest(when=when):
+                chest_book.FILE.unlink(missing_ok=True)
+                self.flown, self.looks, self.given.side_effect, self.task._run_summary, self.here.x, self.arrived = [], [], None, RunSummary(), 1010., None
+                vars(self.task).pop("_backfill_relocate", None)
+
+                def says(when=when):
+                    if len(self.looks) == when:
+                        self.given.side_effect = lambda *who: who != chest_hands.FIRST
+                    return len(self.looks) > 1, "战斗中上不了坐骑"
+                self.fly_off_says = says
+                self.assertEqual(f"你收回了「{chest_hands.FIRST[1]}」的同意", self.go())
+                self.assertEqual((labels, [1], None, True), ([label for label, *_ in self.looks], self.visited(), self.task._chest_mimic, self.here.mounted))
+
+    def test_past_four_it_does_not_come_back_to_look(self):
+        """骑不上那一阵过了凌晨 4 点：回来也对不上今天的账，不飞回去。新的一天重新看这一处。"""
+        self.start = self.clock = at("2026-12-25 03:59")
+
+        def says():
+            self.pass_time(70. if len(self.looks) == 1 else 5.)
+            return len(self.looks) > 1, "战斗中上不了坐骑"
+        self.fly_off_says, self.spots = says, self.spots[:1]
+        self.go()
+        self.assertNotIn("飞回去看一眼宝箱怪", [label for label, *_ in self.looks][:2])
+
+    def test_already_made_out_on_the_way_out(self):
+        """骑出去半路让东西挡住，可是图标已经看准了：当场就说，不再飞一趟。"""
+        self.icon = 0.
+
+        def says():
+            if len(self.looks) > 1:
+                return True, ""
+            self.here.x, self.here.mounted, self.arrived = 1000. + 35. / chest_hands.METERS_PER_PIXEL["xysg"], True, self.t
+            self.pass_time(1.)
+            return False, "路上有东西挡着"
+        self.fly_off_says = says
+        self.go()
+        self.assertEqual((["离宝箱怪远一点"], 1), ([label for label, *_ in self.looks], len(self.told())))
+
+    def test_a_place_that_failed_before_does_not_stop_the_look(self):
+        """旁边早先有一处没飞到：看它的这一程不管那个，看完原样放回去。没飞成的也不多记一处，旁边几处照去。"""
+        def jam():
+            self.task._backfill_blocked = ["早先的"]
+        for says, flights in ((lambda: (True, "已到达"), 1), (lambda: (vars(self.task)["_backfill_blocked"].append("这一带") or False, "半路卡住"), 2)):
+            chest_book.FILE.unlink(missing_ok=True)
+            self.flown, self.looks, self.blocked, self.here.x, self.here.mounted, kept = [], [], [], 1010., True, []
+            self.fly_off_says = says
+            self.before = lambda one: jam() if one.id == 1 else kept.append(list(self.task._backfill_blocked))
+            self.go()
+            self.assertEqual(([[]] * flights, [["早先的"]] * 2), (self.blocked, kept))
+
+    def test_the_height_by_the_chest_is_kept_until_it_has_left(self):
+        """还没动就飞不成的：人还站在箱子旁边，脚下多高是准的，不能忘。真离开了才清掉。"""
+        stood, kept = (1000.5, 1000., TOP), []
+        real = self.visit
+
+        def visit(port, eyes, one, *rest):
+            got = real(port, eyes, one, *rest)
+            if got == MIMIC:
+                port.stood = stood
+            return got
+        self.spots = self.spots[:1]
+        for says, after in (((False, "边界或禁飞区限制"), stood), ((True, "已到达"), None)):
+            with self.subTest(says):
+                chest_book.FILE.unlink(missing_ok=True)
+                self.flown, self.looks, self.here.x, self.here.mounted, self.nav.exact_stood = [], [], 1000.5, True, None
+                self.fly_off_says = lambda: says if len(self.looks) == 1 else (kept.append(self.nav.exact_stood) or True, "已到达")
+                kept.clear()
+                with patch.object(self, "visit", visit):
+                    self.go()
+                self.assertEqual(after, kept[0] if kept else self.nav.exact_stood)
+
+    def test_knocked_off_while_looking(self):
+        """等的时候被打下来了：不看了，照旧传送走。"""
+        self.during = lambda: self.t - self.arrived > 2. and len(self.looks) == 1 and setattr(self.here, "mounted", False)
+        self.spots = self.spots[:1]
+        self.go()
+        self.assertEqual([("离宝箱怪远一点", False), ("离开宝箱怪", True)], [(label, relocate) for label, *_, relocate in self.looks])
+        self.assertIn("捡宝箱：从坐骑上掉下来了，不看它是不是特殊的了", self.said())
+
+    def test_what_could_not_be_seen_is_not_called_ordinary(self):
+        """一直在挨打、小地图认不出的，不能说它是普通的。"""
+        for blind in (dict(bitten=lambda: True), dict(located=False)):
+            with self.subTest(blind):
+                chest_book.FILE.unlink(missing_ok=True)
+                self.flown, self.looks, self.here.x, self.here.located, self.bitten = [], [], 1010., True, blind.get("bitten", lambda: False)
+                self.during = lambda: setattr(self.here, "located", blind.get("located", True))
+                self.before = lambda one: setattr(self.here, "located", True)
+                self.task.log_info.reset_mock()
+                self.go()
+                self.assertIn("捡宝箱：没看清它是不是特殊的，不等了", self.said())
+                self.assertEqual([1, 2, 3], self.visited())
+
+    def test_no_way_to_run_it_goes_away_and_comes_back(self):
+        """旁边没有路跑的（最早提这件事的玩家碰到的 102106 就是）：先传送走，打架就断了；再飞回来，停在它旁边比它高的半空看一眼。看见图标的照样标出来、去抓。"""
+        self.ways.return_value = ()
+        for icon in (None, 2.):
+            for catch in (False, True):
+                with self.subTest(icon=icon, catch=catch):
+                    self.marks.data["marks"].clear()
+                    chest_book.FILE.unlink(missing_ok=True)
+                    self.choose(catch)
+                    self.flown, self.looks, self.icon, self.high, self.here.x, self.here.mounted, self.arrived, self.lifted = [], [], None, 125., 1010., True, None, []
+                    self.during = lambda icon=icon: len(self.looks) == 2 and setattr(self, "icon", icon)
+                    self.task.log_info.reset_mock()
+                    self.assertEqual("", self.go())
+                    self.assertEqual([("离开宝箱怪", False, True), ("飞回去看一眼宝箱怪", True, False)], [(label, direct, away) for label, _, _, direct, away in self.looks])
+                    self.assertEqual(((30, 0), [15.]), (self.looks[1][1:3], self.lifted), "停的地方比箱子高，不够高的再升上去")
+                    self.assertEqual(([1, 2, 3], None), (self.visited(), self.task._chest_mimic))
+                    self.assertEqual((0, True) if icon is None else (1, False), (len(self.told()), "捡宝箱：它头上没有特殊奇波的图标，是只普通的，不打也不抓" in self.said()))
+                    self.assertEqual([("它", 1)] if icon and catch else [], self.taken)
+        ground, one, *_ = self.posts.call_args.args
+        self.assertEqual((self.nav.exact_source.return_value, 1), (ground, one.id))
+
+    def test_what_is_in_the_way_is_not_called_ordinary(self):
+        """飞回来常常停得比挑好的高几十米：先降到那么高，再问一遍从这里看不看得见它。看不见的（洞里的；102106 这种哪儿都看不见的）、说不准自己多高的，不能说它是普通的。图标要是隔着东西也亮，照样认。"""
+        self.ways.return_value, ordinary = (), "捡宝箱：它头上没有特殊奇波的图标，是只普通的，不打也不抓"
+        for sees, high, icon in ((True, 179., None), (False, 179., None), (False, 179., 2.), (True, None, None)):
+            with self.subTest(sees=sees, high=high, icon=icon):
+                self.marks.data["marks"].clear()
+                chest_book.FILE.unlink(missing_ok=True)
+                self.flown, self.looks, self.icon, self.high, self.here.x, self.here.mounted, self.arrived, self.lifted = [], [], None, high, 1010., True, None, []
+                self.during, self.sees.return_value, self.task._run_summary = lambda icon=icon: len(self.looks) == 2 and setattr(self, "icon", icon), sees, RunSummary()
+                self.task.log_info.reset_mock()
+                self.sees.reset_mock()
+                self.assertEqual(("", [1, 2, 3]), (self.go(), self.visited()))
+                clear = sees and high is not None
+                self.assertEqual([-39.] if high else [], self.lifted)
+                self.assertEqual((clear, bool(icon)), (ordinary in self.said(), bool(self.told())))
+                self.assertEqual("" if clear or icon else "没看清是不是特殊的", chest_book.known("xysg")[0].why)
+                if high:
+                    ground, one, where, at_ = self.sees.call_args.args
+                    self.assertEqual((self.nav.exact_source.return_value, 1, self.posts.return_value[0]), (ground, one.id, (*where, at_)))
+
+    def test_it_does_not_run_over_the_edge(self):
+        """跑得开的方向里头一个，三十米处可能正好出了能飞的边界（102112），一起飞就被挡回来：挑头一个去得了的。一个都没有的，当没路可退。"""
+        scale = chest_hands.METERS_PER_PIXEL["xysg"]
+        self.ways.return_value = 0., 45., 90., 180.
+        for south, looks in ((-1., [("离宝箱怪远一点", 30, 0)]), (999., [("离开宝箱怪", -100 * scale, 0), ("飞回去看一眼宝箱怪", 30, 0)])):          # 往南至少这么多米的才去得了
+            with self.subTest(south=south):
+                chest_book.FILE.unlink(missing_ok=True)
+                self.flown, self.looks, self.here.x, self.here.mounted = [], [], 1010., True
+                allowed = self.edge.return_value = lambda a, b, south=south: (a[1] - 1000.) * scale > south
+                self.assertEqual("", self.go())
+                self.assertEqual([(label, round(east), north) for label, east, north in looks], [look[:3] for look in self.looks])
+                self.assertEqual(("xysg", scale, False), (*self.edge.call_args.args, self.edge.call_args.kwargs["rocks"]))
+        self.assertIs(allowed, self.posts.call_args.args[4])
+        self.posts.return_value = []                             # 半空也没有停的地方：照旧，下一处先传送走
+        chest_book.FILE.unlink(missing_ok=True)
+        self.flown, self.looks, self.here.x, self.here.mounted, went = [], [], 1010., True, []
+        self.before = lambda one: went.append(vars(self.task).pop("_backfill_relocate", False))
+        self.go()
+        self.assertEqual(([], [False, True, False]), (self.looks, went))
+
+    def test_too_far_to_come_back_in_time(self):
+        """离传送点五百多米的（102306），一分钟里怎么都飞不回来、看不完：不白飞，写没看清。贴着边的照旧去。"""
+        self.ways.return_value, scale = (), chest_hands.METERS_PER_PIXEL["xysg"]
+        for metres, looks in ((529., ["离开宝箱怪"]), (460., ["离开宝箱怪", "飞回去看一眼宝箱怪"])):
+            with self.subTest(metres=metres):
+                chest_book.FILE.unlink(missing_ok=True)
+                self.flown, self.looks, self.here.x, self.here.mounted, self.task._run_summary = [], [], 1010., True, RunSummary()
+                self.task.log_info.reset_mock()
+                door = NS(name="远站", x=self.posts.return_value[0][0] - metres / scale, y=1000., region="xysg", category="transfer", sub="transfer")
+                with patch.object(chest_hands, "_transfer_data", lambda *a, door=door: (NS(points=[door]),) * 2):
+                    self.assertEqual("", self.go())
+                self.assertEqual((looks, 3), ([label for label, *_ in self.looks], len(self.visited())))
+                self.assertEqual((metres < 500., None), (any("是只普通的" in line for line in self.said()), self.task._chest_mimic))
+                self.assertEqual(metres > 500., "捡宝箱：没看清它是不是特殊的，离它还有 529 米，一分钟里飞不回来，不去了" in self.said())
+                self.assertEqual("没看清是不是特殊的" if metres > 500. else "", chest_book.known("xysg")[0].why)
+
+    def test_past_four_in_the_morning_nothing_can_be_told(self):
+        """看着看着、飞回来的路上过了凌晨 4 点：今天的宝箱账是空的，图标亮了也对不上它，不能说它是普通的。记在前一天那一行里。"""
+        for ways, start in (((90.,), 50.), ((), 30.)):
+            with self.subTest(ways=ways):
+                self.t, self.start, self.arrived, self.icon = 0., at("2026-12-25 03:59") + timedelta(seconds=start), None, 10.5
+                self.clock = self.start
+                self.marks.data["marks"].clear()
+                chest_book.FILE.unlink(missing_ok=True)
+                self.flown, self.looks, self.here.x, self.here.mounted, self.ways.return_value, self.results = [], [], 1010., True, ways, {1: [MIMIC, NONE]}
+                self.fly_off_says = lambda ways=ways: (ways or self.pass_time(20.), (True, "已到达"))[1]
+                self.task._run_summary = RunSummary()
+                self.task.log_info.reset_mock()
+                self.assertEqual("", self.go())
+                self.assertFalse([line for line in self.said() if "是只普通的" in line])
+                self.assertTrue(any("过了凌晨 4 点" in line and "没看清它是不是特殊的" in line for line in self.said()))
+                self.assertEqual((MIMIC, "没看清是不是特殊的"), (lambda one: (one.state, one.why))(chest_book.known("xysg", at("2026-12-25 03:59"))[0]))
+                self.assertEqual((1, MIMIC, "没看清是不是特殊的"), self.rows()[0])
+
+    def test_what_was_unclear_is_cleared_once_it_is_known(self):
+        """那一眼没看成，去下一处的路上才认准是特殊的：账上、总结里「没看清是不是特殊的」那半句去掉，仍旧是宝箱怪。早先一趟开出来的也改，总结里不多添一行。"""
+        def shows(one):
+            if one.id == 2:
+                self.icon, self.arrived = 0., self.arrived or self.t
+                self.pass_time(.1)
+        self.before = shows
+        for earlier in (False, True):
+            with self.subTest(earlier=earlier):
+                chest_book.FILE.unlink(missing_ok=True)
+                self.marks.data["marks"].clear()
+                self.flown, self.looks, self.icon, self.bitten, self.here.x, self.here.mounted, self.arrived, self.task._run_summary = [], [], None, lambda: True, 1010., True, None, RunSummary()
+                self.task.log_info.reset_mock()
+                if earlier:
+                    chest_book.note("xysg", 1, MIMIC, self.clock, "没看清是不是特殊的")
+                self.go()
+                self.assertEqual(1, len(self.told()))
+                self.assertEqual((MIMIC, ""), (lambda one: (one.state, one.why))(chest_book.known("xysg")[0]))
+                self.assertEqual([(1, MIMIC, "")] * (not earlier) + [(2, NONE, ""), (3, NONE, "")], self.rows())
+
+    def test_coming_back_takes_a_minute_at_most(self):
+        """飞回来加上看，一共最多一分钟：飞太久的当场断开，算没看清。他按了暂停的那一阵不算。没传送成的不飞回来。"""
+        self.ways.return_value, legs = (), []
+
+        def flying(seconds, pause=False):
+            def says():
+                legs.append(self.t)
+                if len(self.looks) % 2:
+                    return True, "已到达"
+                try:
+                    for n in range(seconds):
+                        if pause and n == 3:
+                            self.t += 500.
+                            self.task._pauses = vars(self.task).get("_pauses", 0) + 1
+                        self.t += 1.
+                        self.nav.observe(self.here, True, 0)
+                except RuntimeError as error:
+                    self.task._backfill_relocate = True
+                    return False, str(error)
+                return True, "已到达"
+            return says
+        for seconds, pause, sees in ((40, False, True), (90, False, False), (40, True, True)):
+            with self.subTest(seconds=seconds, pause=pause):
+                chest_book.FILE.unlink(missing_ok=True)
+                self.task.log_info.reset_mock()
+                self.flown, self.looks, self.here.x, self.here.mounted, self.arrived, self.fly_off_says, base = [], [], 1010., True, None, flying(seconds, pause), self.nav.observe
+                legs.clear()
+                self.go()
+                self.assertEqual(sees, "捡宝箱：它头上没有特殊奇波的图标，是只普通的，不打也不抓" in self.said())
+                self.assertEqual(not sees, any("没看清它是不是特殊的" in line and "飞回" in line for line in self.said()))
+                self.assertIs(base, self.nav.observe, "只管这几程")
+                self.assertEqual([1, 2, 3], self.visited())
+                if not sees:
+                    self.assertLess(self.t - legs[1], 60.)
+        chest_book.FILE.unlink(missing_ok=True)
+        self.flown, self.looks, self.here.x, self.here.mounted, self.fly_off_says = [], [], 1010., True, lambda: (False, "没传送成")
+        self.go()
+        self.assertEqual((["离开宝箱怪"], [1, 2, 3]), ([label for label, *_ in self.looks], self.visited()))
+
+    def test_inside_a_cave_it_cannot_be_seen(self):
+        """从旁边进去的：外头看得见它的，照样传送走再飞回来看。看不见的写明在里面、看不了，不白飞一趟；日志、总结、地图上都看得到。"""
+        self.spots[0] = replace(self.spots[0], side=SIDED.side)
+        real = self.visit
+
+        def fly(region, point, label, direct):
+            if "宝箱怪" in label:
+                return self.fly_off(point, label, direct)
+            self.here.x, self.here.y, self.here.mounted = point.x, point.y, True
+            self.flown.append((point.x, vars(self.task).pop("_backfill_relocate", False)))
+            return True, "已到达"
+        for posts, looks in ((self.posts.return_value, ["离开宝箱怪", "飞回去看一眼宝箱怪"]), ([], [])):
+            chest_book.FILE.unlink(missing_ok=True)
+            self.posts.return_value, self.flown, self.looks, self.here.x, self.task._run_summary = posts, [], [], 1010., RunSummary()
+            with patch.object(chest_hands, "visit", real), patch.object(chest_hands, "visit_side", side_effect=lambda *a: setattr(self.here, "mounted", False) or MIMIC):
+                chest_hands.trip(self.task, ["xysg"], self.nav, lambda: self.here, fly)
+            self.assertEqual(looks, [label for label, *_ in self.looks])
+        self.assertTrue(self.flown[1][1], "下一处照旧先传送走")
+        self.assertTrue(any("在里面，看不了" in line for line in self.said()))
+        self.assertIn("在里面，看不了", self.rows()[0][2])
+        self.assertIn("在里面，看不了", chest_book.known("xysg")[0].why)
+
+    def test_the_one_that_is_always_a_mimic(self):
+        """每天必是宝箱怪、又没路可退的那一处（3001101）：选了「特殊的就抓」才去，去了就照传送走再飞回来那样看。"""
+        self.ways.return_value = ()
+        for catch, went in ((False, [1, 2]), (True, [1, 2, 3])):
+            chest_book.FILE.unlink(missing_ok=True)
+            self.spots, self.results = [spot(1), spot(2, 1200.), spot(3, 1400., kind=MIMIC_ONLY, flee=False)], {3: [MIMIC]}
+            self.flown, self.looks, self.here.x, self.here.mounted, self.task._run_summary = [], [], 1010., True, RunSummary()
+            self.posts.return_value = [(1400. + 30. / chest_hands.METERS_PER_PIXEL["xysg"], 1000., 140.)]
+            self.choose(catch)
+            self.go()
+            self.assertEqual((went, ["离开宝箱怪", "飞回去看一眼宝箱怪"] * catch), (self.visited(), [label for label, *_ in self.looks]))
+
+    def test_the_look_can_be_turned_off(self):
+        """秒数填 0 的谁都不看：有路的骑着走，没路的传送走，和以前一样，时间也不多算。"""
+        for ways in ((90.,), ()):
+            chest_book.FILE.unlink(missing_ok=True)
+            self.ways.return_value, self.flown, self.looks, self.here.x, self.here.mounted, went = ways, [], [], 1010., True, []
+            self.before = lambda one: went.append(vars(self.task).pop("_backfill_relocate", False))
+            with patch.object(chest_hands, "LOOK_MIMIC_S", 0.):
+                self.go()
+            self.assertEqual(([], [1, 2, 3], [False, not ways, False]), (self.looks, self.visited(), went))
+
+    def test_the_time_it_takes_is_counted(self):
+        """走远看一眼多花的时间算进「大约几分钟」。关了就不算。"""
+        here = NS(located=False, region="xysg")
+        rows, said = [spot(n, 1000. + n, kind=MAYBE, flee=n % 2 > 0) for n in range(60)], []
+        self.spots = rows
+        for seconds in (0., 12.):
+            with patch.object(chest_hands, "LOOK_MIMIC_S", seconds):
+                said.append(chest_hands._order("xysg", rows, [("甲站", (900., 1000.))], chest_hands.METERS_PER_PIXEL["xysg"], here)[1])
+        self.assertAlmostEqual(60 * chest_book.tally("xysg", leave=False).look, said[1] - said[0], delta=1.)
+        self.assertGreater(said[1] - said[0], 3)
 
 
 if __name__ == "__main__":

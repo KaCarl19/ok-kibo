@@ -79,9 +79,9 @@ class ClusterTests(unittest.TestCase):
 
     def test_neighbours_of_a_blocked_colony_are_skipped(self):
         me, nav = setup()
-        self.assertEqual(self.fly(me, nav, 1000., blocked=True), (False, "补飞受阻"))
+        self.assertEqual(self.fly(me, nav, 1000., blocked=True), (False, "路上有东西挡着"))
         me._transfer.reset_mock()
-        self.assertEqual(self.fly(me, nav, 1100.), (False, "附近群落补飞受阻，跳过"))   # 约 26 米
+        self.assertEqual(self.fly(me, nav, 1100.), (False, "刚才在旁边被东西挡着，先跳过"))   # 约 26 米
         me._transfer.assert_not_called()
         self.assertEqual(self.fly(me, nav, 1400.), (True, "已到达"))                    # 约 102 米
         me._transfer.assert_called_once()
@@ -102,6 +102,43 @@ class ClusterTests(unittest.TestCase):
         me._transfer.reset_mock()
         self.assertEqual(self.fly(me, nav, 1800.), (True, "已到达"))
         self.assertFalse(me._transfer.call_args.kwargs["force"])                       # 只强制一次
+
+    def test_no_mount_no_walking_when_only_riding_will_do(self):
+        """从宝箱怪旁边走开（_ride_only）：坐骑叫不出来就当场说没成，不沿来路走八秒；早先没飞到的地方也不添。别的照旧走出去再召。"""
+        for only, mounted, walks in ((True, module.MOUNT_FAILED, 0), (True, module.MOUNT_DENIED, 0), (True, False, 0), (True, True, 1), (False, module.MOUNT_FAILED, 1)):
+            with self.subTest(only=only, mounted=mounted):
+                me, nav = setup()
+                me._ride_only = only
+                foot = NS(located=True, region="xysg", x=0., y=0., mounted=False, m_per_px=1.)
+                with patch("src.kibo.planner.flight_edge_check", return_value=lambda *_: True), patch.object(KiboRouteTask, "_exact_ready", return_value=True), \
+                        patch.object(KiboRouteTask, "_mount_up", return_value=mounted), patch.object(module.city_hands, "refused"):
+                    done = KiboRouteTask._backfill_point(me, nav, Route("离开", "xysg", [Waypoint(1000., 0.)]), lambda: foot, Mock(), True, True)
+                self.assertEqual((walks, bool(walks)), (nav.walk.call_count, done[0]))
+                if not walks:
+                    self.assertEqual("坐骑叫不出来", done[1])
+                    self.assertEqual([], me._backfill_blocked)
+
+    def test_a_doubtful_height_is_left_by_teleport(self):
+        """抓完一只停在半空、高度说不准了（_adrift）：下一程离得再近也先传送，不照那个高度起飞。"""
+        me, nav = setup()
+        me._adrift = True
+        with patch("src.kibo.planner.flight_edge_check", return_value=lambda *_: True), patch.object(KiboRouteTask, "_exact_ready", return_value=True):
+            KiboRouteTask._backfill_point(me, nav, Route("补飞", "xysg", [Waypoint(1000., 0.)]), lambda: fix(0., 0.), Mock(), True, True)
+        self.assertTrue(me._transfer.call_args.kwargs["force"])
+
+    def test_into_the_city_only_one_teleport(self):
+        """为了换单人模式刚传送进城：就从那里起飞，不再打开地图传送到同一个点。先前就是单人模式的，照原来的办。"""
+        from src.kibo import no_go
+        self.addCleanup(no_go.solo, no_go.solo())
+        for before, again in ((False, False), (True, True)):
+            with self.subTest(before=before):
+                no_go.solo(before)
+                me, nav = setup()
+                with patch("src.kibo.planner.flight_edge_check", return_value=lambda *_: True), patch.object(KiboRouteTask, "_exact_ready", return_value=True), \
+                        patch("src.kibo.no_go.in_city", return_value=True), patch.object(module.city_hands, "tidy"), \
+                        patch.object(module.city_hands, "solo", side_effect=lambda *_: no_go.solo(True) and ""):
+                    KiboRouteTask._backfill_point(me, nav, Route("去捡蛋", "xysg", [Waypoint(1000., 0.)]), lambda: fix(0., 0.), Mock(), True)
+                self.assertEqual(again, me._transfer.called)
 
     def test_camera_looks_down_before_flying_by_real_terrain(self):
         """实飞 20261222：补飞传送时没下坐骑，镜头还是游戏摆的，之后又按别的飞法抬高了十五度，升降推算全偏。"""
@@ -172,7 +209,7 @@ class ClusterTests(unittest.TestCase):
 
     def test_normal_run_backfill_never_skips_neighbours(self):
         me, nav = setup()
-        self.assertEqual(self.fly(me, nav, 1000., terrain=False, blocked=True), (False, "补飞受阻"))
+        self.assertEqual(self.fly(me, nav, 1000., terrain=False, blocked=True), (False, "路上有东西挡着"))
         self.assertEqual(self.fly(me, nav, 1100., terrain=False), (True, "已到达"))
 
 
@@ -271,7 +308,7 @@ class RelocateAfterBlockTests(unittest.TestCase):
     def test_next_leg_teleports_after_a_block(self):
         me, nav = setup()
         fly = ClusterTests().fly
-        self.assertEqual(fly(me, nav, 1000., blocked=True), (False, "补飞受阻"))
+        self.assertEqual(fly(me, nav, 1000., blocked=True), (False, "路上有东西挡着"))
         me._transfer.reset_mock()
         self.assertEqual(fly(me, nav, 1400.), (True, "已到达"))
         self.assertIs(me._transfer.call_args.kwargs.get("force"), True)

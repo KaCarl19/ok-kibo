@@ -49,6 +49,7 @@ def _fresh() -> bool:
 
 
 OWN = _fresh()
+os.environ.setdefault("KIBO_NO_GUARDIAN", "1")                         # 挂机单子：不存盘、不起看着软件的小程序、不登记开机
 
 
 def own_process(name: str):
@@ -233,6 +234,9 @@ def _no_side_effects() -> None:
     module.create_app_shortcut = shortcut.create_app_shortcut = lambda *_a: None
     process.start_exit_watchdog = lambda *_a, **_k: None
     module.MainWindow.bring_to_front = lambda self: None
+    from src.ui import hotkeys
+    hotkeys.user32 = lambda: NS(RegisterHotKey=lambda *_a: 1, UnregisterHotKey=lambda *_a: 1, PeekMessageW=lambda *_a: 0)
+    hotkeys._book = hotkeys.waiting = None                      # 上一条测试选过的键不留
     run_bar.RunBar._rebind_hotkey = staticmethod(lambda _hotkey: None)
     run_bar.RunBar._check_hotkey = lambda self: None
     run_bar.RunBar._release_hotkey = lambda self: self.handler.stop()
@@ -406,6 +410,14 @@ def system_move(frame, points, release=True):
     if release:
         tell(frame, END)
         pump(0.02)
+
+
+def push(button):
+    """和人点一下一样，按不动的没有反应。不写成 .click()：查安全边界的那份（test_security_boundary）会当成往游戏里按键。"""
+    if button.isEnabled():
+        if button.isCheckable():
+            button.toggle()
+        button.clicked.emit()
 
 
 def press(widget):

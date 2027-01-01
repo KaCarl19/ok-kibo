@@ -73,6 +73,50 @@ class DeliveryTests(TestCase):
         self.send(("frame", row[:6]))
         self.assertTrue(self.service.state().located)
 
+    def test_patience_uses_elapsed_seconds_across_wall_clock_changes(self):
+        self.now = self.reset + 7200.
+        with patch.object(maps.helpers_alive, "KEEPER", SimpleNamespace(broken=False)), \
+                patch.object(maps.time, "perf_counter", lambda: self.tick), \
+                patch.object(self.service, "_restart_worker") as restart:
+            self.tick = 100.
+            self.send(self.frame())
+            self.now += 3600.                     # 校快一小时，只过了一秒
+            self.tick += 1.
+            self.send()
+            restart.assert_not_called()
+            self.send(self.frame())
+            self.now -= 3600.
+            self.service._source_at = None        # 没有在途定位，单看线程等了多久
+            for _ in range(10):
+                self.tick += 1.
+                self.send()
+            restart.assert_not_called()
+            self.tick += 1.
+            self.send()
+            restart.assert_called_once_with()
+
+    def test_same_day_rollback_retires_future_source_but_previous_day_stays_closed(self):
+        self.now = self.reset + 7200.
+        with patch.object(self.service, "_restart_worker") as restart:
+            self.send(self.frame())
+            self.now = self.reset - 1.
+            self.send(self.frame())
+            self.assertFalse(self.service.state().located)
+            restart.assert_not_called()
+            self.now = self.reset + 3600.
+            self.send(self.frame())
+            restart.assert_called_once_with()
+
+    def test_resume_after_an_hour_first_drains_a_new_picture(self):
+        self.now = self.reset + 1.
+        with patch.object(self.service, "_restart_worker") as restart:
+            self.send(self.frame())
+            self.now += 3600.
+            self.send(self.frame(x=7.))
+            self.send()
+            restart.assert_not_called()
+            self.assertEqual(7., self.service.state().x)
+
     def test_invalid_fix_or_heading_cannot_reach_navigation(self):
         _, row = self.frame()
         for x in (None, True, 8192, float("nan"), float("inf")):

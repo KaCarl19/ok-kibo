@@ -145,19 +145,21 @@ class Screen:
             cv2.ellipse(self.img, *box, 0, -90 - 360 * share, -90, (253, 183, 27), 3, cv2.LINE_AA, 4)
         return self
 
-    def skills(self, e=0., e_text="7", icon="圈", r=1., q=1., q_left=0., dodge=3):
-        """e、q_left 是冷却还剩几成，r、q 是能量几成。"""
-        for x, y, size in ((1450.5, 991.5, 34), (1550.2, 991.7, 34), (1643.8, 986, 39), (1742, 987, 39), (1839.2, 985.8, 39)):
+    def skills(self, e=0., e_text="7", icon="圈", r=1., q=1., q_left=0., dodge=3, bare=False):
+        """e、q_left 是冷却还剩几成，r、q 是能量几成。bare 是没带奇波又正打着：没有 Q 那一格，左边两个往右挪一格。"""
+        s = 99.7 * bare
+        for x, y, size in ((1450.5 + s, 991.5, 34), (1550.2 + s, 991.7, 34), *(() if bare else ((1643.8, 986, 39),)), (1742, 987, 39), (1839.2, 985.8, 39)):
             self.disc(x, y, size, (36, 34, 32), .62).disc(x, y, size, (90, 90, 90), .6, 1)
         for k in range(3):
             colour, alpha = ((168, 224, 128), 1.) if k < dodge else ((255, 255, 255), .15)
-            self.glass(1512, 954, 1590, 1032, lambda p, a, b, k=k: cv2.ellipse(
-                p, (round((1550.2 - a) * 16), round((991.7 - b) * 16)), (488, 488), 0, -86 + 120 * k, 26 + 120 * k, colour, 3, cv2.LINE_AA, 4), alpha)
-        cv2.line(self.img, (1436, 1002), (1464, 980), (175, 175, 175), 5, cv2.LINE_AA)
-        cv2.line(self.img, (1540, 978), (1562, 1006), (225, 225, 225), 6, cv2.LINE_AA)
-        for x, y, size, share in ((1643.8, 986, 36.6, q), (1839.2, 985.8, 34.5, r)):
+            self.glass(round(1512 + s), 954, round(1590 + s), 1032, lambda p, a, b, k=k: cv2.ellipse(
+                p, (round((1550.2 + s - a) * 16), round((991.7 - b) * 16)), (488, 488), 0, -86 + 120 * k, 26 + 120 * k, colour, 3, cv2.LINE_AA, 4), alpha)
+        cv2.line(self.img, (round(1436 + s), 1002), (round(1464 + s), 980), (175, 175, 175), 5, cv2.LINE_AA)
+        cv2.line(self.img, (round(1540 + s), 978), (round(1562 + s), 1006), (225, 225, 225), 6, cv2.LINE_AA)
+        for x, y, size, share in ((1643.8, 986, 36.6, q), (1839.2, 985.8, 34.5, r))[bare:]:
             cv2.line(self.img, (round(x) - 14, round(y) + 12), (round(x) + 16, round(y) - 10), (235, 245, 255), 7, cv2.LINE_AA)
             self.ring(x, y, size, share)
+        self.label("Shift", 1550.7 + s, 31).label("E", 1741.8, 8)
         self.icon(1742, 987, icon)
         if e:
             self.cooling(1742, 987, e, e_text)
@@ -165,9 +167,17 @@ class Screen:
             self.cooling(1643.8, 986, q_left, "15")
         return self
 
-    def mounted(self):
-        for x, size in ((1650, 34), (1737, 34), (1839, 39)):
-            self.disc(x, 988, size, (36, 34, 32), .62).word("^", x, 988, 1.)
+    def label(self, text, x, wide):
+        """按钮下面写着按哪个键：深色的小条上几个白字，wide 是字有多宽。"""
+        self.bar(x - wide / 2 - 9, x + wide / 2 + 9, 1030, 1053, (40, 38, 36), .8)
+        size = wide / cv2.getTextSize(text, 0, 1., 2)[0][0]
+        return self.word(text, x, 1041, size, edge=None)
+
+    def mounted(self, two=False):
+        """两种排法：带第三格的（Space、Shift、E），和只有两格、往右靠的（two，蝴蝶）。"""
+        keys = ((1747, "Space", 40), (1833, "Shift", 31)) if two else ((1650, "Space", 40), (1735, "Shift", 31), (1839, "E", 8))
+        for x, key, wide in keys:
+            self.disc(x, 990, 37, (36, 34, 32), .62).word("^", x, 990, 1.).label(key, x, wide)
         return self
 
     def badge(self, x, y, r, element):
@@ -486,6 +496,73 @@ class Battle(Case):
         for battle in (False, True):
             self.sees(hud.look(Screen(back=(250, 246, 240)).menu(battle).team().skills().img)["in_battle"], battle)
 
+    def test_no_kibo_moves_the_first_two_keys(self):
+        """没带奇波的，一打起来 Q 那一格就没了，左边两个往右挪一格（12-31 璐璐卡实机，一打就认不出战斗界面）。"""
+        for seed, light in ((0, 90), (1, 40), (2, 120)):
+            for size in SIZES:
+                for dodge in (0, 1, 3):
+                    with self.subTest(seed=seed, size=size, dodge=dodge):
+                        img = Screen(seed, light).menu().team().skills(bare=True, dodge=dodge).at(size)
+                        got = hud.look(img)
+                        self.assertTrue(hud.fighting_ui(img))
+                        self.sees(got["kibo"], False)
+                        self.sees(got["dodge"], dodge)
+                        self.blind(got["kibo_left"])
+        self.assertFalse(hud.fighting_ui(Screen(1, 90).menu().team().mounted().img))
+
+    def test_riding_past_something_dark_is_not_a_fight(self):
+        """骑着的时候 Space、Shift 那两格正好压在挪过一格的闪避、星鸣技上，左边再有一团黑（树、暗处的地面），
+        就和没带奇波的一样，只有底下写的键不同（12-09、12-22 真图）。只有两格的，黑的要多一团。"""
+        for seed, light in ((0, 90), (1, 40), (2, 120)):
+            for size in (*SIZES, 640):
+                for two in (False, True):
+                    with self.subTest(seed=seed, size=size, two=two):
+                        img = Screen(seed, light).menu().team()
+                        for x in (1550, 1650)[:1 + two]:
+                            img.disc(x, 991, 33, (10, 12, 10), .7)
+                        img = img.mounted(two).at(size)
+                        self.assertFalse(hud.fighting_ui(img))
+                        self.blind(hud.look(img)["kibo"])
+
+    def test_the_missing_key_says_the_fight_goes_on(self):
+        """同一位的技能栏五格、少一格都见过，才拿它说在不在打；一眼认错不算；一直五格的（带着奇波）说不准。"""
+        full, bare = (Screen(0, 90).menu().team().skills(bare=one).img for one in (False, True))
+        for frames, want in (((full, bare, bare), None), ((full, bare, bare, bare), True), ((full, bare, bare, bare, full), False), ((bare,) * 4, None), ((full,) * 4, None)):
+            reader = hud.BattleHud()
+            for k, frame in enumerate(frames):
+                reader.read(frame, .11 * k)
+            with self.subTest(frames=[frame is bare for frame in frames]):
+                self.assertIs(want, reader.engaged)
+
+    def test_a_key_not_seen_for_long_says_nothing(self):
+        """倒下以后技能栏正好让亮光盖住、怎么都认不出来：以前看到的「在打」过三秒就不作数，不能一直当成还有一只。"""
+        full, bare = (Screen(0, 90).menu().team().skills(bare=one).img for one in (False, True))
+        reader, lost = hud.BattleHud(), Screen(0, 90).menu().team().img
+        for k, frame in enumerate((full, bare, bare, bare)):
+            reader.read(frame, .1 * k)
+        for t, want in ((2., True), (3.2, True), (3.5, None)):
+            reader.read(lost, t)
+            self.assertIs(want, reader.engaged, t)
+
+    def test_when_the_last_bite_was(self):
+        """咬一口是一眼掉一截，记的是掉的那一刻：hurt 要过三秒才消。烧着、中毒一点一点掉的不算让谁咬了，读错一眼的也不算。"""
+        items = lambda hp: {name: hud.Seen(value, .9) for name, value in zip(("hp1", "hp2", "hp3"), (hp, 100., 100.))}
+        for says, hps, want in (("一口", [100.] * 5 + [95.4] * 20, .5), ("烧着", [100. - .4 * k for k in range(25)], -math.inf), ("读错一眼", [100.] * 5 + [90.] + [100.] * 19, -math.inf)):
+            reader = hud.BattleHud()
+            for k, hp in enumerate(hps):
+                reader._hurt(hud.Hud(.1 * k, items(hp), (), None, None))
+            with self.subTest(says):
+                self.assertAlmostEqual(want, reader.bitten_at)
+
+    def test_the_star_far_below_the_bar_of_a_tall_one(self):
+        """20261231_022308 第 82.5 秒：叶冠驼的血条在画面最上边，星在四百四十个像素下面，正对着它：是锁着它。矮的照旧不认，歪出去的、隔得比它的个子还远的也不认。"""
+        reader, bar = hud.BattleHud(), hud.Enemy("小怪", hud.Seen(28.5, .9), box=(812, 58, 1040, 68))
+        for tallest, star, own in ((4.01, (829, 508), True), (0., (829, 508), False), (4.01, (700, 508), False), (2., (829, 860), False)):
+            reader.tallest = tallest
+            got = reader._claim(hud.Hud(0., {}, (bar,), None, star))
+            with self.subTest(tallest=tallest, star=star):
+                self.assertEqual((own, star if own else None, None if own else star), (got.foes[0].locked, got.foes[0].star, got.star))
+
     def test_small_fights_keep_the_icons(self):
         """右上角图标只有打首领时才收起来，打小怪、精英时都在：看到敌人血条或预警就是在打。"""
         self.sees(hud.look(world(2).enemy(820, 420, hp=70).img)["in_battle"], True)
@@ -554,6 +631,38 @@ class Team(Case):
         self.sees(got["hp2"], 0)
         self.sees(got["hp1"], 100, 2.)
         self.blind(hud.look(Screen(9).menu(True).team(1, hp=(100, 0, 100)).skills().img)["hp2"])
+
+    def test_the_level_up_banner_is_not_lost_blood(self):
+        """升级的时候，那一位的血条右半截让一块天蓝色的「LV.60」横幅盖住，一秒半：那几眼她的血不作数，别人的、谁在场照读。20261231_091637 读成 100 → 47 → 40，当成自己还在掉血。
+        五趟记录一万两千张小图里，这样的 13 张全认出来，别的一张没认错。"""
+        for small in (False, True):
+            for who in (1, 2, 3):
+                for left in (1700, 1722, 1745):             # 滑出来、停住、收回去
+                    scene = Screen().menu().team(active=1)
+                    y = 85 * (who - 1)
+                    scene.bar(left, 1826, 253 + y, 278 + y, (216, 176, 44))
+                    scene.word("LV.60", 1775, 266 + y, .7, edge=None)
+                    frame = cv2.resize(scene.img, (640, 360), interpolation=cv2.INTER_AREA) if small else scene.img
+                    seen = hud.look(frame, 0.)
+                    with self.subTest(small=small, who=who, left=left):
+                        self.assertEqual([None if k == who else 100. for k in (1, 2, 3)], [seen.value(f"hp{k}") for k in (1, 2, 3)])
+                        self.assertEqual(1, seen.value("active"))
+        eyes = hud.BattleHud()
+        for k in range(30):
+            scene = Screen().menu().team(active=1)
+            if 5 <= k < 17:
+                scene.bar(1722, 1826, 253 + 170, 278 + 170, (216, 176, 44))
+            eyes.read(scene.img, .12 * k)
+            self.assertFalse(eyes.hurt)
+        self.assertEqual(-math.inf, eyes.bitten_at)
+
+    def test_real_loss_against_a_blue_sky_is_still_read(self):
+        """天是蓝的、血真掉了的，照读。"""
+        for sky in ((235, 175, 120), (250, 200, 90), (200, 150, 60)):
+            scene = Screen()
+            scene.img[:] = sky
+            seen = hud.look(scene.menu().team(active=1, hp=(40, 100, 100)).img, 0.)
+            self.assertAlmostEqual(40., seen.value("hp1"), delta=3., msg=str(sky))
 
     def test_a_dark_red_picture_is_not_a_dead_team(self):
         """过场的暗红画面和倒下的人头像上那块黑牌很像。三个人都读成 0，控制器会以为全倒了，再也不动。"""
@@ -978,7 +1087,7 @@ class Specials(Case):
                     self.assertIsNone(hud.special(screen.at(size), foe))
                     img = screen.special(x + .155 * wide, y - .475 * wide, .685 * wide).at(size)
                     foe, = hud.look(img).foes
-                    sure, at = hud.special(img, foe)
+                    sure, at, *_ = hud.special(img, foe)
                     self.assertGreater(sure, .42)
                     self.assertLess(math.dist(at, (x + wide / 2, y - .38 * wide)), .08 * wide)
 
@@ -1010,11 +1119,49 @@ class Specials(Case):
             with self.subTest(x=x, y=y, size=size):
                 self.assertIs(said, hud.special(img, hud.Tag(float(x), float(y), size, .9)))
 
+    def test_a_plate_sliding_off_the_edge_never_breaks_it(self):
+        """名牌一点一点滑出画面上边、左边、右边：每一格都答得出，切掉了的说看不到。以前切得剩两三格的那一下会出错，整眼都白看。"""
+        img = world(36, True).img
+        for size in (.6, 1., 1.7):
+            for step in range(0, 130):
+                for x, y in ((900., 20. + step), (20. + step, 400.), (1900. - step, 600.)):
+                    self.assertIn(hud.special(img, hud.Tag(x, y, size, .9)), (None, False), (x, y, size))
+
     def test_letters_and_colours_must_both_be_there(self):
         for glow, word in ((False, True), (True, False)):
             img = world(31, True).enemy(820, 420, wide=120).special(838.6, 363, 82.2, glow=glow, word=word).img
             self.assertIsNone(hud.special(img, hud.look(img).foes[0]), (glow, word))
         self.assertIsNone(hud.special(world(31, True).enemy(820, 420, wide=120).word("SPECIAL", 880, 374, .6).img, hud.Enemy("小怪", box=(820, 420, 940, 424))))
+
+    def test_the_red_elite_line_is_not_it(self):
+        """从真画面上裁下来的十二小块（没有号码）。前六块是真的，除了第三块都是最不像的：让特效冲淡的、让界面和伞面盖住半截的，一块都不许漏。
+        后六块是精英怪叠在一起，别人那行红色的 ELITE 正好落在该写 SPECIAL 的地方：以前都认成了，玩家白等十八分钟（2026-12-30）。它们要说「没有」，不能说看不清，不然围着一堆精英怪永远不敢挥。"""
+        sheet = cv2.imdecode(np.fromfile(Path(__file__).parent / "images/special_lines.jpg", np.uint8), cv2.IMREAD_COLOR)
+        kinds = (("小怪", 72, 85, 96), ("小怪", 60, 85, 119), ("小怪", 66, 85, 109), ("名牌", 98, 45, 1.), ("名牌", 100, 45, .9), ("名牌", 98, 45, 1.),
+                 ("精英", 9, 81, 127), ("小怪", 49, 99, 141), ("小怪", 79, 76, 82), ("小怪", 79, 77, 82), ("小怪", 77, 79, 87), ("小怪", 73, 80, 94))
+        for n, (kind, x, y, wide) in enumerate(kinds):
+            img = np.zeros((1080, 1920, 3), np.uint8)
+            img[400:510, 800:1040] = sheet[n // 4 * 110:n // 4 * 110 + 110, n % 4 * 240:n % 4 * 240 + 240]
+            one = hud.Tag(800. + x, 400. + y, wide, .9) if kind == "名牌" else hud.Enemy(kind, box=(800 + x, 400 + y, 800 + x + wide, 404 + y))
+            for size in (1920, 2560):
+                got = hud.special(img if size == 1920 else cv2.resize(img, (2560, 1440), interpolation=cv2.INTER_CUBIC), one)
+                with self.subTest(n=n, size=size):
+                    if n >= 6:
+                        self.assertIsNone(got)
+                        continue
+                    self.assertTrue(got)
+                    self.assertTrue(got.red >= 25 and got.blue >= 40 and got.elite < got.score + .05, got)
+                    self.assertEqual(n == 2, got.clear, "另外五块算是看到了，可不算看清楚：叫不叫他来要看有没有清楚的一眼")
+
+    def test_a_glow_over_a_real_one_is_not_nothing(self):
+        """真的那行字上盖了一层暖光、右头被压得偏红（审查 2026-12-30）：字还有六成像，ELITE 从没到过五成，不能照颜色说「没有」。字让光压得只剩四成多的，说看不到，不许说没有。"""
+        sheet = cv2.imdecode(np.fromfile(Path(__file__).parent / "images/special_lines.jpg", np.uint8), cv2.IMREAD_COLOR)
+        for n, (x, y, wide), glow, much, want in ((2, (66, 85, 109), (0, 90, 255), .3, True), (2, (66, 85, 109), (40, 60, 230), .4, True), (0, (72, 85, 96), (0, 90, 255), .3, False)):
+            img = np.zeros((1080, 1920, 3), np.uint8)
+            img[400:510, 800:1040] = (sheet[:110, n * 240:n * 240 + 240] * (1 - much) + np.array(glow) * much).astype(np.uint8)
+            got = hud.special(img, hud.Enemy("小怪", box=(800 + x, 400 + y, 800 + x + wide, 404 + y)))
+            with self.subTest(n=n, glow=glow):
+                self.assertTrue(got if want else got is False, got)
 
     def test_the_one_beside_it_is_not_one(self):
         """旁边那只的字，不能算到这只头上：两只挨着，差着大半条血条。"""

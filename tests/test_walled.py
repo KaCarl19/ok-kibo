@@ -128,12 +128,12 @@ class Planning(unittest.TestCase):
         self.assertEqual("怯影之翼", teleport.lookout("xysg", [EDGE])[0].name)
 
     def test_routes_do_not_count_on_seeing_through_the_wall(self):
-        spots = line_route._Spots(NS(region="xysg", scale=S, ground=None), [Stand("1", "洞里", *EDGE), Stand("2", "洞外", *OPEN)], swept.RULE)
+        spots = line_route._Spots(NS(region="xysg", scale=S, ground=None), [Stand("1", "洞里", *EDGE), Stand("2", "洞外", *OPEN)], swept.rule_now())
         self.assertEqual([False, True], (np.zeros(2) <= spots.reach(None, np.arange(2))).tolist())
         size = 263
         sky = NS(region="xysg", scale=S, size=size, high=[np.full((size, size), 130.)] * route_design.WAYS)
         sight = route_design.Sight(sky, [route_design.Spot("1", *EDGE, 101., "洞里"), route_design.Spot("2", *OPEN, 101., "洞外")],
-                                   swept.RULE, 0., np.ones(size * size, bool))
+                                   swept.rule_now(), 0., np.ones(size * size, bool))
         self.assertEqual([True, False], [len(cells) == 0 for cells in sight.cells])
 
 
@@ -255,6 +255,14 @@ class Turning(unittest.TestCase):
         self.assertLess(self.done.index(("按", "w")), turns[0])
         self.assertGreater(self.done.index(("记账", 1.5)), turns[-1])                 # 转完一圈才算看过
         self.assertLessEqual(sum(s for what, s in self.done if what in ("等", "记账")) + .3 * len(turns) - 3.1, 15.)
+
+    def test_the_marker_counts_while_he_stands_and_looks(self):
+        """站着转一圈就是冲着那里去看的：画面上的标记对得上三眼就算，转完就不算了。"""
+        screen, keen = NS(keen=0), []
+        with patch.dict("sys.modules", apmap_app=NS(kibo_screen=screen)):
+            self.go(visit=lambda sample: keen.append(screen.keen))
+        self.assertEqual({1}, set(keen))
+        self.assertEqual(0, screen.keen)
 
     def test_the_locator_is_told_where_the_camera_looks(self):
         """人站着只转镜头，小地图的箭头不动：不告诉它，画面上的浮标和小地图上的方向就对不上，全扔了。"""

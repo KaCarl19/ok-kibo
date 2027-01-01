@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 import numpy as np
 
-from src.kibo import swept
+from src.kibo import scan_range, swept
 from src.kibo.swept import MAYBE, MISSED, SURE, Cells, Rule, Spots, Tracker
 from tests.test_swept import DAY, land, px
 
@@ -166,6 +166,15 @@ class DataTests(LayerCase):
         self.assertEqual({RUN}, set(self.layer.book.runs))
         self.assertEqual(SURE, int(self.layer.book.seen[0]))
         self.assertGreater(archive.stat().st_size, 200)
+
+    def test_the_scan_range_is_changed_while_the_map_is_open(self):
+        self.write(RUN, ticks(self.data, [(0, 0)] * 6))
+        self.ready()
+        with scan_range.pretend(300):
+            self.layer.refresh()
+            self.until(lambda: self.layer.book is not None and self.layer.book.rule.ball == 300.)
+            self.layer.refresh()
+            self.assertIsNone(self.layer._busy, "读过一次就不再读")
 
     def test_new_ground_arrives_while_the_map_is_open(self):
         """登记点中途换了一套：地图上那份丢掉，照新的重读，不能一直报错、一直停在旧的上。"""
@@ -547,7 +556,7 @@ class WordsTests(LayerCase):
         self.layer.refresh()
         panel = self.panel()
         self.assertIn("高度差", panel.note.toolTip())
-        with patch.object(swept, "RULE", Rule(ball=math.inf, flat=70., tall=100.)):
+        with patch.object(swept, "rule_now", return_value=Rule(ball=math.inf, flat=70., tall=100.)):
             self.assertIn("按离角色 70 米以内算", self.ui.rule_words())
             panel.refresh()
             self.assertIn("水平距离不超过 70 米、高度差不超过 100 米", panel.note.toolTip())

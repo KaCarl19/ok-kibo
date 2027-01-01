@@ -452,24 +452,22 @@ class AskTests(Start):
     """首页点开始时已经问过一遍；旧界面的任务页不经过那里，靠这里兜底。"""
 
     def test_a_route_the_software_plans(self):
-        task = Task(**{SOURCE: AUTO_PLAN})
+        """整趟飞完过一回以后（2026-12-30），开跑前不再先问。"""
         with patch("src.kibo.sweep_store.SweepStore"):
-            on, _ = self.go(task)
-            self.assertEqual((False, td.STOPS["s.route"], []), (on, self.why(task), task.pressed))
-            self.assertIsNone(self.go(Task(**{SOURCE: AUTO_PLAN}))[1].info.get("游戏准备"), "再点一次就照现在的跑")
             self.assertTrue(self.go(Task(**{SOURCE: AUTO_PLAN}))[0])
 
     def test_answered_on_the_front_page(self):
-        (row,) = (row for row in td.compare(td.soft({**DEFAULT, SOURCE: AUTO_PLAN}.get, DEFAULT.get), (td.RUN,)) if row.act == td.ASK)
+        (row,) = (row for row in td.compare(td.soft({**DEFAULT, FOLLOW_SWITCH: False}.get, DEFAULT.get, kind=flight_motion.FIXED), (td.RUN,)) if row.act == td.ASK)
+        self.notes.rode(WHO, flight_motion.FIXED)
         self.notes.add("asked", [row])
-        with patch("src.kibo.sweep_store.SweepStore"):
-            self.assertTrue(self.go(**{SOURCE: AUTO_PLAN})[0])
+        self.assertTrue(self.go(**{FOLLOW_SWITCH: False})[0])
 
     def test_nothing_is_opened_before_he_answers(self):
         seen = []
+        self.notes.rode(WHO, flight_motion.FIXED)
         self.enter = lambda *a, **k: seen.append(1)
         with patch("src.kibo.camera.enter_world", lambda *a, **k: seen.append(1)):
-            self.go(**{SOURCE: AUTO_PLAN})
+            self.go(**{FOLLOW_SWITCH: False})
         self.assertEqual([], seen)
 
     def test_a_mount_that_climbs_slowly_on_a_recording(self):
@@ -841,6 +839,44 @@ class TransferTests(unittest.TestCase):
         self.assertEqual(["m", "esc", "esc", "m"], self.keys, "收起面板、关掉地图，再重新开")
         self.assertEqual((0, False), (self.task._transfer_failures, self.task._transfer_pending))
         self.assertIn("站0", self.task.everything)
+
+    def read_in_turn(self, *texts):
+        """「站0」右下那个按钮，一眼一眼读到什么，最后一样一直是它。"""
+        read, left = self.task.ocr, list(texts)
+
+        def ocr(*part, **more):
+            if self.at == "站0" and part and part[1] > .8:
+                return [word(text)] if (text := left.pop(0) if len(left) > 1 else left[0]) else []
+            return read(*part, **more)
+        self.task.ocr = ocr
+
+    def test_a_button_whose_word_comes_late(self):
+        """面板先出来，按钮上的字头一眼还写着「追踪」：凭一眼就当没点亮，这一趟都不再用它了。"""
+        self.read_in_turn("追踪", "传送")
+        self.assertTrue(self.go())
+        self.assertEqual(["站0"], self.clicked)
+
+    def test_a_dark_one_misread_once_is_still_dark(self):
+        self.read_in_turn("追踪", "", "追踪")
+        self.assertTrue(self.go())
+        self.assertEqual(["站1"], self.clicked)
+
+    def test_a_panel_that_comes_late(self):
+        """面板第九眼才出来：等得到，中间只在原处补点一下。"""
+        looks, spots, click = [], [], self.task.click
+
+        def frame():
+            if self.at:
+                looks.append(1)
+                return self.panel if len(looks) > 8 else self.map
+            return self.map if self.open else self.game
+
+        def press(x, y, **more):
+            spots.append((x, y))
+            click(x, y, **more)
+        self.task.next_frame, self.task.click = frame, press
+        self.assertTrue(self.go())
+        self.assertEqual((["站0"], 3), (self.clicked, len(spots)))
 
     def test_three_dark_ones_are_no_station(self):
         self.lit = dict.fromkeys(self.points, "追踪")

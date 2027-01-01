@@ -81,17 +81,17 @@ class SummaryTests(unittest.TestCase):
         nav = Mock(side_effect=slow)
         s.backfill(1, {}, nav, Waypoint)
         nav.assert_called_once()
-        self.assertEqual(s.outcome, "补飞时间已到")
+        self.assertEqual(s.outcome, TIME_UP)
         self.assertIsNone(s.deadline)
-        self.assertEqual([g.result for g in s.gaps.values()], ["补飞时间已到", "未尝试", "未尝试"])
+        self.assertEqual([g.result for g in s.gaps.values()], [TIME_UP, "未尝试", "未尝试"])
         other = RunSummary()
         other.gap("fls", "乙", 1, Waypoint(1, 2), "障碍")
         other.backfill(0, {}, self.fail, Waypoint)
-        self.assertIn("关闭", other.outcome)
+        self.assertIn("补漏关着", other.outcome)
         for invalid in ("", None, "inf", "无穷"):
             s = RunSummary()
             s.backfill(invalid, {}, self.fail, Waypoint)
-            self.assertIn("时限无效", s.outcome)
+            self.assertIn("填得不对", s.outcome)
 
     def test_targets_are_visited_nearest_first_and_only_coverage_confirms_them(self):
         s = RunSummary()
@@ -168,7 +168,7 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual([(9, "没看清的特殊奇波"), (7, "没看清的特殊奇波")], calls)
         now, marks = time.time() + 1, Mock()
         marks.same.return_value = {}
-        marks.likely.side_effect = lambda region: [dict(id="甲", last=now), dict(id="乙", last=now), dict(id="旧", last=now - 3600)]
+        marks.likely.side_effect = lambda region: [dict(id=id, last=at, x=1000., y=1000.) for id, at in (("甲", now), ("乙", now), ("旧", now - 3600))]
         s.count_unsure(marks)                                               # 飞到跟前看过的、这一趟没看到过的不算
         self.assertEqual((1, ["fls"]), (s.unsure, [call.args[0] for call in marks.likely.call_args_list]), "没跑的那张图不算")
         self.assertIn("这趟没发现特殊奇波，有 1 个点没飞到，可能还有 1 只没看清", s.headline({}))
@@ -176,7 +176,7 @@ class SummaryTests(unittest.TestCase):
         quiet = RunSummary()
         quiet.maps["fls"].targets.update(b.targets)
         quiet.backfill(0, {"fls": b}, Mock(side_effect=AssertionError("没有要看的就不飞")), Waypoint, ("fls", 0, 0), None)
-        self.assertEqual("已关闭补飞", quiet.outcome)
+        self.assertEqual("补漏关着，也没有没看清的特殊奇波", quiet.outcome)
 
     def test_one_that_turned_out_to_be_the_same_is_counted_once(self):
         """路上先晃到一眼，记了一只；后来才看准真的那只，那一眼算到它头上。总结里的只数要和地图上的星对得上。"""
@@ -236,6 +236,41 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual([], went)
         self.assertIn("可能还有 2 只没看清", said)
 
+    def test_only_looking_flies_no_route(self):
+        """停在回头看那一步的接着看：一段路线都不飞，每一只都先传送过去；去过两张图也只说看了哪几只。"""
+        from src.tasks.KiboRouteTask import LOOKS_ONLY
+        first = []
+
+        def only(task):
+            task.config[LOOKS_ONLY], task._transfer_failures = True, 4
+            fly = task._backfill_point.side_effect
+            task._backfill_point.side_effect = lambda nav, route, *rest: first.append((task._backfill_relocate, task._transfer_failures, rest[2])) or fly(nav, route, *rest)
+        went, said = self.looks_flown(only)
+        self.assertEqual({900, 700}, {round(x, -2) for x in went})
+        self.assertEqual((True, 0, True), first[0], "不知道人停在哪、多高：先传送；贴着地面飞，和跑完以后回头看一样")
+        self.assertTrue(said.startswith("跑完了：新芽山谷、弗利斯城邦，回头看没看清的特殊奇波，用时 0 分钟，这趟没发现特殊奇波，可能还有 1 只没看清。"), said)
+        self.assertNotRegex(said, "段|补飞")
+
+        def paid(task):
+            only(task)
+            task._backfill_point.side_effect = lambda *_: self.task_stop(task)
+        went, said = self.looks_flown(paid)
+        self.assertTrue(said.startswith("没跑完（发现付费相关画面）：新芽山谷、弗利斯城邦，"), said)
+
+    @staticmethod
+    def task_stop(task):
+        task._run_summary.stop("发现付费相关画面")
+
+    def test_the_report_says_where_they_are(self):
+        """没看清的在哪，写传送点名和方向，不写坐标。"""
+        s, marks = RunSummary(), Mock()
+        s.maps["xysg"].segments["第 1 段"] = "未到段尾"
+        marks.same.return_value, marks.likely.side_effect = {}, lambda region: [dict(id="甲", last=time.time() + 1, x=5001., y=1915.)]
+        s.count_unsure(marks)
+        told = "\n".join(s.lines({}, {"xysg": "新芽山谷"}))
+        self.assertRegex(told, "没看清的在：新芽山谷，唤雷遗迹传送点东边 1[12]0 米")
+        self.assertNotIn("补飞", told)
+
     def test_a_run_stopped_halfway_mentions_them(self):
         went, said = self.looks_flown(early=True)
         self.assertEqual([], went)
@@ -287,7 +322,7 @@ class SummaryTests(unittest.TestCase):
                         self.assertGreaterEqual(flown * each, 1200 - looks * LOOK_S - SPARE_S)      # 剩下的照样用来补漏
                         told = list(s.maps["fls"].attempts.values())
                         self.assertEqual((flown, 34 - flown), (told.count("已到达，上界仍未确认"), told.count(KEPT)))
-                        self.assertEqual(("已完成一轮补飞", 0), (s.outcome, s.unseen))
+                        self.assertEqual(("回头补漏补完了一轮", 0), (s.outcome, s.unseen))
 
     def test_the_plan_only_gets_the_time_that_is_left_over(self):
         """排补漏的时候拿到的剩余时间，已经扣掉了留给后面图的；排的时候出错，时限也要还回去。轮到最后一张图就不用再留。"""
@@ -327,7 +362,7 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual((2, TIME_UP, 2), (len(went), s.outcome, s.unseen))
         self.assertIn("还有 2 只没看清的特殊奇波没来得及去。", list(s.lines(books, {})))
         s, (minutes, books, _, *rest), *_ = self.two_maps(legs=1)
-        s.backfill(minutes, books, lambda *_: s.stop("连续五次传送失败，结束补飞"), *rest, looks=self.LOOKS)
+        s.backfill(minutes, books, lambda *_: s.stop("连续五次传送失败"), *rest, looks=self.LOOKS)
         self.assertIn("还有 2 只没看清的特殊奇波没来得及去。", list(s.lines(books, {})))
 
         def broken(*_):
@@ -369,7 +404,7 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual([("fls", {k: b.targets[k] for k in (1, 2, 3, 4, 5)}), ("fls", {k: b.targets[k] for k in (2, 3, 5)})], asked)
         self.assertEqual([("fls", [1, 2], "漏掉的 第 1/2 程"), ("fls", [5], "漏掉的 第 2/2 程"), ("fls", [9], "漏掉的 第 1/1 程")], flown)
         self.assertEqual({1: "上界已确认", 2: "上界已确认", 3: "上界已确认", 4: "在空气墙围住的地方里", 5: "已到达，上界仍未确认"}, s.maps["fls"].attempts)
-        self.assertEqual("已完成一轮补飞", s.outcome)
+        self.assertEqual("回头补漏补完了一轮", s.outcome)
 
     def test_what_there_was_no_time_for_is_tried_again_when_there_is(self):
         """第一遍说来不及去的，飞完一看还有时间，第二遍要再排进去；顺路看到了的也不再写「时间不够」。"""
@@ -412,8 +447,8 @@ class SummaryTests(unittest.TestCase):
             clock[0] += 60
             s.check()
         s.backfill(1, {"fls": b}, nav, Waypoint, tour=lambda region, targets: ([([Waypoint(1, 1)], "甲")], {}))
-        self.assertEqual("补飞时间已到", s.outcome)
-        self.assertEqual({1: "补飞时间已到", 2: "补飞时间已到"}, s.maps["fls"].attempts)
+        self.assertEqual(TIME_UP, s.outcome)
+        self.assertEqual({1: TIME_UP, 2: TIME_UP}, s.maps["fls"].attempts)
 
     def test_what_was_seen_before_the_time_ran_out_is_not_left_undone(self):
         """三程排满了剩下的时间，第三程飞到一半到点：前两程看到的、这一程前半段看到的，都不能写「时间已到」。"""
@@ -427,8 +462,8 @@ class SummaryTests(unittest.TestCase):
             s.check()
             return True, "已到达"
         s.backfill(1, {"fls": b}, nav, Waypoint, tour=lambda region, targets: ([([Waypoint(k, k)], name) for k, name in ((10, "甲"), (20, "乙"), (35, "丙"))], {}))
-        self.assertEqual("补飞时间已到", s.outcome)
-        self.assertEqual({1: "上界已确认", 2: "上界已确认", 3: "上界已确认", 4: "补飞时间已到"}, s.maps["fls"].attempts)
+        self.assertEqual(TIME_UP, s.outcome)
+        self.assertEqual({1: "上界已确认", 2: "上界已确认", 3: "上界已确认", 4: TIME_UP}, s.maps["fls"].attempts)
 
     def test_each_place_says_what_became_of_the_leg_next_to_it(self):
         """一程没传送成，别的程飞到了：没去过的那几处不能写「已到达」；飞到了只是没看清的，也不能写成没传送成。"""
@@ -457,7 +492,7 @@ class SummaryTests(unittest.TestCase):
         nav = Mock(side_effect=slow)
         s.backfill(1, {}, nav, Waypoint, looks=[("fls", 1, 1), ("fls", 2, 2)])
         nav.assert_called_once()
-        self.assertEqual(s.outcome, "补飞时间已到")
+        self.assertEqual(s.outcome, TIME_UP)
 
     def test_log_and_file_use_same_map_scoped_numbers(self):
         s = RunSummary()
@@ -478,7 +513,7 @@ class SummaryTests(unittest.TestCase):
             s.write(path, books, {"xysg": "新芽山谷", "fls": "弗利斯城邦"}, lines.append)
             text = (path / "summary.md").read_text(encoding="utf8")
             self.assertEqual(text.splitlines(), lines)
-        for term in ["执行 2 段，跑到段尾 1 段", "第 4 段第 2 点", "补飞前 1，补飞后剩余 1",
+        for term in ["执行 2 段，跑到段尾 1 段", "第 4 段第 2 点", "回头补之前 1 个，补完还剩 1 个",
                      "上界确认 1", "含已确认 2", "（11, 22）", "实测中位数 20.0", "估算中位数 30.0",
                      "中位数 +5.0", "（MAE）8.3", "本轮无触地配对"]:
             self.assertIn(term, text)
@@ -622,6 +657,7 @@ class SummaryTests(unittest.TestCase):
             mock("src.kibo.route.avoid_field_obstacles")
             mock("src.kibo.boundary.clip_route", return_value=0)
             mock("src.kibo.susu.load")
+            mock("src.kibo.place_text.portals", return_value={})          # 点位表是假的，别让它记成一直没有地名
             mock("src.kibo.sweep_store.region_index").return_value.points = []
             mock("src.kibo.coverage.Coverage.of", side_effect=lambda region: book())       # 不看本机有没有数据包
             mock("src.kibo.swept.prepare")                    # 点位表是假的，不能记进整个进程共用的缓存
@@ -639,6 +675,18 @@ class SummaryTests(unittest.TestCase):
                 self.assertIs(broken, error)
             report = (Path(folder) / "summary.md").read_text(encoding="utf8")
         return task, report
+
+    def test_the_first_tries_abroad_are_asked_about_in_the_last_line(self):
+        """外服先试过的，跟在最后那句后面请他看，弹出来的也是这一句。没试过的一个字都不多。"""
+        ask = "繁中服先试的 1 个蛋、1 个箱子做完了，请看看做对了没有。软件都忙完以后，到「每天刷新」说一声。"
+        for tried, tail in (({"egg": True, "chest": True}, ask), ({"egg": False}, ""), ({}, "")):
+            def setup(task, tried=tried):
+                task._picks_after.side_effect = lambda *_: vars(task).update(_trial_over=dict(tried), _game_lang="zh-TW") or ""
+            task, _report = self.run_two_maps(setup=setup)
+            said = next(call for call in task.log_info.call_args_list if call.args[0].startswith("跑完了"))
+            self.assertTrue(said.kwargs["notify"])
+            self.assertEqual(bool(tail), said.args[0].endswith(ask), said.args[0])
+            self.assertEqual(bool(tail), "先试的" in said.args[0])
 
     def test_a_whole_map_is_flown_at_the_height_that_was_tried(self):
         """设了 60 米的，以前跑整图一开头就报错停下。"""
@@ -658,8 +706,8 @@ class SummaryTests(unittest.TestCase):
             task._check_kibo.return_value = False
             task.cards, self.task = "凭证", task
 
-            def make(nav, state, fly, aside, regions, ticket):
-                catcher.fly, catcher.aside, catcher.made = fly, aside, (regions, ticket)
+            def make(nav, state, fly, aside, regions, ticket, chests=()):
+                catcher.fly, catcher.aside, catcher.made, catcher.chest_maps = fly, aside, (regions, ticket), chests
                 return catcher
             task._catcher_for.side_effect = make
             catcher.clear.side_effect = lambda near=None: clear()
@@ -697,15 +745,47 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual("", self.task.cards, "点过的头用一次就没了")
 
     def test_only_the_maps_that_are_flown_get_ready_for_catching(self):
-        """「每天刷新」只跑弗利斯、两张图都捡：去捡的时候不抓，新芽用不着准备。"""
+        """「每天刷新」只跑弗利斯、两张图都捡：去捡的时候不抓，新芽用不着准备。捡宝箱的是哪几张另外说：选了「特殊的就抓」的才一起备好（_catcher_for）。"""
         from src.kibo.day_plan import Day
 
         def setup(task):
             task.daily, task.chest_cards = Day("两图都跑", ("run", "chest", "egg"), ("fls",), 1, ("fls", "xysg"), ("xysg",)), ""
             task._full_regions.return_value = ["fls"]
         self.with_catcher(setup=setup)
-        self.assertEqual((["fls"], "凭证"), self.catcher.made)
+        self.assertEqual((["fls"], "凭证", ("fls", "xysg")), (*self.catcher.made, self.catcher.chest_maps))
         self.assertEqual(["fls"], self.task._run_full.call_args.args[0], "跑的还是那一张")
+
+    def test_a_trip_only_for_chests_has_one_too(self):
+        """只去捡宝箱的：捡以前就造好（选了「特殊的就抓」、点过头才真造，见 _catcher_for），走开、飞过去用的和跑图路上一样，完了收好。只去捡蛋的不造。"""
+        from src.kibo import consent
+        from src.kibo.day_plan import Day
+        from src.tasks import chest_hands
+        for source, day in (("去捡宝箱", Day("两图都跑", ("chest",), chest=("fls", "xysg"))), ("去捡蛋", Day("两图都跑", ("egg",), egg=("fls",)))):
+            seen = []
+
+            def setup(task, source=source, day=day):
+                task.config["路线来源"], task.daily, task.chest_cards = source, day, "宝箱怪的"
+                task._day_trips.return_value = ["哪几样"]
+
+                def trips(_trips, _nav, _state, fly, *_):
+                    seen.append(task._catcher)
+                    fly("fls", Waypoint(50, 50), "第 1/2 处宝箱", True)
+                    if task._catcher is not None:
+                        with self.catcher.aside():
+                            self.catcher.fly("fls", Waypoint(90, 90), "特殊奇波旁边", True)
+                    self.assertEqual(50, self.service.set_route.call_args.args[0].waypoints[0].x, "地图上那条线摆回去")
+                    task._run_summary.maps["fls"].sightings["它"] = 1., 2., "开出来的宝箱怪"
+                    return ""
+                task._pick_trips.side_effect = trips
+            with self.subTest(source), patch.object(chest_hands, "barred", return_value=""), patch.object(consent, "given", return_value=True):
+                task, _report = self.with_catcher(setup=setup)
+                if source == "去捡蛋":
+                    task._catcher_for.assert_not_called()
+                    self.assertEqual([None], seen)
+                    continue
+                self.assertEqual(([self.catcher], ((), ""), ("fls", "xysg")), (seen, self.catcher.made, self.catcher.chest_maps))
+                self.catcher.close.assert_called_once()
+                self.assertEqual("宝箱怪的", task._chest_cards)
 
     def test_an_error_on_the_way_still_puts_it_back(self):
         def walk(catcher, route, visit, progress):
@@ -747,7 +827,7 @@ class SummaryTests(unittest.TestCase):
         steps.clear()
 
         def paid(summary, *_, **__):
-            summary.cancelled = "发现付费相关画面，结束补飞"
+            summary.cancelled = "发现付费相关画面"
         with patch.object(RunSummary, "backfill", paid):
             self.with_catcher(clear=lambda: steps.append("办") or True)
         self.assertEqual(["办"], steps)
@@ -788,6 +868,20 @@ class SummaryTests(unittest.TestCase):
         task, _ = self.with_catcher(walk, lambda: steps.append("办") or True)
         self.assertEqual("捡蛋", steps[-1])
         self.assertTrue(any("捡蛋半路停下了（蛋的背包满了）" in call.args[0] and call.kwargs.get("notify") for call in task.log_info.call_args_list))
+
+    def test_looks_at_what_was_not_clear_on_the_way(self):
+        """拐过去看没看清的那一位：每一眼都给它，抓的那一位先看；收尾时撤掉。总结里写拐了几次。"""
+        looker, order = Mock(), []
+
+        def walk(catcher, route, visit, progress):
+            self.assertIs(looker, self.task._looker)
+            catcher.look.side_effect, looker.look.side_effect = lambda sample: order.append("抓"), lambda sample: order.append("看")
+            visit(Mock())
+            self.task._run_summary.asides = 3, 2
+        task, report = self.with_catcher(walk, setup=lambda task: setattr(task, "_looker_for", lambda nav, state: looker))
+        self.assertEqual(["抓", "看"], order[:2])
+        self.assertIsNone(task._looker)
+        self.assertIn("路上拐过去看了 3 次，当场看清 2 次。", report)
 
     def test_found_and_stop_does_not_reach_the_catcher(self):
         def walk(catcher, route, visit, progress):
@@ -972,17 +1066,59 @@ class SummaryTests(unittest.TestCase):
                 task, _ = self.run_two_maps(early=True, lose_after_bend=True, replay=True, mesh_metadata={"planner": "route_design"})
             self.assertIs(ready, task._fly_approach.call_args.args[1].replay)
 
+    def test_a_planned_run_only_fills_in_what_it_set_out_to_see(self):
+        """「让软件规划」：今天看过的都不在要看的里面。以前补漏照整张图来，两分钟飞完，又花二十分钟去飞看过的地方。"""
+        from src.kibo.sweep_plan import Left
+        from src.tasks.KiboRouteTask import LEFT_ONLY
+        three = book((1, 2), (500, 500), (900, 900))
+        for only in (True, False):
+            def setup(task):
+                task.config[LEFT_ONLY] = only
+                task._full_sets = None, {("xysg", "要看的"): Left(frozenset({2, 99}), 2), ("fls", "要看的"): Left(frozenset({1, 3}), 2)}
+            wanted = {}
+            with (patch.object(RunSummary, "backfill", lambda summary, *_, **__: wanted.update({region: set(one.targets) for region, one in summary.maps.items()})),
+                  patch(f"{__name__}.book", lambda: Coverage(NS(id=i, x=x, y=y) for i, (x, y) in three.targets.items()))):
+                self.run_two_maps(setup=setup)
+            self.assertEqual({"xysg": {2}, "fls": {1, 3}} if only else {"xysg": {1, 2, 3}, "fls": {1, 2, 3}}, wanted)
+
+    def test_a_map_planned_again_on_the_way_is_counted_again(self):
+        """两张图连着跑，开跑时第二张数出来 1 段，轮到它的时候重新排成 3 段：以前最后一段会出错，整趟停下。"""
+        def setup(task):
+            asked = []
+
+            def files(region):
+                asked.append(region)
+                return [Path(str(k)) / region for k in range(3 if region == "fls" and asked.count("fls") > 1 else 1)]
+            task._full_segments.side_effect = files
+            task._walk_with_transfers.side_effect = lambda nav, route, laps, visit, progress, *_, **__: progress(0, 0)
+        task, _ = self.run_two_maps(setup=setup)
+        said = [call.args[1] for call in task.info_set.call_args_list if call.args[0] == "跑图状态"][-1]
+        self.assertIn("4/4 段到了终点", said)
+
+    def test_a_map_with_nothing_left_is_not_a_failure(self):
+        """两张图都跑，新芽今天都看过了：不能说「没跑完（新芽山谷没跑成）」，也不能不说跑完了。"""
+        from src.tasks.KiboRouteTask import LEFT_ONLY
+
+        def setup(task):
+            task.config[LEFT_ONLY], task._full_sets = True, (None, {})
+            task._full_segments.side_effect = lambda region: [] if region == "xysg" else [Path(region)]
+            task._walk_with_transfers.side_effect = lambda nav, route, laps, visit, progress, *_, **__: progress(0, 0)
+        task, _ = self.run_two_maps(setup=setup)
+        self.assertTrue(any(call == (("整图全部跑完",), {"notify": True}) for call in map(tuple, task.log_info.call_args_list)), task.log_info.call_args_list)
+        said = [call.args[1] for call in task.info_set.call_args_list if call.args[0] == "跑图状态"][-1]
+        self.assertTrue(said.startswith("跑完了：弗利斯城邦"), said)
+
     def test_finished_two_map_task_writes_summary_in_run_folder(self):
         task, report = self.run_two_maps()
         self.assertIn("## 新芽山谷", report)
         self.assertIn("## 弗利斯城邦", report)
-        self.assertIn("补飞前 1，补飞后剩余 1", report)
-        self.assertIn("补飞前 1，补飞后剩余 0", report)
+        self.assertIn("回头补之前 1 个，补完还剩 1 个", report)
+        self.assertIn("回头补之前 1 个，补完还剩 0 个", report)
         self.assertEqual(task._backfill_point.call_count, 2)
 
     def test_running_out_of_time_to_backfill_does_not_linger(self):
         """补飞的时限到了只是不再补。一直记着「已停」的话，以后松开前进都不会取消游戏的自动前进，人停不住，会往前面的崖上冲。"""
-        paid, pressed = "发现付费相关画面，结束补飞", {}
+        paid, pressed = "发现付费相关画面", {}
         for reason, left in ((None, None), (TIME_UP, None), (FOUND, FOUND), (paid, paid)):
             with self.subTest(reason=reason):
                 def backfill(summary, *_, **__):
@@ -1104,7 +1240,7 @@ class SummaryTests(unittest.TestCase):
     def test_aborted_full_task_summarizes_without_starting_backfill(self):
         task, report = self.run_two_maps(early=True)
         task._backfill_point.assert_not_called()
-        self.assertIn("未启动补飞", report)
+        self.assertIn("没有回头补漏", report)
         self.assertNotIn("## 弗利斯城邦", report)
 
 
@@ -1177,13 +1313,21 @@ class HeadlineTest(unittest.TestCase):
                          self.chests(*[opened] * 5, minutes=9, chest_left={"xysg": 17}).headline(name, "你按了停止"))
         self.assertEqual("没捡完（要花东西才能开）：新芽山谷，用时 17 分钟，开了 0 个，1 处没开成，还有 3 处没看。",
                          self.chests(("没开成", "要花东西才能开"), chest_left={"xysg": 3}, chest_shut="要花东西才能开").headline(name))
+        near = ("没看清", "旁边有特殊奇波"), ("没看清", "旁边有特殊奇波。照今天的名额算，那里应该有一个")
+        self.assertEqual("捡宝箱结束：新芽山谷，用时 17 分钟，开了 1 个，1 处没看清，2 处旁边有特殊奇波，没去开，还有 3 处没看。",
+                         self.chests(opened, odd, *near, chest_left={"xysg": 3}).headline(name), "旁边有特殊奇波的单说，不混在没看清里")
+        self.assertEqual("捡宝箱结束：新芽山谷，用时 17 分钟，开了 0 个，2 处旁边有特殊奇波，没去开。", self.chests(*near).headline(name))
         both = self.chests(opened, eggs=[("fls", NS(id=1, x=1., y=2.), "天使的蛋", "")])
         self.assertEqual("捡宝箱结束：新芽山谷、弗利斯城邦，用时 17 分钟，开了 1 个，顺便捡到 1 个蛋。", both.headline(name))
+        rare = self.chests(opened, mimic, mimic, catches=[NS(how="caught"), NS(how="left")], chest_left={"xysg": 3})
+        self.assertEqual("捡宝箱结束：新芽山谷，用时 17 分钟，开了 1 个，碰到 2 只宝箱怪，抓到 1 只特殊奇波，留给你 1 只特殊奇波，还有 3 处没看。", rare.headline(name), "去抓过的不说「没理它」")
 
     def test_chests_on_the_way(self):
         summary = self.chests(*[("开了", "")] * 7, eggs=[("xysg", NS(), "天使的蛋", "")] * 8, minutes=71)
         summary.maps["xysg"].segments["1"] = "到段尾"
         self.assertEqual("跑完了：新芽山谷，用时 71 分钟，1/1 段到了终点，这趟没发现特殊奇波，顺便开了 7 个宝箱，顺便捡到 8 个蛋。", summary.headline({"xysg": "新芽山谷"}))
+        summary.chests += [("xysg", NS(id=1, x=1., y=2.), "没看清", why) for why in ("旁边有特殊奇波", "认不出自己在哪")]
+        self.assertIn("，顺便开了 7 个宝箱，1 处宝箱旁边有特殊奇波，没去开，顺便捡到 8 个蛋。", summary.headline({}))
         summary.flown, summary.picking = True, "捡宝箱"
         self.assertIn("跑完了：", summary.headline({}, "中途停止了"))
         self.assertIn("捡宝箱半路停下了（中途停止了）", summary.headline({}, "中途停止了"))
@@ -1199,7 +1343,7 @@ class HeadlineTest(unittest.TestCase):
     def test_every_chest_has_a_line(self):
         summary = self.chests(("开了", ""), ("没有", ""), ("没看清", "旁边有特殊奇波"), ("宝箱怪", "跑开了"), ("", "旁边没有路跑，没去"))
         text = [line for line in summary.lines({}, {"xysg": "新芽山谷"}) if line.startswith("- 宝箱")]
-        self.assertEqual(["- 宝箱 100900（新芽山谷 1, 2）：开了", "- 宝箱 100901（新芽山谷 1, 2）：今天没有", "- 宝箱 100902（新芽山谷 1, 2）：没看清，旁边有特殊奇波",
+        self.assertEqual(["- 宝箱 100900（新芽山谷 1, 2）：开了", "- 宝箱 100901（新芽山谷 1, 2）：今天没有", "- 宝箱 100902（新芽山谷 1, 2）：没去开，旁边有特殊奇波",
                           "- 宝箱 100903（新芽山谷 1, 2）：这里有一只宝箱怪，跑开了", "- 宝箱 100904（新芽山谷 1, 2）：旁边没有路跑，没去"], text)
 
     def test_home_shows_last_result_when_idle(self):

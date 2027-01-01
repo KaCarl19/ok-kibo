@@ -7,10 +7,13 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest.mock import patch
 
+import numpy as np
+
 from src.kibo import outfit
 from src.kibo.channel import work
 from src.kibo.outfit import HERO, KIBO, Astray, Wardrobe, alike, bare, choose, is_nebula
 
+FACES = {}                      # 谁 → 小气泡里那张脸
 IDS = {"源千代": 101001, "姬瑟贝露": 112001, "兰香子": 103001, "寒悠悠": 101003, "米砂": 107002, "芃芃": 101007}
 FAR = {101003, 107002, 101007}
 
@@ -29,6 +32,7 @@ class Game:
         self.shaky, self.dead = 0, set()                                    # 头几回点之前画面换了；点了没反应的是哪几样
         self.folds, self.unreadable = False, set()                          # 筛选完收起来了；哪几只的名字一个字都认不出来
         self.numbered, self.astray = True, 0                                # 右上角几号位读不读得出来；头几下点奇波点到隔壁那位的
+        self.elsewhere = {}                                                 # 别的小队里谁也带着它：(小屋, 第几只) → 谁
         self.blurs = []                                                     # 小队名头几眼认成了什么
         self.dim, self.called = set(), {}                                   # 哪几间的号码读不出来；哪几间改了名
         self.hidden, self.veiled = set(), set()                             # 哪几位的名字、哪几位的奇波名牌被挡住了
@@ -161,8 +165,9 @@ class Game:
         for k, at in enumerate(self.shown()):
             name, level, busy = self.houses[at[0]][at[1]]
             wearer = next((who for who, one in self.pets.items() if one == at), None)
-            out[divmod(k, 10)] = dict(name=(name if name not in self.unreadable else "") if self.names else "", level=None if self.names else level, busy=busy,
-                                      used=wearer not in (None, self.team[self.slot]), lit=wearer == self.team[self.slot])
+            also = self.elsewhere.get(at)           # 别的小队里谁也带着它：气泡上画着那一位
+            out[divmod(k, 10)] = dict(face=FACES.setdefault(wearer or also, np.random.default_rng(len(FACES)).integers(0, 255, (28, 30, 3), np.uint8)).copy() if wearer or also else None, **dict(name=(name if name not in self.unreadable else "") if self.names else "", level=None if self.names else level, busy=busy,
+                                      used=bool(wearer or also), lit=wearer == self.team[self.slot]))
         return out
 
     def members(self):
@@ -194,6 +199,73 @@ class Game:
         if self.filter:
             return ""
         return f"{self.turn + 1:02d}" * (self.turn not in self.dim) if zone == outfit.INDEX else self.called.get(self.turn) or list(self.houses)[self.turn] if zone == outfit.CAPTION else ""
+
+
+class Several(Game):
+    """编了好几队的：右上角点开是四行，点一行就摆出来看，点了「启用编队」才真用它。没编的那一行三个位子都空着。"""
+
+    def __init__(self, rows, used=0, **more):
+        rows += [(f"第{'一二三四'[k]}小队", []) for k in range(len(rows), 4)]
+        self.rows, self.used, self.shown_row, self.listed, self.jammed = rows, used, used, False, False
+        super().__init__([(name, more["levels"][name]) for name in rows[used][1]], **{key: value for key, value in more.items() if key != "levels"}, squad=rows[used][0])
+        self.roster = dict(more["levels"])
+        self.show(used)
+
+    def show(self, row):
+        self.shown_row, (self.squad_name, self.team) = row, self.rows[row]
+
+    def members(self):
+        return super().members() if self.team else {"members": [{"hero": None, "kibo": None}] * 3}
+
+    def words(self, zone):
+        return super().words(zone) if self.team else []
+
+    def text(self, zone):
+        if zone == outfit.LISTED:
+            return "预设编队" * self.listed
+        if zone == outfit.UNUSED:
+            return "当前队伍预设尚未启用，您要直接退出吗?" * (self.page == "问一句")
+        if zone in outfit.EMPTY:
+            return f"No.{outfit.EMPTY.index(zone) + 1}" * (outfit.EMPTY.index(zone) >= len(self.team))
+        if zone == outfit.ENABLE:
+            return "启用编队" * (self.page == "总览" and self.used != self.shown_row)
+        if zone == outfit.QUICK and self.used != self.shown_row:
+            return ""
+        return super().text(zone)
+
+    def key(self, name, hold=.05):
+        if self.page == "总览" and self.used != self.shown_row:              # 摆着的不是在用的那一队：游戏先问一句
+            self.did.append("esc")
+            self.page = "问一句"
+            return
+        super().key(name, hold)
+        if not self.page:
+            self.show(self.used)
+
+    def spot(self, x, y, what="", still=None):
+        if self.page == "问一句":
+            assert what == "确认" and still(self), what
+            self.did.append(what)
+            self.page = ""
+            self.show(self.used)
+            return
+        if self.page != "总览" or not (self.listed or what in ("预设编队", "启用编队")):
+            return super().spot(x, y, what, still)
+        if still is not None and not still(self):
+            return False
+        self.did.append(what)
+        if self.broken and self.broken in what:
+            raise work.Halted("已经停下了。")
+        if what == "启用编队":
+            self.used = self.used if self.jammed else self.shown_row
+        elif not self.listed:
+            self.listed = True
+        elif y * 1080 in map(float, outfit.ROWS) or round(y * 1080) in outfit.ROWS:
+            row = outfit.ROWS.index(round(y * 1080))
+            self.listed = row == self.shown_row                             # 点的就是正摆着的，不自己收
+            self.show(row)
+        else:
+            self.listed = False
 
 
 class Bench(unittest.TestCase):
@@ -267,6 +339,202 @@ class ChooseTests(unittest.TestCase):
     def test_nobody_readable(self):
         self.assertEqual((None, False), self.pick([None, None, None], [self.who("寒悠悠", 66)]))
         self.assertEqual((None, False), self.pick([self.who("源千代", None), None, None]))
+
+
+class SquadTests(Bench):
+    """编好的几队里挑一队（2026-12-29）：主人定的，头一版只在玩家自己编好的几队里挑。"""
+    LEVELS = {"源千代": 70, "姬瑟贝露": 60, "兰香子": 58, "寒悠悠": 68, "米砂": 66, "芃芃": 64}
+
+    def several(self, *rows, **more):
+        houses = {"1号小屋": [["夜猫鸮", 55, False], ["小浮蝶", 20, False]], "3号小屋": [["星彩星云伊欧", 66, False]]}
+        return Several([*rows], levels=self.LEVELS, houses=houses, pets={"源千代": ("1号小屋", 0)}, **more)
+
+    def test_which_one(self):
+        who = lambda name, level, kibo=None: {"id": IDS[name], "name": name, "level": level, "kibo": kibo and {"name": kibo, "level": 60}}
+        mark = lambda one: one["level"] or 0
+        close = [who("源千代", 70), who("姬瑟贝露", 60), who("兰香子", 58)]
+        far = [who("寒悠悠", 68), who("米砂", 66), who("芃芃", 64)]
+        weak = [who("寒悠悠", 30), who("米砂", 30), who("芃芃", 30)]
+        pick = lambda *squads, others=(): outfit.best_squad(squads, others, FAR, mark)
+        self.assertEqual(1, pick(close, far), "现成的远程队")
+        self.assertEqual(0, pick(far, close))
+        self.assertEqual(0, pick(close, weak), "练度差太多的不换")
+        self.assertEqual(2, pick(weak, close, far))
+        self.assertEqual(0, pick(close, [far[0], None, far[2]]), "没编满的、有一位认不出来的不用")
+        self.assertEqual(0, pick([close[0], None, close[2]], far), "现在这一队没看清，不换")
+        self.assertEqual(1, pick(close, far, others=[who("寒悠悠", 68)]), "从外面换人进来也行的，先用现成的那一队")
+        self.assertEqual(0, pick(close, [who("源千代", 70), who("姬瑟贝露", 61), who("兰香子", 58)]), "差不多的不折腾")
+
+    def test_the_stronger_one_is_used_and_given_back(self):
+        game = self.several(("平时的", ["源千代", "姬瑟贝露", "兰香子"]), ("空的", []), ("打群落", ["寒悠悠", "米砂", "芃芃"]))
+        got = self.dress(game, squads=True)
+        self.assertEqual((2, "打群落"), (game.used, game.squad_name))
+        self.assertEqual(["换用「打群落」这一队", "「寒悠悠」带上星云伊欧，原来没带奇波"], got["changed"])
+        self.assertEqual((1, "寒悠悠"), (got["slot"], got["team"][0]["name"]))
+        self.assertEqual({"row": 0, "squad": "平时的", "to": 2}, json.loads(self.file.read_text("utf-8"))["home"])
+        self.assertIn("用的是「平时的」，「打群落」里寒悠悠", self.robe(game).owed()[0])
+        self.assertEqual("编队已经换回开跑前的样子", self.robe(game).undress())
+        self.assertEqual((0, "平时的", {"源千代": ("1号小屋", 0)}), (game.used, game.squad_name, game.pets))
+        self.assertFalse(self.file.exists())
+
+    def test_looking_changes_nothing(self):
+        rows = ("平时的", ["寒悠悠", "米砂", "芃芃"]), ("别的", ["源千代", "姬瑟贝露", "兰香子"])
+        for used in (0, 1):
+            game = self.several(*rows, used=used)
+            robe = self.robe(game)
+            robe._open()
+            found = robe._squads(rows[used][0])
+            self.assertEqual([rows[used][0], rows[1 - used][0], "第三小队", "第四小队"], [name for _, name, _ in found])
+            self.assertEqual([None, None], [team for *_, team in found[2:]], "空着的两队不算")
+            self.assertEqual((used, used, False), (game.used, game.shown_row, game.listed))
+            self.assertNotIn("启用编队", game.did)
+        self.assertEqual([], self.dress(self.several(*rows, used=0), far=FAR, squads=False)["changed"][1:])
+
+    def test_stopped_while_another_one_is_shown(self):
+        """看别的队看到一半停下来：退出去要把游戏问的那一句点掉，不然编队页一直关不上，后面什么都做不了。"""
+        game = self.several(("平时的", ["源千代", "姬瑟贝露", "兰香子"]), ("打群落", ["寒悠悠", "米砂", "芃芃"]))
+        robe = self.robe(game)
+        robe._open()
+        robe._show_squad(1)
+        robe.leave()
+        self.assertEqual(("", 0, "平时的"), (game.page, game.used, game.squad_name))
+
+    def test_a_hidden_name_is_looked_up(self):
+        """名牌叫大只的奇波挡住了的，点进她那一页看清。有空位子的不看了；名单里没有的那位（主角、新出的）当她不能打，这一队照样算。"""
+        rows = ("平时的", ["源千代", "姬瑟贝露", "兰香子"]), ("打群落", ["寒悠悠", "米砂", "芃芃"]), ("两个人", ["寒悠悠", "米砂"])
+        game = self.several(*rows)
+        game.hidden = {1}
+        robe = self.robe(game)
+        robe._open()
+        robe.now = robe.team()
+        found = {name: team and [one["name"] for one in team] for _, name, team in robe._squads("平时的")}
+        self.assertEqual({"平时的": rows[0][1], "打群落": rows[1][1], "两个人": None, "第四小队": None}, found)
+        with patch.object(outfit.read, "_hero", lambda know, name: None if name == "米砂" else IDS.get(name)):
+            game = self.several(*rows)
+            game.hidden = {1}
+            game.show(1)
+            robe = self.robe(game)
+            robe._open()
+            self.assertEqual(["寒悠悠", "", "芃芃"], [one["name"] for one in robe._everyone()])
+        self.assertEqual(1, outfit.best_squad([[dict(id=IDS[n], name=n, level=70, kibo=None) for n in rows[0][1]],
+                                               [dict(id=IDS["寒悠悠"], name="寒悠悠", level=70, kibo=None), dict(id=0, name="", level=None, kibo=None),
+                                                dict(id=IDS["芃芃"], name="芃芃", level=99, kibo=None)]], [], FAR, lambda one: one["level"] or 0))
+
+    def test_two_with_one_name(self):
+        """两队同名的，跑完说不清换回哪一队：不换小队，照现在这一队来。"""
+        game = self.several(("队伍", ["源千代", "姬瑟贝露", "兰香子"]), ("队伍", ["寒悠悠", "米砂", "芃芃"]))
+        self.dress(game, squads=True)
+        self.assertEqual(0, game.used)
+        self.assertNotIn("启用编队", game.did)
+
+    def test_the_note_comes_first(self):
+        """点「启用编队」以前先记账；点了没反应的、半路断了的，下一回照账换回去。"""
+        rows = ("平时的", ["源千代", "姬瑟贝露", "兰香子"]), ("打群落", ["寒悠悠", "米砂", "芃芃"])
+        game = self.several(*rows)
+        game.jammed = True
+        self.assertRaises(Astray, self.dress, game, squads=True)
+        self.assertEqual("平时的", json.loads(self.file.read_text("utf-8"))["home"]["squad"])
+        game.jammed, game.page = False, ""
+        game.show(game.used)
+        self.assertEqual("编队已经换回开跑前的样子", self.robe(game).undress())
+        self.assertFalse(self.file.exists(), "本来就没换成：看到还是原来那一队，销账")
+        game = self.several(*rows)
+        game.broken = "显示名字"
+        self.assertRaises(work.Halted, self.dress, game, squads=True)
+        self.file.unlink(missing_ok=True)
+        game = self.several(*rows)
+        game.broken = "星云伊欧"                                           # 队换好了，带奇波的时候断了
+        self.assertRaises(work.Halted, self.dress, game, squads=True)
+        self.assertEqual(1, game.used)
+        game.broken, game.page = None, ""
+        self.robe(game).undress()
+        self.assertEqual((0, False), (game.used, self.file.exists()))
+
+    def test_the_same_seat_is_covered_in_both(self):
+        """两队的 3 号位名牌都让奇波挡住：在平时那队里看清的是兰香子，换过去以后不能把她当成站在那里。
+        以前账里写的是她，还的时候就把她换进打群落那一队，他编好的队永远少了一个人（12-29 审查）。"""
+        rows = ("平时的", ["源千代", "姬瑟贝露", "兰香子"]), ("打群落", ["米砂", "芃芃", "寒悠悠"])
+        for again in (False, True):
+            with self.subTest(again=again):
+                game = self.several(*rows)
+                game.hidden = {2}
+                self.assertEqual("寒悠悠", self.dress(game, squads=True)["team"][2]["name"])
+                if again:                                                   # 上回没还清的，先照账还清、回到平时那队，再从头挑
+                    game.page = ""
+                    self.dress(game, squads=True)
+                game.page = ""
+                self.robe(game).undress()
+                self.assertEqual([list(names) for _, names in rows], [names for _, names in game.rows[:2]])
+                self.assertEqual((0, {"源千代": ("1号小屋", 0)}, False), (game.used, game.pets, self.file.exists()))
+
+    def test_cut_off_right_after_going_home(self):
+        """都还好了，点完「启用编队」那一下他又点了停止：下回不能说「那一队还没换回去」，从此一直不肯换。"""
+        game = self.several(("平时的", ["源千代", "姬瑟贝露", "兰香子"]), ("打群落", ["寒悠悠", "米砂", "芃芃"]))
+        self.dress(game, squads=True)
+        robe, using = self.robe(game), Wardrobe._using
+
+        def cut(one):
+            if game.used == 0:
+                raise work.Halted("你按了停止")
+            return using(one)
+        with patch.object(Wardrobe, "_using", cut):
+            self.assertRaises(work.Halted, robe.undress)
+        self.assertEqual((0, True), (game.used, self.file.exists()))
+        game.page = ""
+        self.assertEqual("编队已经换回开跑前的样子", self.robe(game).undress())
+        self.assertFalse(self.file.exists())
+
+    def test_he_changed_the_squad_himself(self):
+        rows = ("平时的", ["源千代", "姬瑟贝露", "兰香子"]), ("打群落", ["寒悠悠", "米砂", "芃芃"]), ("第三队", ["源千代", "米砂", "兰香子"])
+        game = self.several(*rows)
+        self.dress(game, squads=True)                                       # 寒悠悠带着星云伊欧，没来得及还，他自己换回平时的
+        game.used, game.page = 0, ""
+        game.show(0)
+        self.robe(game).undress()
+        self.assertEqual((0, {"源千代": ("1号小屋", 0)}, False), (game.used, game.pets, self.file.exists()), "过去还清，再回来")
+        game = self.several(*rows)
+        game.pets["寒悠悠"] = ("3号小屋", 0)                                # 本来就带着：只换了一队用
+        self.dress(game, squads=True)
+        game.used, game.page = 2, ""
+        game.show(2)
+        self.robe(game).undress()
+        self.assertEqual((2, False), (game.used, self.file.exists()), "他换成了第三队，别的没有要还的：听他的")
+        game = self.several(*rows)
+        self.dress(game, squads=True)
+        game.used, game.page = 2, ""
+        game.show(2)
+        self.assertRaises(Astray, self.robe(game).undress)
+        self.assertEqual((2, True), (game.used, self.file.exists()), "还欠着的，他用着第三队：不动，账留着")
+
+    def test_one_that_cannot_be_read_does_not_stop_the_rest(self):
+        """有一队怎么都看不清：那一队不算。以前整个不换了，星云伊欧也不带。"""
+        rows = ("平时的", ["源千代", "姬瑟贝露", "兰香子"]), ("看不清的", ["寒悠悠", "米砂", "芃芃"])
+        for thing, broken in (("heroes", lambda one: game.shown_row == 1), ("squad", lambda one: game.shown_row == 1)):
+            game, real = self.several(*rows), getattr(Wardrobe, thing)
+            game.hidden = {2} if thing == "heroes" else set()
+
+            def fake(one, real=real, broken=broken):
+                if broken(one):
+                    raise Astray("没看清")
+                return real(one)
+            with self.subTest(thing), patch.object(Wardrobe, thing, fake):
+                got = self.dress(game, squads=True)
+                self.assertEqual((0, True), (game.used, got["nebula"]))
+            self.file.unlink(missing_ok=True)
+
+    def test_renamed_before_it_went_home(self):
+        """那一行现在叫别的名字了：不点，账留着。"""
+        game = self.several(("平时的", ["源千代", "姬瑟贝露", "兰香子"]), ("打群落", ["寒悠悠", "米砂", "芃芃"]))
+        self.dress(game, squads=True)
+        game.rows[0] = ("新名字", game.rows[0][1])
+        with self.assertRaisesRegex(Astray, "新名字"):
+            self.robe(game).undress()
+        self.assertEqual((1, True), (game.used, self.file.exists()))
+
+    def test_the_seat_he_named_keeps_the_squad(self):
+        game = self.several(("平时的", ["源千代", "姬瑟贝露", "兰香子"]), ("打群落", ["寒悠悠", "米砂", "芃芃"]))
+        self.dress(game, squads=True, fixed=1)
+        self.assertEqual(0, game.used)
 
 
 class DressTests(Bench):
@@ -608,6 +876,30 @@ class DressTests(Bench):
             self.assertEqual(("3号小屋", 1), game.pets["源千代"])
             self.file.unlink()
 
+    def test_she_has_it_in_another_squad_too(self):
+        """12-30 玩家的璐璐卡：别的小队里她也带着黑白无安，那只的格子上一直有个小气泡，画的是她自己。照样换回去；画的是别人的不拿。"""
+        for who, back in (("源千代", True), ("红宝石", False)):
+            game = self.game()
+            home = game.pets["源千代"]
+            self.dress(game)
+            game.elsewhere[home] = who
+            with self.subTest(who=who):
+                if back:
+                    self.robe(game).undress()
+                    self.assertEqual(home, game.pets["源千代"])
+                    self.assertFalse(self.file.exists())
+                else:
+                    with self.assertRaisesRegex(Astray, "别人带着"):
+                        self.robe(game).undress()
+                    self.file.unlink()
+
+    def test_the_little_portraits(self):
+        """同一张脸挪一个像素还认得，两张脸分得开，没有气泡的不算。"""
+        one, two = (np.random.default_rng(seed).integers(0, 255, (28, 30, 3), np.uint8) for seed in (1, 2))
+        self.assertTrue(outfit.same_face(one, np.roll(one, 1, 1)))
+        self.assertFalse(outfit.same_face(one, two))
+        self.assertFalse(outfit.same_face(one, None))
+
     def test_a_click_that_did_nothing_is_not_done(self):
         """点了没换上去、没卸下来的：不销账。"""
         game = self.game()
@@ -740,6 +1032,22 @@ class DressTests(Bench):
             self.robe(game, go_on=go_on).dress({}, None, FAR)
         self.assertEqual([len(game.did)], off)
         self.assertEqual(self.game().pets, game.pets)
+
+
+class HeroPageTests(unittest.TestCase):
+    def test_a_fiery_kibo_behind_the_cards_is_not_a_gold_frame(self):
+        """2026-12-31 实机：换成红宝石以后，她的火龙正好站在源千代那张卡后面，边上一片橙红，也当成亮着：换成了还说「换上去的不是」。"""
+        page = np.full((1080, 1920, 3), (90, 120, 110), np.uint8)
+        page[400:620, 200:420] = (70, 100, 190)                     # 火红的背景，盖着头一张
+        y = outfit.HYS[0]
+        for x in map(round, outfit.HXS[:3]):
+            page[y - 118:y + 18, x - 52:x + 53] = (60, 60, 70)
+        x = round(outfit.HXS[2])
+        page[y - 126:y + 24, x - 58:x - 54] = page[y - 126:y + 24, x + 55:x + 59] = (170, 220, 255)      # 亮着的那张两边的金边
+        names = lambda img: [NS(name=name, x=2 * (at - 225 - 30), y=8, width=120, height=30) for name, at in zip(("源千代", "涂山小玉", "红宝石"), outfit.HXS)]
+        with patch.object(outfit.read, "_open", lambda frame: frame):
+            got = outfit.cells(page, names, HERO, rows=(0,))
+        self.assertEqual([False, False, True], [got[0, k]["lit"] for k in range(3)])
 
 
 if __name__ == "__main__":

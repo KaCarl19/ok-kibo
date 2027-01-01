@@ -22,7 +22,7 @@ from src.kibo.exact_ground import ExactGround, need_grid, obstacle_grid, roof_gr
 from src.kibo.game_data import Grid, RegionData
 from src.kibo.no_go import Zone
 from src.kibo.route import Route
-from src.kibo.route_design import (NO_TIME, TOO_TIGHT, Block, Options, Spot, Tour, catch_up, coast, design, flown_room, in_order, outline, room, shut_in,
+from src.kibo.route_design import (NO_TIME, TOO_TIGHT, Block, Options, Sight, Spot, Tour, catch_up, coast, design, flown_room, in_order, outline, room, shut_in,
                                     spots_at, tidy)
 from src.kibo.swept import Rule
 from tools import design_routes as tool
@@ -264,6 +264,21 @@ class Reach(unittest.TestCase):
                     book.observe(*row[:4], sigma=0.) if math.isfinite(row[3]) else book.lose(row[0])
             self.assertEqual(book.seen[0] == swept.SURE, right, name)
             self.assertEqual(float(flown_room(Rule(), [spot], SCALE, [some])[0]) >= 0., right, name)
+
+
+class SeenFrom(unittest.TestCase):
+    def test_all_at_once_is_the_same_as_one_by_one(self):
+        """判据是个球的时候一次算一整片，和一格一格算的一模一样；只有压在边上的，小数点后几位不同可以差一两格。"""
+        s = sky(cliff, stations=((100, 512),))
+        reached = np.random.default_rng(2).random(s.size ** 2) < .95
+        for ball in (100., 260., 700.):
+            with self.subTest(ball=ball):
+                fast, slow = (Sight(s, scattered(70), Rule(ball=ball, tall=tall), 14., reached) for tall in (math.inf, 1e9))
+                off = sum((a ^ b).bit_count() for one, two in zip((*fast.view, fast.always), (*slow.view, slow.always)) for a, b in zip(one, two))
+                self.assertLessEqual(off, 3)
+                for one, two in zip(fast.cells, slow.cells):
+                    self.assertLessEqual(len(one), Sight.MOST)
+                    self.assertGreaterEqual(len(set(one.tolist()) & set(two.tolist())), len(one) - 2)
 
 
 class Places(unittest.TestCase):

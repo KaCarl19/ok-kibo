@@ -661,6 +661,37 @@ class MapTests(unittest.TestCase):
             service.poll()
         restart.assert_called_once_with()
 
+    def test_silent_exit_while_loading_does_not_wait_forever(self):
+        """还没发过状态就退了才重启。读得慢的、还有失败消息没收的都不抢跑。"""
+        for alive, events, age, expected in (
+                (False, (), 11, 1), (False, (), 5, 0), (True, (), 120, 0),
+                (False, (("worker_failed", "运行错误，请查看日志"),), 70, 0)):
+            with self.subTest(alive=alive, events=events, age=age):
+                service = self._slow_pc(*events, alive=alive)
+                service.status, service.frame_at = "正在加载地图", time.time() - age
+                with patch.object(service, "_restart_worker") as restart:
+                    service.poll()
+                self.assertEqual(expected, restart.call_count)
+                if events:
+                    self.assertEqual(events[0][1], service.status)
+
+    def test_silent_exit_waits_for_helper_and_the_window_to_resume(self):
+        service = self._slow_pc(alive=False)
+        service.status, service.frame_at = "正在加载地图", time.time() - 70
+        service._child_session = True
+        self.keeper.broken = True
+        with patch("src.kibo.map_service.uses_child_session", return_value=True), \
+                patch.object(service, "_restart_worker") as restart:
+            service.poll()
+            self.keeper.broken = False
+            service.poll()
+            service._no_helper_at -= 20
+            service._polled_at -= 20
+            service.poll()
+            restart.assert_not_called()
+            service.poll()
+            restart.assert_called_once_with()
+
     def test_late_pictures_still_show_the_locator_is_working(self):
         """画面送到时已经旧了，位置不能用，可线程没卡住，重来只会更慢。"""
         service = self._slow_pc()

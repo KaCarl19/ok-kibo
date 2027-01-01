@@ -191,6 +191,48 @@ class Guarded(World):
             super().take()
 
 
+class OverTests(unittest.TestCase):
+    """停到正上方：走一步等人停稳，光转镜头不用等满。"""
+
+    def hands(self, seed, **more):
+        """(每一下做的什么, 做的时候几点, 做完几点)。"""
+        world, did = World(seed), []
+        for name in ("turn", "forward", "lift"):
+            def act(*args, name=name, real=getattr(world, name)):
+                began, out = world.t, real(*args)
+                did.append((name, began, world.t))
+                return out
+            setattr(world, name, act)
+        for name, value in more.items():
+            setattr(world, name, value)
+        egg_pick._over(world, (NEST.x, NEST.y), NEST.height, SCALE)
+        return world, did
+
+    def test_only_the_camera_turned_so_it_goes_on_at_once(self):
+        """转完马上按前进；往前、升降以后照旧等满，不然是照还在滑的位置走下一步。"""
+        turns = 0
+        for seed in range(60):
+            world, did = self.hands(seed)
+            self.assertLess(world.gap(), 4., seed)
+            for (what, _, end), (then, began, _) in zip(did, did[1:]):
+                waited = began - end
+                if (what, then) == ("turn", "forward"):
+                    turns += 1
+                    self.assertAlmostEqual(egg_pick.TURNED_S, waited, 6, (seed, what, then))
+                else:
+                    self.assertGreaterEqual(waited, egg_pick.CALM_S - 1e-6, (seed, what, then))
+        self.assertGreater(turns, 40)
+
+    def test_turned_and_then_not_forward_waits_it_out(self):
+        """转完看清位置，却要升降了：补满再按，升降那一下要拿画面认有没有碰着东西。"""
+        steps = iter((("turn", 30.), ("up", .5), ("turn", 30.), ("forward", .3), ("there", 0.)))
+        with patch.object(egg_pick.Approach, "step", lambda *_: next(steps)):
+            _, did = self.hands(3)
+        (_, _, turned), (up, began, _), *_ = did
+        self.assertEqual("lift", up)
+        self.assertGreaterEqual(began - turned, egg_pick.CALM_S - 1e-6)
+
+
 class GuardedTests(unittest.TestCase):
     """2026-12-25 主人问的：捡蛋会进战斗，进了战斗按 F 没用。"""
 

@@ -30,7 +30,7 @@ def task_on(size, window=None, spot=(.5, .5)):
         device_manager=types.SimpleNamespace(supported_ratio=16 / 9, hwnd_window=window))
     task.config, task.logger, task.log_info, task._took_over, task._ai_on = {}, mock.Mock(), mock.Mock(), True, False
     task._game_front, task._map_title_visible, task._wait_still = lambda: True, lambda frame=None: True, lambda: True
-    task.next_frame, task.ocr, task.sleep = lambda: np.zeros((size[1], size[0], 3), np.uint8), lambda **_: names(size, spot), lambda seconds: None
+    task.next_frame, task.ocr, task.sleep = lambda: np.zeros((size[1], size[0], 3), np.uint8), lambda *_, **__: names(size, spot), lambda seconds: None
     return task, clicks
 
 
@@ -49,6 +49,46 @@ class PixelTests(unittest.TestCase):
         task._ai_child, task.held, task._check_owner = None, set(), lambda: None
         task._input("click", {"x": 700, "y": 31})
         self.assertEqual([(700, 31)], clicks)
+
+
+class WorldMapTests(unittest.TestCase):
+    """换地图：「世界地图」照字找，图名出来得慢就多等几眼。"""
+    SIZE = 1920, 1080
+
+    def go(self, button, *pages, fails=False):
+        """button：右下角读到的字 [(字, 横, 竖)]；pages：点了以后一眼一眼读到的整屏，最后一样一直在。返回点了哪几下（0–1）。"""
+        task, clicks = task_on(self.SIZE)
+        left, task._feedback = list(pages), mock.Mock()
+
+        def rows(words):
+            return [types.SimpleNamespace(name=name, x=1920 * x - 40, y=1080 * y - 10, width=80, height=20) for name, x, y in words]
+        task.ocr = lambda *zone, **_: rows(button) if zone else rows(left.pop(0) if len(left) > 1 else left[0])
+        self.task = task
+        if fails:
+            with self.assertRaisesRegex(RuntimeError, "世界地图上没找到"):
+                task._open_region("xysg")
+        else:
+            task._open_region("xysg")
+        return [(round(x / 1920, 2), round(y / 1080, 2)) for x, y in clicks]
+
+    def test_the_button_is_found_by_its_words(self):
+        here = [("新芽山谷", .4, .6)]
+        self.assertEqual([(.88, .9), (.4, .6)], self.go([("世界地图", .88, .9)], here), "多了筛选开关，按钮挪了地方")
+        for button in ([], [("世界地图", .88, .9), ("世界地图", .93, .96)], [("隐藏已完成世界地图", .88, .9)]):
+            self.assertEqual([(.93, .96), (.4, .6)], self.go(button, here), button)
+
+    def test_names_that_come_late(self):
+        self.assertEqual([(.93, .96), (.4, .6)], self.go([], *[[]] * 6, [("新芽山谷", .4, .6)]))
+
+    def test_the_title_on_top_is_not_the_place(self):
+        top, place = ("新芽山谷", .5, .04), ("新芽山谷", .4, .6)
+        self.assertEqual([(.93, .96), (.4, .6)], self.go([], [top, place]))
+        self.assertEqual([(.93, .96), (.4, .6)], self.go([], [top], [top, place]), "世界地图还没出来")
+        self.assertEqual([(.93, .96), (.5, .04)], self.go([], [top]), "一直只有这一处，照旧点它")
+
+    def test_what_it_read_is_in_the_log(self):
+        self.assertEqual([(.93, .96)], self.go([], [("弗利斯城邦", .6, .6), ("镜花洲", .8, .3)], fails=True))
+        self.assertIn("弗利斯城邦、镜花洲", self.task.log_info.call_args.args[0])
 
 
 class Windows:

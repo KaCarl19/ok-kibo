@@ -19,7 +19,7 @@ PLAN_ROWS = {
     "商城和一切付费页面": "paid", "未知": "unknown", "世界等级面板": "difficulty",
 }
 # 2026-12-22 有真图的那几屏：标记要核实过，按过的键、点过的字也要核实过
-PICTURED = ("bag", "hero", "team", "kibo_house", "kibo_filter", "kibo_release", "home", "home_hub", "home_manage", "home_building", "home_detail",
+PICTURED = ("defeated", "bag", "hero", "team", "kibo_house", "kibo_filter", "kibo_release", "home", "home_hub", "home_manage", "home_building", "home_detail",
             "home_enter", "home_exit", "difficulty", "map_filter")
 
 
@@ -135,7 +135,7 @@ class EdgeTests(unittest.TestCase):
                      "home>home_hub/家园中枢", "home_hub>home/返回", "home_hub>home_manage/奇波管理", "home_hub>home_building/建筑管理",
                      "home_manage>home_hub/返回", "home_building>home_hub/返回", "home_detail>home_building/返回",
                      "map>difficulty/难度名", "difficulty>map/启用该难度", "map>world_map/世界地图", "map>map_filter/筛选", "map_filter>map/返回",
-                     "capture>world_walk/星结", "kibo_new>world_walk/左边的空白"):
+                     "capture>world_walk/星结", "kibo_new>world_walk/左边的空白", "defeated>loading/复苏"):
             with self.subTest(step=step):
                 self.assertTrue(s.EDGES[step][1].verified)
         # 没按过的照旧不放行

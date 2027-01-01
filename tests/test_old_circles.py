@@ -17,7 +17,7 @@ from src.kibo.route import route_transfer
 ROOT = Path(__file__).resolve().parents[1]
 CAMEL, ROCK, NEST = (3600, 1645), (3576, 1696), (3692, 1740)          # 12-27 圈里的叶冠驼；两个圈的正中
 CITY, EDGE = (3009, 3523), (2646, 3482)                               # 城里；城外 22 米的飞信雀
-HIT = ("fls", (1908, 2506)), ("fls", (3512, 2864)), ("xysg", (5136, 5702)), ("fls", (5034, 2004)), ("fls", (4843, 2064))      # 照真实地形模拟还会撞、会困住的四处，最后一点也在第四处里
+HIT = ("fls", (1908, 2506)), ("fls", (5034, 2004)), ("fls", (4843, 2064))      # 照真实地形模拟还会撞、会困住的四处，最后一点也在第四处里
 SIDES = {"xysg": (100., -100.), "fls": (350., 400.)}
 
 
@@ -50,7 +50,8 @@ class Circles(unittest.TestCase):
 
     def test_with_real_ground_the_old_circles_are_gone(self):
         for region, at in (("xysg", CAMEL), ("xysg", ROCK), ("xysg", NEST), ("xysg", (2844, 2638)), ("fls", (1470, 5902)), ("fls", (4400, 2800)),
-                           ("fls", (788, 6654)), ("fls", (4068, 6436)), ("fls", (2627, 3148)), ("fls", (2862, 1661))):
+                           ("fls", (788, 6654)), ("fls", (4068, 6436)), ("fls", (2627, 3148)), ("fls", (2862, 1661)), ("fls", (3512, 2864)), ("xysg", (5136, 5702))):          # 最后两个 12-30 重飞过才放开
+                       
             with self.subTest(region=region, at=at):
                 self.assertTrue(self.shut(region, at, False), "没说照真实地形飞的，照旧不进")
                 self.assertFalse(self.shut(region, at))
@@ -107,7 +108,7 @@ class Circles(unittest.TestCase):
     def test_the_ones_a_drawn_line_still_goes_round(self):
         """画的线照旧绕开旧圈，大地图上红的又没有它们：画线的时候另外淡淡地画上，不然不知道该把线挪到哪。"""
         gone = {region: no_go.left_out(region) for region in SIDES}
-        self.assertEqual((6, 8), (len(gone["xysg"]), len(gone["fls"])))
+        self.assertEqual((7, 9), (len(gone["xysg"]), len(gone["fls"])))
         for region, at in (("xysg", ROCK), ("fls", (4430, 2787)), ("fls", EDGE)):
             self.assertTrue(any(no_go.Zone(row, METERS_PER_PIXEL[region]).contains(at) for row in gone[region]), at)
         for region, rows in gone.items():

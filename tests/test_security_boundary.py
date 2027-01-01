@@ -18,7 +18,7 @@ LOCAL_ARCHIVES = {"ai/AIControlTask.bak.py", "ai/AIControlTask.pre_child.py", "a
 INPUT_LIBS = {"pydirectinput", "pyautogui", "interception", "pynput", "mouse", "keyboard"}
 WIN_INPUT = {"SendInput", "keybd_event", "mouse_event", "SetCursorPos"}
 BACKENDS = {"ChildInputClient", "SendInputBackend", "OwnInput", "OwnBackend"}
-INPUT_COMMANDS = {"tap", "key_up", "key_down", "click", "drag", "move_relative", "release_all", "card_page"}
+INPUT_COMMANDS = {"tap", "key_up", "key_down", "click", "drag", "move_relative", "release_all", "card_page", "wake"}
 VM = {"ReadProcessMemory", "WriteProcessMemory", "NtReadVirtualMemory", "NtWriteVirtualMemory"}
 OK_INPUT = set("""send_key send_key_down send_key_up click click_relative click_box click_box_if_name_match
     right_click middle_click middle_click_relative wait_click_box wait_click_feature wait_click_ocr
@@ -38,6 +38,7 @@ LOCAL_UI = {
     "tests/test_map_tab_ui.py": {"tab.qr_button.click", "tab.web_button.click",
                                  "copy.click", "dialog.ok_button.click"},
     "tests/test_ui_mascot.py": {"button.click"},
+    "tests/test_screen_text.py": {"tests.test_tested_run.TransferTests.click"},        # 假画面的替身，不碰真鼠标
     "tests/test_ui_lag.py": {"window.move"},                   # Qt 窗口挪地方
 }
 
@@ -242,7 +243,7 @@ class SecurityBoundaryTests(unittest.TestCase):
                         "from ok import BaseTask as B\nclass T(B):\n def run(self): self.move(1,2)",
                         "task.interaction.click(1, 2)", "self.send_key('w')",
                         "self.move(1, 2)", "device.scroll(4)", "other.mouse_down()",
-                        "proxy.call('key_down', key='w')", "agent.ChildInputClient()",
+                        "proxy.call('key_down', key='w')", "client.call('wake', session=2)", "agent.ChildInputClient()",
                         "agent.OwnInput(hwnd)", "agent.OwnInput(hwnd, backend=own)", "agent.OwnBackend(hwnd)",
                         "from src.kibo.camera_agent import OwnInput", "from src.kibo.camera_agent import OwnBackend as B",
                         "user.PostMessageW(h, WM_KEYDOWN, k, 0)", "camera.move_mouse_relative(1)",

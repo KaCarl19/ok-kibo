@@ -1538,9 +1538,10 @@ class StartTest(unittest.TestCase):
             order.append("展开" if threading.current_thread() is not threading.main_thread() else "在界面线程里展开")
             begun.set()
         with patch.dict(sys.modules, {"ok": SimpleNamespace(OK=App), "src.config": SimpleNamespace(config={})}), patch.object(sys, "argv", ["main.py"]), \
-                patch.object(data_pack, "prepare", prepare), patch("src.kibo.game_screen.arm") as screen, patch("src.kibo.launcher_off.arm") as launcher:
+                patch.object(data_pack, "prepare", prepare), patch("src.kibo.game_screen.arm") as screen, patch("src.kibo.launcher_off.arm") as launcher, \
+                patch("src.kibo.startup_apps.restore") as startup:
             main.main()
-        self.assertEqual((1, 1), (screen.call_count, launcher.call_count), "真打开了软件，这两样才动这台电脑")
+        self.assertEqual((1, 1, 1), (screen.call_count, launcher.call_count, startup.call_count), "真打开了软件，这几样才动这台电脑")
         self.assertEqual(["抢到锁", "展开", "窗口"], order, "锁还没抢到就展开的话，连点两次图标，两份会同时展开")
 
     def test_offline_window_does_not_unpack(self):

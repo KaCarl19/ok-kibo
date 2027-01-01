@@ -390,6 +390,44 @@ class AccountsBlockTest(UiCase):
         self.assertIn("还没认准", self.toasts[-1])
         self.assertFalse((self.root / "battle_roster.json").exists())
 
+    def test_a_question_asked_for_one_account_is_never_answered_for_another(self):
+        """问的时候开着的是大号，答的时候已经换成小号：那一问不算，两份记录一个字都不动。"""
+        self.old()
+        for moment in ("马上点", "界面先转了一拍"):
+            with self.subTest(moment):
+                self.settle(BIG)
+                self.block.sync()
+                self.block.rows[0].claim.clicked.emit()
+                self.assertFalse(self.block.question.isHidden())
+                self.settle(SMALL)                           # 两个号都见过：名单没变
+                if moment != "马上点":
+                    self.block.sync()
+                    self.assertTrue(self.block.question.isHidden())
+                self.block.question.yes.clicked.emit()
+                self.assertFalse((self.root / "battle_roster.json").exists())
+                self.assertEqual(3, len(self.book.known))
+                self.assertTrue(self.book.claimable(self.book.known[0]))
+                self.assertNotIn(t("account.claim_done"), self.toasts)
+                self.assertTrue(self.block.question.isHidden())
+
+    def test_a_guess_is_not_enough_to_merge(self):
+        """一直认不出、当还是上次那个的（sure，但没有 proven）：合了就分不开，不接。"""
+        self.old()
+        self.block.rows[0].claim.clicked.emit()
+        keeper = self.eye.keeper
+        keeper._doubt()
+        self.block.sync()
+        self.assertTrue(self.block.question.isHidden(), "说不准了，那一问收起来")
+        self.assertEqual(t("account.claim_gone"), self.toasts[-1])
+        keeper.let_go()
+        self.assertTrue(keeper.sure)
+        self.block.rows[0].claim.clicked.emit()
+        self.assertTrue(self.block.question.isHidden())
+        self.assertIn("还没认准", self.toasts[-1])
+        with self.assertRaises(account.Busy):
+            keeper.claim("old_20261222", self.book.tag)
+        self.assertFalse((self.root / "battle_roster.json").exists())
+
     def test_busy_file_says_which(self):
         self.old()
         self.put("battle_roster.json", "新")

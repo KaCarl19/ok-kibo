@@ -679,6 +679,13 @@ class WhyItDidNotOpenTests(unittest.TestCase):
         self.assertEqual(launch.UPDATE_FIRST, str(stop))
         self.assertIn("原因=updating", log)
 
+    def test_the_launcher_updating_itself_is_not_called_a_game_update(self):
+        """2026-12-31 实机：框上只有「退出启动器」「立即更新」，软件却说启动器要先更新游戏。"""
+        for quit_row in (("退出启动器", .45, .6, 120, 30, .99), ("退出 启动器", .45, .6, 120, 30, .99)):
+            stop, _log = self.wait(launcher(("更新提示", .5, .4, 120, 30, .99), quit_row, ("立即更新", .55, .6, 120, 30, .99)))
+            self.assertIsInstance(stop, launch.UpdateRequired)
+            self.assertEqual(launch.UPDATE_LAUNCHER, str(stop))
+
     def test_words_on_the_page_stay_out_of_the_reason(self):
         _stop, log = self.wait(launcher(rows=(("随便什么字", .3, .3, 120, 30, .99),)))
         self.assertNotIn("随便什么字", log)

@@ -36,6 +36,25 @@ class RingTests(unittest.TestCase):
             self.assertFalse(self.see(t, first, second), "一直看着的不重复响")
         self.assertTrue(self.see(200., mark("乙", 400., sure=True)), "一分钟没看见，又见着了")
 
+    def test_the_marker_overhead_rings_once(self):
+        """照画面上的标记看到的：一只响一回，隔再久也不又响；近处早就看准过的星不响；后来近处看准了，还是它，也不响。"""
+        one, star = mark("甲", source="照画面标记推的位置"), mark("星", 300., sure=True, source="照画面标记推的位置", float_at=5.)
+        self.assertFalse(self.see(0., star, alerted=True))
+        self.assertTrue(self.see(5., one, alerted=True))
+        self.assertFalse(self.see(20., mark("甲", 5., sure=True)))
+        self.assertFalse(self.see(200., one, alerted=True))
+        self.assertFalse(self.see(210., mark("乙", 200., source="只有画面标记")), "路过顺眼看到的，地图进程不说响就不响")
+
+    def test_the_marker_of_another_one_rings_inside_the_minute(self):
+        """专门去看，照标记看到了：地图进程还在冷却（刚响过的是另一只，或者被旁边那颗星的标记占了）也要响一回。先前那一声就是它的，不又响。"""
+        self.see(0., mark("甲", sure=True), alerted=True)
+        other = mark("乙", 200., source="照画面标记推的位置", spotted=20.)
+        self.assertTrue(self.see(20., other))
+        self.assertFalse(self.see(21., other))
+        self.assertFalse(self.see(60.5, other, alerted=True))
+        self.see(100., asked := mark("丙", 400.), alerted=True)
+        self.assertFalse(self.see(115., {**asked, "source": "照画面标记推的位置", "spotted": 115.}))
+
     def test_seen_clearly_rings_at_once(self):
         self.see(0., mark("甲", sure=True), alerted=True)
         self.assertTrue(self.see(5., mark("乙", 60., sure=True)))

@@ -273,6 +273,16 @@ class PointRecordTests(TestCase):
         self.add(self.book, 4, mark_id="A")
         self.assertEqual(better, self.book.all()[0].snap)
 
+    def test_seen_up_close_after_a_guess(self):
+        """先照头上的标记推的，写着没看准过、永远不去对刷新点；后来近处看准了，分不清是哪个刷新点也要换掉那一句，以后换了资料好再对。"""
+        from src.kibo.records import LOOSE
+        unclear = {"why": "几个刷新点都像", "site": "群落", "version": "1"}
+        self.add(self.book, 0, mark_id="A", snap=LOOSE)
+        self.add(self.book, 4, mark_id="A", snap=unclear)
+        self.assertEqual(unclear, self.rows()[0]["snap"])
+        self.add(self.book, 4, mark_id="A", snap=LOOSE)
+        self.assertEqual(unclear, self.rows()[0]["snap"], "倒过来不换")
+
     def test_upgrade_adds_points_and_touches_nothing_else(self):
         self.add(self.plain, 0, mark_id="A")
         self.add(self.plain, 30, mark_id="B")

@@ -288,6 +288,35 @@ class TipTests(Guided):
         self.beat(where="back")
         self.assertIn(texts.t("tip.hunt"), words(self.shell.tip))
 
+    def test_hunt_tip_follows_missing_books_without_reopening(self):
+        from src.ui.panels import p_hunt
+        self.window._kibo_mode.choose("advanced")
+        missing = p_hunt.Land(stamp=p_hunt.stamp())
+        with patch.object(p_hunt.HuntPanel, "_survey"):
+            self.beat(where="desk")
+            self.visit("hunt")
+            hunt = self.shell.widgets["hunt"]
+            hunt._surveyed((missing, {}))
+            self.beat(where="desk")
+            self.assertTrue(hunt.retry.isVisible())
+            self.assertIn(hunt.retry.text(), self.shell.tip.shown.words)
+            self.assertNotIn("开始打", self.shell.tip.shown.words)
+            self.assertIn("会动鼠标键盘", words(self.shell.tip))
+            hunt.retry.setEnabled(False)
+            self.shell._show_tip()
+            self.assertIn("正在找", self.shell.tip.shown.words)
+        hunt._surveyed((p_hunt.survey(), {}))
+        self.beat(where="desk")
+        self.assertIn("先自己打开游戏", self.shell.tip.shown.words)
+        self.assertNotIn("再找一次", self.shell.tip.shown.words)
+        self.assertEqual(self.kept()["seen"]["tip_hunt"], 1)
+        self.shell.tip.ok.clicked.emit()
+        hunt._surveyed((missing, {}))
+        self.beat(where="desk")
+        self.assertFalse(self.shell.tip.isVisible())
+        self.shell.strip.how.clicked.emit()
+        self.assertIn("再找一次", self.shell.tip.shown.words)
+
     def test_stop_is_never_covered(self):
         from src.ui import look
         self.beat(**self.RUN)

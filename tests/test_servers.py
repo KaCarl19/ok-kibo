@@ -158,19 +158,32 @@ class May(unittest.TestCase):
                 self.assertEqual(["", "", ""], [S.may(lang, job, agreed=agreed, screen=screen) for lang, screen in ((CN, CN), (CN, None), (None, CN))])
 
     def test_the_table_today(self):
-        """跑图日服、繁中服开着；捡蛋、宝箱先试一个；别的全关。放开一格，要在 docs/spec/servers.md 写上凭什么。"""
+        """跑图日服、繁中服开着；捡蛋、宝箱、反复打奇波先试一个；别的全关。放开一格，要在 docs/spec/servers.md 写上凭什么。"""
         self.assertEqual((TW, JA), S.MADE)
-        self.assertEqual({(S.TW, RUN): S.OPEN, (S.JA, RUN): S.OPEN, (S.TW, S.EGG): S.TRY, (S.TW, S.CHEST): S.TRY, (S.JA, S.EGG): S.TRY, (S.JA, S.CHEST): S.TRY},
+        self.assertEqual({(S.TW, RUN): S.OPEN, (S.JA, RUN): S.OPEN, (S.TW, S.EGG): S.TRY, (S.TW, S.CHEST): S.TRY, (S.JA, S.EGG): S.TRY, (S.JA, S.CHEST): S.TRY,
+                          (S.TW, S.HUNT): S.TRY, (S.JA, S.HUNT): S.TRY},
                          {(lang, job): gate for lang, jobs in S.CAN.items() for job, gate in jobs.items() if gate != S.SHUT})
         self.assertEqual(["", ""], [S.may(lang, RUN, agreed=False, screen=lang) for lang in S.MADE])
         for lang in S.MADE:
             for job in (EGG, CHEST, HUNT):
-                said = S.may(lang, job, agreed=True, screen=lang)
+                text = S.READS.get((lang, job), (lang,))[0]
+                said = S.may(lang, job, agreed=True, screen=text)
                 if S.gate(lang, job) == S.TRY:
                     self.assertEqual("", said)
-                    self.assertIn("要你先点头", S.may(lang, job, agreed=False, screen=lang))
+                    self.assertIn("要你先点头", S.may(lang, job, agreed=False, screen=text))
                 else:
                     self.assertIn(f"{S.NAMES[lang]}现在还不能{S.JOBS[job]}", said)
+
+    def test_what_is_only_read_in_simplified(self):
+        """日服反复打奇波只认简体的画面，日文原文的还有两处字没核对到。别的格子没有这一条；关着的时候说的还是没做好。"""
+        self.assertEqual({(JA, HUNT): (CN,)}, S.READS)
+        self.assertEqual("", S.may(JA, HUNT, agreed=True, screen=CN))
+        for screen in (JA, TW, None):
+            self.assertIn("先不", S.may(JA, HUNT, agreed=True, screen=screen))
+        with patch.dict(S.CAN[JA], {HUNT: S.SHUT}):
+            self.assertIn("还没做好", S.may(JA, HUNT, agreed=True, screen=JA))
+        with patch.dict(S.CAN[JA], {HUNT: S.OPEN}):
+            self.assertIn("只认得简体中文的画面", S.may(JA, HUNT, agreed=True, screen=JA), "门全开了，认不全的文字照旧不动")
 
     def test_korean_is_only_recognised(self):
         """韩服软件没有做：算外服，什么都不许，说的都是同一句。"""
@@ -190,14 +203,14 @@ class May(unittest.TestCase):
         self.assertTrue(S.may("en", RUN, agreed=True, screen=None))
 
     def test_every_cell(self):
-        """一格一格数：外服要碰东西，开着、点过头、画面也说是它，三样缺一样都不行。"""
+        """一格一格数：外服要碰东西，开着、点过头、画面上是它自己的文字或者简体，三样缺一样都不行。"""
         for lang in S.MADE:
             for gate in (S.OPEN, S.TRY, S.SHUT):
                 with patch.dict(S.CAN, {lang: {RUN: gate, EGG: gate}}):
                     for agreed in (True, False):
                         for screen in (None, CN, TW, JA):
                             with self.subTest(lang=lang, gate=gate, agreed=agreed, screen=screen):
-                                self.assertEqual(gate != S.SHUT and screen == lang and (agreed or gate == S.OPEN), not S.may(lang, EGG, agreed=agreed, screen=screen))
+                                self.assertEqual(gate != S.SHUT and screen in (lang, CN) and (agreed or gate == S.OPEN), not S.may(lang, EGG, agreed=agreed, screen=screen))
                                 self.assertEqual(gate == S.OPEN, not S.may(lang, RUN, agreed=agreed, screen=screen))
 
     def test_not_known_yet(self):

@@ -18,6 +18,7 @@ from tools import eval_resolution as ev
 class ResolutionTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        import ok.task.exceptions  # noqa: F401  下面换掉的只是 BaseTask，别的模块要的这几种错先装进来
         with patch.dict("sys.modules", {"ok": SimpleNamespace(BaseTask=object)}):
             route = runpy.run_path(str(ev.ROOT / "src/tasks/KiboRouteTask.py"))
         cls.target_matches = staticmethod(route["_transfer_target_matches"])

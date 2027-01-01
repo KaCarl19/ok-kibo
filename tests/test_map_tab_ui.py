@@ -646,6 +646,34 @@ class SweptAndMarkTests(unittest.TestCase):
             tab.summary.clicked.emit()
             self.assertGreater(canvas.center[0], 5900, "一只一只看过去的，只看还在的")
 
+    def test_a_question_mark_can_be_cleared_too(self):
+        """没看清的问号，点一下也有那几样。以前点不动，抓到了也去不掉（玩家 2026-12-30）。"""
+        from src.kibo.kibo_marks import CROSSED, LIKELY
+        canvas = self.tab.canvas
+        mark = self.marks.observe("xysg", 4200., 4096., True)
+        self.marks.data["marks"][0].update(source=CROSSED, radius=9., hits=LIKELY)
+        canvas.center, canvas.zoom, canvas.follow = (4148., 4096.), 1., False
+
+        def pick(words):
+            rows = {}
+            with patch.object(self.ui, "QMenu") as menu, patch.object(self.ui.QMessageBox, "question", return_value=self.ui.QMessageBox.Yes):
+                menu.return_value.addAction.side_effect = lambda text: rows.setdefault(text, Mock())
+                menu.return_value.exec.side_effect = lambda _at: rows.get(words)
+                self.press(52)
+            return set(rows)
+        self.assertLessEqual({"抓到了", "去了没有", "看错了，去掉"}, pick("去了没有"))
+        self.assertEqual(([], set()), (self.marks.likely(), pick("")), "说过去了没有，图上就不画了")
+        self.marks.say(mark["id"], "")
+        pick("抓到了")
+        self.assertEqual(([], [mark["id"]]), (self.marks.likely(), [one["id"] for one in self.marks.marks()]))
+        self.marks.say(mark["id"], "")
+        pick("看错了，去掉")
+        self.assertEqual([], self.marks.marks(include_suspect=True))
+        self.marks.restore(mark["id"])
+        canvas.show_hints = False
+        self.marks.data["marks"][0].pop("restored", None)
+        self.assertEqual(set(), pick(""), "问号藏起来的时候点不到")
+
     def press(self, dx):
         from PySide6.QtCore import QEvent, QPointF, Qt
         from PySide6.QtGui import QMouseEvent

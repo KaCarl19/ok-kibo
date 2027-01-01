@@ -1,3 +1,4 @@
+import ok.task.exceptions  # noqa: F401  用例里换掉的只是 BaseTask，别的模块要的这几种错先装进来
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch

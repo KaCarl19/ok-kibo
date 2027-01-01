@@ -565,8 +565,9 @@ class Gaps(Pull):
         self.assertIs(self.host.lock_button, self.window.focusWidget())
 
     def test_tab_walks_from_a_column_to_its_gap(self):
-        widget, seen = self.bench.shells["start"].move_button, []
-        for _ in range(400):
+        first, seen = self.bench.shells["start"].move_button, []
+        widget = first.nextInFocusChain()
+        while widget is not first:                             # 走完一整圈：首页的控件会越来越多，不能只数前几百个
             widget = widget.nextInFocusChain()
             if widget is self.gap or widget is self.bench.shells["today"].move_button:
                 seen.append(widget)

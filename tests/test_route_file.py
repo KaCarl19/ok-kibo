@@ -11,6 +11,16 @@ from src.tasks.KiboRouteTask import KiboRouteTask, _avoid_hills
 
 
 class RepeatedPointTests(unittest.TestCase):
+    def test_failed_route_save_keeps_the_old_file(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "路线.json"
+            path.write_bytes(b"old")
+            route = Route("一趟", "xysg", [Waypoint(1., 2.), Waypoint(2., 3.)])
+            with patch("os.replace", side_effect=PermissionError), self.assertRaises(PermissionError):
+                route.save(path)
+            self.assertEqual(b"old", path.read_bytes())
+            self.assertEqual([path], list(path.parent.iterdir()))
+
     def test_loading_keeps_one_of_them(self):
         path = Path(self.enterContext(TemporaryDirectory())) / "线.json"
         rows = [dict(x=1, y=1), dict(x=1, y=1), dict(x=2, y=2, scan=False), dict(x=2, y=2, scan=True, stroke_start=True), dict(x=1, y=1)]

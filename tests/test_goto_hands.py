@@ -69,9 +69,47 @@ class TripTests(unittest.TestCase):
         self.assertFalse(self.flown[-1][3])
 
     def test_already_there_does_not_move(self):
-        self.assertEqual("", self.go(Goal("xysg", 1040., 1000., "唤雷遗迹"))[0])
+        self.assertEqual("", self.go(Goal("xysg", 1035., 1000., "唤雷遗迹"))[0])
         self.assertEqual([], self.flown)
         self.assertIn("到了唤雷遗迹", self.task.went[1])
+
+    def test_a_dozen_metres_off_is_not_there(self):
+        """2026-12-31 实机 212616、212813：离要去的地方 11、14 米，一秒就说到了，人没动过。飞的那边十米以内就算到，所以这一小段要它停得近一点，飞完放回去。"""
+        for x in (1044., 1055.):
+            self.at, self.flown, seen, nav = fix(), [], [], NS(arrive_m=10.)
+
+            def fly(region, point, label, direct, seen=seen, nav=nav):
+                seen.append((point.x, direct, nav.arrive_m))
+                self.at = fix(point.x - 4. / .2563)
+                return True, "已到达"
+            with self.subTest(x=x):
+                self.assertEqual("", goto_hands.run(self.task, Goal("xysg", x, 1000., "唤雷遗迹"), nav, lambda: self.at, fly))
+                self.assertEqual([(x, True, goto_hands.ARRIVE_M)], seen)
+                self.assertEqual(10., nav.arrive_m)
+        for fails in (LaunchPaused("坐骑饱腹不够"), None):                  # 飞坏了也放回去；远处去的照他设的半径
+            nav, self.at, seen = NS(arrive_m=10.), fix(), []
+            far = Mock(side_effect=lambda *_: seen.append(nav.arrive_m) or (True, "已到达"))
+            if fails:
+                with self.assertRaises(LaunchPaused):
+                    goto_hands.run(self.task, Goal("xysg", 1055., 1000., "唤雷遗迹"), nav, lambda: self.at, Mock(side_effect=fails))
+            else:
+                goto_hands.run(self.task, Goal("xysg", 1300., 1000., "唤雷遗迹"), nav, lambda: self.at, far)
+                self.assertEqual({10.}, set(seen))
+            self.assertEqual(10., nav.arrive_m)
+
+    def test_a_dozen_metres_that_are_blocked(self):
+        """只差十来米、中间过不去的：停在原地说还差几米，不传送走再绕一大圈飞回来。离得远的照旧再试一次。"""
+        self.assertEqual("路上有东西挡着，绕不过去", self.go(Goal("xysg", 1055., 1000., "唤雷遗迹"), (False, "补飞受阻"), (True, "已到达"))[0])
+        self.assertEqual(1, len(self.flown))
+        self.assertIn("停在离它约 14 米的地方", self.task.went[1])
+        self.assertFalse(vars(self.task).get("_backfill_relocate"))
+        self.at, self.flown, self.short = fix(), [], 12.                   # 飞的那边绕着打转够久了也说到了：还差十来米的照实说
+        self.assertFalse(self.go(Goal("xysg", 1055., 1000., "唤雷遗迹"), (True, "已到达"), (True, "已到达"))[1][0])
+        self.assertIn("停在离它约 12 米的地方", self.task.went[1])
+        self.assertEqual(1, len(self.flown))
+        self.at, self.flown, self.short = fix(), [], 0.
+        self.go(Goal("xysg", 1065., 1000., "唤雷遗迹"), (False, "补飞受阻"), (True, "已到达"))
+        self.assertEqual(2, len(self.flown))
 
     def test_a_second_try_forgets_where_it_got_stuck(self):
         self.task._backfill_blocked = [("xysg", (1300., 1000.))]
@@ -135,6 +173,16 @@ class TripTests(unittest.TestCase):
         self.go(asked)
         self.assertLess(self.flown[-1][1], 4000.)
         self.assertTrue(self.flown[-1][3])
+
+    def test_already_standing_there_in_town(self):
+        """人就在城里那个地方：不替他换成单人模式，也不先传送走再飞回来。"""
+        from src.tasks import city_hands
+        self.at = fix(1055., 1000.)                                       # 城里照旧十五米以内就算在了
+        with patch.object(goto_hands.no_go, "in_city", return_value=True), patch.object(city_hands, "solo", return_value="还是多人模式") as solo:
+            self.go(Goal("xysg", 1000., 1000., "城里"))
+            solo.assert_not_called()
+            self.assertEqual([], self.flown)
+            self.assertTrue(self.task.went[0])
 
     def boss(self, x, y=1000.):
         self.shut = lambda region, a, b: "首领的领地里" if (a - x) ** 2 + (b - y) ** 2 < (75 / .2563) ** 2 else ""

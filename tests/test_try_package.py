@@ -9,7 +9,7 @@ import unittest
 from tools import try_package
 
 GOOD = {"modules": 237, "failed": {}, "outside": {}, "data": "fits", "data_why": "", "version": "v1.1.0", "title": "ok-kibo v1.1.0 China",
-        "app_json": "v1.1.0", "pages": {"simple": ["home"], "advanced": ["home", "hunt"]}, "errors": []}
+        "app_json": "v1.1.0", "pages": {"simple": ["home"], "advanced": ["home", "hunt"]}, "sign": True, "errors": []}
 
 
 class TryPackageTests(unittest.TestCase):
@@ -18,7 +18,7 @@ class TryPackageTests(unittest.TestCase):
 
     def test_each_fault_is_caught(self):
         faults = [dict(failed={"src.kibo.goto": "ModuleNotFoundError: x"}), dict(modules=3), dict(outside={"cv2": r"C:\Python\cv2.pyd"}), dict(data="none"),
-                  dict(version="dev"), dict(title="ok-kibo dev"), dict(app_json="v1.0.8"), dict(pages={"simple": ["home"]}), dict(errors=["Traceback …"])]
+                  dict(version="dev"), dict(title="ok-kibo dev"), dict(app_json="v1.0.8"), dict(pages={"simple": ["home"]}), dict(sign=False), dict(errors=["Traceback …"])]
         for fault in faults:
             with self.subTest(fault=fault):
                 self.assertEqual(1, len(try_package.problems({**GOOD, **fault}, "v1.1.0")))

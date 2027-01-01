@@ -267,7 +267,7 @@ class SayingTests(unittest.TestCase):
                      "没有实机试过", "没改过的请先点停止，改好再开始"):
             self.assertIn(word, said)
         self.assertNotIn("支持", said + whole)
-        for word in ("フィールドボスの登場演出", "キボファイトの招待", "只看不动", "现在能做的只有跑图、捡蛋、捡每日宝箱", "按键"):
+        for word in ("フィールドボスの登場演出", "キボファイトの招待", "只看不动", "现在能做的：跑图；捡蛋、捡每日宝箱、反复打奇波（游戏里的文字是简体中文的才行），每样头一回都先试一个", "按键"):
             self.assertIn(word, whole)
         (said, _), _ = self.told("zh-TW")
         self.assertIn("控制 → 空中騎乘快捷操作，选「長按跳躍」", said)
@@ -286,7 +286,7 @@ class SayingTests(unittest.TestCase):
 
 
 class OnlyRunsTests(unittest.TestCase):
-    """外服还做不了的：捡蛋、打群落在起飞、传送之前就停，一下都不按。以前照样飞过去、下坐骑，到按 F 才被拦，一个蛋都捡不到。"""
+    """画面上还没认出是哪种文字的：捡蛋、打群落在起飞、传送之前就停，一下都不按。以前照样飞过去、下坐骑，到按 F 才被拦，一个蛋都捡不到。"""
 
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -339,10 +339,10 @@ class OnlyRunsTests(unittest.TestCase):
                             on, said, _, task = self.start(source, lang, child, later)
                             self.assertFalse(on)
                             self.assertEqual(1, len(said))
-                            waits = source == EGGS               # 能先试一个的：画面上也要认出是它
-                            for word in (server, "画面上还没认出" if waits else "还没做好", "" if waits else {EGGS: "捡蛋", HUNT: "打群落"}[source], "没有开始"):
+                            for word in (server, "画面上还没认出", "没有开始"):               # 能先试一个的：画面上也要认出是什么文字
                                 self.assertIn(word, said[0])
                             task.info_set.assert_any_call("游戏准备", said[0])
+                            self.assertEqual(source == HUNT, ("跑图状态", f"没打成：{said[0]}") in [call.args for call in task.info_set.call_args_list], "首页照这个开头找缘故")
 
     def test_everything_else_goes_on_as_before(self):
         from src.tasks.KiboRouteTask import EGGS, FULL_MAP, HUNT
@@ -354,7 +354,7 @@ class OnlyRunsTests(unittest.TestCase):
     def test_the_words(self):
         from src.kibo import server_trial
         self.assertEqual(["", ""], [server_trial.why(NS(_game_lang=lang), "egg") for lang in ("zh-CN", None)])
-        self.assertIn("日服现在还不能打群落", server_trial.why(NS(_game_lang="ja"), "hunt"))
+        self.assertIn("画面上还没认出是简体中文", server_trial.why(NS(_game_lang="ja"), "hunt"))
         self.assertEqual("这是韩服，软件没有做韩服", server_trial.why(NS(_game_lang="ko"), "egg"))
 
 

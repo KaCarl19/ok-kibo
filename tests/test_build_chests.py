@@ -1,8 +1,10 @@
 """每天轮换的宝箱在哪：从游戏的表里挑出来，和随包那一份、本机的地形对得上。"""
 from collections import Counter
 import json
+import math
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -42,6 +44,22 @@ class PickTests(unittest.TestCase):
         self.assertEqual([[301, 3, 1.5, 20.25, -3., 3]], found["fls"]["spots"])
 
 
+class FeetTests(unittest.TestCase):
+    """落脚点的高度照真碰撞面算；站不稳的宁可不出表。"""
+
+    def land(self, share):
+        return lambda at: SimpleNamespace(first=lambda east, north, high: at[1] / 100 + east, share=lambda east, north, high, off: share)
+
+    def test_heights_come_from_the_real_surface(self):
+        rows = [[7, 1, 10., 12., 30., 2], [8, 1, 0., 5., 0., 2]]
+        with patch.object(builder, "FEET", {7: ((1., .5), (-1., 0.)), 9: ((0., 1.), (1., 0.))}):
+            self.assertEqual({"7": [[1., .5, 1.12], [-1., 0., -.88]]}, builder.feet(rows, self.land(.75)), "别的图上的不管")
+
+    def test_a_shaky_one_stops_the_whole_thing(self):
+        with patch.object(builder, "FEET", {7: ((1., .5), (-1., 0.))}), self.assertRaisesRegex(ValueError, "7"):
+            builder.feet([[7, 1, 10., 12., 30., 2]], self.land(.74))
+
+
 class ShippedTests(unittest.TestCase):
     """随包那一份。"""
 
@@ -60,8 +78,24 @@ class ShippedTests(unittest.TestCase):
         """不收掉落、不收名字。"""
         self.assertEqual({"schema", "data", "xysg", "fls"}, set(SHIPPED))
         whys = {spot[6] for region in ("xysg", "fls") for spot in SHIPPED[region]["spots"]}
-        self.assertEqual({"", "在禁飞区里", "在首领的领地里", "在山洞里，从旁边也飞不进去", "头顶有东西盖着，从旁边也飞不进去", "旁边没有落脚的地方", "像是裹在石头里，要先看过画面"}, whys)
+        self.assertEqual({"", "在首领的领地里", "在山洞里，从旁边也飞不进去", "头顶有东西盖着，从旁边也飞不进去", "旁边没有落脚的地方", "像是裹在石头里，要先看过画面"}, whys)
         self.assertLess(chest_book.SHIPPED.stat().st_size, 12_000)
+
+    def test_footholds(self):
+        """窄地方才写，一处两个、都去得了，离箱子不远不近：近了踩着它，远了够不着。和工具里挑好的是同一份。"""
+        written = {}
+        for region in ("xysg", "fls"):
+            why = {str(spot[0]): spot[6] for spot in SHIPPED[region]["spots"]}
+            for id, feet in SHIPPED[region]["feet"].items():
+                self.assertEqual(("", 2), (why[id], len(feet)), id)
+                self.assertNotEqual(feet[0], feet[1])
+                for east, north, more in feet:
+                    self.assertTrue(.7 <= math.hypot(east, north) <= 2.3 and abs(more) < 1., (id, east, north, more))
+                written[int(id)] = tuple((east, north) for east, north, _ in feet)
+        self.assertEqual(builder.FEET, written)
+        feet = {spot.id: spot.feet for region in ("xysg", "fls") for spot in chest_book.spots(region) if spot.feet}
+        self.assertEqual(set(builder.FEET), set(feet))
+        self.assertEqual(((0., 1.4, -.04), (0., -1.4, -.04)), feet[102013])
 
     @unittest.skipUnless((builder.HARVEST / builder.TABLES).is_dir(), "这台电脑上没有解包的表")
     def test_same_as_the_tables(self):
@@ -91,6 +125,21 @@ class TerrainTests(unittest.TestCase):
                     self.skipTest("本机的地形不是随包这份算的时候那一版")
                 rows = SHIPPED[region]["spots"]
                 self.assertEqual(rows, builder.judge(region, data, [spot[:6] for spot in rows]))
+
+    def test_this_computer_agrees_with_the_footholds(self):
+        """这台电脑的地形也认：没有水、不在圈里、头顶空着、高度差不多，一个都没被去掉。没写的那几十处和以前一样。"""
+        from src.kibo import chest_pick
+        with patch.object(no_go, "CONFIG", no_go.BUNDLED):
+            for region, data in self.data.items():
+                ground = builder.ground(data)
+                shut = no_go.zones(region, ground.scale, True, True)
+                self.assertEqual({"xysg": 1, "fls": 6}[region], sum(bool(spot.feet) for spot in chest_book.spots(region)))
+                for spot in chest_book.spots(region):
+                    if not spot.feet:
+                        continue
+                    x, z = data.world(spot.x, spot.y)
+                    found = [(*data.world(u, v), high) for u, v, high in chest_pick.beside(ground, spot, shut, ())]
+                    self.assertEqual([*spot.feet], [tuple(round(float(value), 2) for value in (east - x, north - z, high - spot.height)) for east, north, high in found], spot.id)
 
     def test_the_list_of_ones_to_look_at_is_still_true(self):
         from src.kibo import chest_pick

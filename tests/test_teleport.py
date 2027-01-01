@@ -1,3 +1,4 @@
+import ok.task.exceptions  # noqa: F401  用例里换掉的只是 BaseTask，别的模块要的这几种错先装进来
 import unittest
 import runpy
 from pathlib import Path
@@ -71,6 +72,16 @@ class TeleportTest(unittest.TestCase):
                         task.click.assert_called_with(.871, .926)
                     task.swipe_relative.assert_called_once()
 
+    def test_icons_on_top_of_each_other(self):
+        """弗利斯城的节点和「奇波对决」叠在一起：点下去弹出来的不是面板，是几行名字。在里面点它，不能连点五回都说没面板。"""
+        from src.tasks.KiboRouteTask import KiboRouteTask
+        frame, box = np.zeros((1080, 1920, 3), np.uint8), lambda name, y: SimpleNamespace(name=name, x=1208, y=y, width=150, height=24)
+        for names, want in ((("弗利斯城邦", "弗利斯城·星脉节点", "奇波对决"), (1283 / 1920, 612 / 1080)), (("弗利斯城邦", "奇波对决"), None),
+                            (("弗利斯城·星脉节点", "弗利斯城·星脉节点"), None), ((), None)):
+            task = SimpleNamespace(ocr=lambda *zone, frame, names=names: [box(name, 550 + 50 * k) for k, name in enumerate(names)])
+            with self.subTest(names=names):
+                self.assertEqual(want, KiboRouteTask._in_the_stack(task, frame, "弗利斯城·星脉节点"))
+
     def test_the_map_is_dragged_quickly_until_a_drag_does_nothing(self):
         """后台桌面里拖图，松手前会停一下，图不会滑，拖快些、少等些；上一下没拖动的，慢慢拖、多等一会儿。拖得准不准写进记录。"""
         path = Path(__file__).resolve().parents[1] / "src/tasks/KiboRouteTask.py"
@@ -106,7 +117,8 @@ class TeleportTest(unittest.TestCase):
 
     def test_a_point_beside_the_zoom_slider_is_moved_away_first(self):
         """弗利斯实飞：拖到位以后，要去的传送点正好贴着底下那条缩放条，点击被它吃掉，两个蛋巢都说「未确认传送点面板」。
-        先再拖一下让它离开那里；地图已经拖到边、挪不动的，只好就在那里点。"""
+        先再拖一下让它离开那里；地图已经拖到边、挪不动的，只好就在那里点。
+        2026-12-30 新芽实飞：正好压在左上角的等级按钮底下，点开的是等级面板。那里绝不点，挪不动就缩小地图再找。"""
         path = Path(__file__).resolve().parents[1] / "src/tasks/KiboRouteTask.py"
         with patch.dict("sys.modules", {"ok": SimpleNamespace(BaseTask=object)}):
             task_type = runpy.run_path(str(path))["KiboRouteTask"]
@@ -116,14 +128,16 @@ class TeleportTest(unittest.TestCase):
         panel[:, 960:] = 235
         panel[655:680, 998:1229] = 50
         game = np.random.default_rng(0).integers(0, 255, (720, 1280, 3), dtype=np.uint8)
-        low = (2102, 1719)                                                  # 目标在屏幕的 (.42, .89)
-        for centers, drags, at in (([low, (2000, 2000)], 1, (.5, .5)), ([low, low, low], 2, (.42, .89))):
+        low, level = (2102, 1719), (2486, 2245)                             # 目标在屏幕的 (.42, .89)；(.12, .16)
+        for centers, drags, at in (([low, (2000, 2000)], 1, (.5, .5)), ([low, low, low], 2, (.42, .89)),
+                                   ([level, (2000, 2000)], 1, (.5, .5)), ([level, level, level, (2000, 2000)], 2, (.5, .5))):
             with self.subTest(at=at):
                 task = Mock()
                 task._map_title_visible.side_effect = lambda frame=None: frame is not game
                 task._panel_visible, task._loading_screen = task_type._panel_visible, task_type._loading_screen
                 pressed = lambda t=task: any(c.args == (.871, .926) for c in t.click.call_args_list)
-                task.next_frame.side_effect = lambda t=task: game if pressed(t) else panel if t.click.called else np.zeros_like(panel)
+                picked = lambda t=task: any(c.args[1] < .92 for c in t.click.call_args_list)          # 「−」在最底下，点它不出面板
+                task.next_frame.side_effect = lambda t=task, picked=picked: game if pressed(t) else panel if picked() else np.zeros_like(panel)
                 task.ocr.return_value = [SimpleNamespace(name="节点A")]
                 state = Mock(side_effect=[SimpleNamespace(located=True, region="xysg", x=1400, y=2000, m_per_px=.25),
                                           SimpleNamespace(located=True, region="xysg", x=2010, y=2000)])
@@ -131,7 +145,8 @@ class TeleportTest(unittest.TestCase):
                         patch("src.kibo.teleport.register", side_effect=[(1, c, .7) for c in centers]):
                     self.assertTrue(task_type._teleport_to_start(task, route, state))
                 self.assertEqual(drags, task.swipe_relative.call_count)
-                self.assertEqual(at, tuple(round(v, 2) for v in task.click.call_args_list[0].args))
+                spots = [tuple(round(v, 2) for v in c.args) for c in task.click.call_args_list if c.args[1] < .92]          # 「−」在最底下
+                self.assertEqual(at, spots[0])
 
     def test_retries_teleport_button_until_map_closes(self):
         path = Path(__file__).resolve().parents[1] / "src/tasks/KiboRouteTask.py"
@@ -321,6 +336,14 @@ class BlindTeleportTest(unittest.TestCase):
     def test_map_already_shows_the_right_region(self):
         self.check_blind_transfer(SimpleNamespace(located=False, region=None, m_per_px=None), shown="新芽山谷")
 
+    def test_a_map_the_software_does_not_have(self):
+        """人在镜花洲：认不出位置的、定位硬说在新芽的，都先换到要去的那张图，只换一回。"""
+        self.check_blind_transfer(SimpleNamespace(located=False, region=None, m_per_px=None), shown="镜花洲")
+        self.check_blind_transfer(SimpleNamespace(located=True, region="xysg", x=5000, y=5000, m_per_px=.25), shown="镜花洲", trusted=True)
+
+    def test_a_title_that_cannot_be_read_is_worth_one_more_try(self):
+        self.check_blind_transfer(SimpleNamespace(located=True, region="xysg", x=5000, y=5000, m_per_px=.25), trusted=True)
+
     def check_blind_transfer(self, lost, changing=False, shown=None, trusted=False):
         path = Path(__file__).resolve().parents[1] / "src/tasks/KiboRouteTask.py"
         with patch.dict("sys.modules", {"ok": SimpleNamespace(BaseTask=object)}):
@@ -419,6 +442,38 @@ class TransferSafetyTests(unittest.TestCase):
         self.assertNotIn("地图标题", str(got.exception))
         self.assertEqual([("m",), ("m",)], [call.args for call in self.task.send_key.call_args_list])
         self.assertTrue(self.task.click.called)
+
+    def test_a_whole_round_unheard_asks_whether_any_key_is_heard(self):
+        """三下都没开、人还在大世界里：先问是不是一下按键都不理了（deaf_hands）。不理的整趟停，不是传送失败；又开着了的接着传；不是的照旧。"""
+        from src.tasks.KiboRouteTask import LaunchPaused, deaf_hands
+        self.task._world_hud = lambda frame: True
+        self.task._close_map_ui = Mock()
+        for answer, raised, said in ((True, RuntimeError, "面板标题"), (False, RuntimeError, "未确认地图标题"), (LaunchPaused(deaf_hands.DEAF), LaunchPaused, "收不到按键")):
+            shown = [False]
+
+            def settle(task, state, began, answer=answer, shown=shown):
+                self.assertEqual(3, task.send_key.call_count)
+                self.assertLess(began, self.clock)
+                if isinstance(answer, Exception):
+                    raise answer
+                shown[0] = answer
+                return answer
+            self.task.send_key.reset_mock()
+            self.task.click.reset_mock()
+            self.task._transfer_pending = False
+            self.task.ocr = lambda x, *_, shown=shown, **__: [SimpleNamespace(name="冒险地图" if x == 0 and shown[0] else "其他节点")]          # 停在传送按钮前就够了
+            self.task.next_frame.side_effect = lambda: self.panel if self.task.click.called else self.map_frame
+            with self.subTest(answer=str(answer)), patch.object(deaf_hands, "settle", settle), self.assertRaisesRegex(raised, said):
+                self.run_transfer()
+            self.assertEqual(answer is True, self.task.click.called)
+
+    def test_the_first_press_that_leaves_the_world_is_not_asked_about(self):
+        from src.tasks.KiboRouteTask import deaf_hands
+        self.task._world_hud = lambda frame: False
+        self.task.ocr = lambda *_, **__: [SimpleNamespace(name="商城")]
+        with patch.object(deaf_hands, "settle") as settle, self.assertRaisesRegex(RuntimeError, "地图标题"):
+            self.run_transfer()
+        settle.assert_not_called()
 
     def test_detail_then_distant_pin_zooms_and_registers_again(self):
         self.task.log_debug = self.task._still = Mock()

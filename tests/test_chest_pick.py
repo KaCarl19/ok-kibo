@@ -109,6 +109,64 @@ class BesideTests(unittest.TestCase):
         self.assertGreater(found[-1][0], 0)
 
 
+class FeetTests(unittest.TestCase):
+    """随包写着落脚点的那几处：排在前面，当场再查一遍；一处都用不了的回到原来那一套。"""
+
+    def beside(self, ground, *feet, shut=(), bosses=(), near=(), at=None):
+        """feet 是从箱子往东、往北、比箱底高几米。返回 (用的是不是随包的, 换回同样三个数)。"""
+        one, plain = at or spot(), at or spot()
+        old = chest_pick.beside(ground, SimpleNamespace(**vars(plain)), shut, bosses, near)
+        one.feet = feet
+        x, z = ground.data.world(one.x, one.y)
+        got = chest_pick.beside(ground, one, shut, bosses, near)
+        places = [(east - x, north - z, high - one.height) for east, north, high in ((*ground.data.world(u, v), high) for u, v, high in got)]
+        return got != old, [tuple(round(float(value), 2) for value in place) for place in places]
+
+    def test_they_come_first_in_the_order_given(self):
+        """方向、先后照写的来，附近的刷新点、往哪边跑得开都不改它。"""
+        feet = (0., 1.4, -.04), (-.87, -.5, .27)
+        self.assertEqual((True, [*feet]), self.beside(make(), *feet))
+        self.assertEqual((True, [*feet]), self.beside(make(), *feet, near=[px(0, 5)]))
+        found = chest_pick.beside(make(), SimpleNamespace(**vars(spot()), feet=feet), (), ())
+        self.assertLess(found[0][1], 4096., "北边在图的上头")
+
+    def test_the_height_is_the_one_that_was_shipped(self):
+        """开发机照真碰撞面算的，比这台电脑一米一格的准。"""
+        self.assertEqual((True, [(1., 0., .9)]), self.beside(make(), (1., 0., .9)))
+        self.assertEqual((True, [(1., 0., -.9)]), self.beside(make(), (1., 0., -.9)))
+
+    def test_a_computer_that_disagrees_is_believed(self):
+        """差到一米以上的当没有：游戏更新以后，不会照旧数往下跳。脚下什么都没有的也一样。"""
+        for more in (1.2, -1.2):
+            self.assertEqual((True, [(0., 1.4, 0.)]), self.beside(make(), (1., 0., more), (0., 1.4, 0.)))
+        ground = make(height=lambda x, z: 100. if x < 1 else 60.)
+        self.assertEqual((True, [(-1.4, 0., 0.)]), self.beside(ground, (1.4, 0., 0.), (-1.4, 0., 0.)))
+
+    def test_only_the_square_under_the_feet_counts(self):
+        """窄地方旁边一米就有石头、栏杆：连旁边一圈一起看，好好的也会说对不上。"""
+        self.assertEqual((True, [(.6, .6, 0.)]), self.beside(make(items=[(1, 1, 2, 2, 99, 102)]), (.6, .6, 0.)))
+
+    def test_never_in_water(self):
+        """真碰撞面里没有水，算出来满分的四个方向其实全是水（100707）。"""
+        ground = make(height=lambda x, z: 90. if x > 1 else 100., water=100.)
+        self.assertEqual((True, [(-1.4, 0., 0.)]), self.beside(ground, (1.4, 0., 0.), (-1.4, 0., 0.)))
+
+    def test_never_in_a_ring_or_under_something(self):
+        for more in (dict(bosses=[boss(31, 0, 30)]), dict(shut=[zone(1, -5, 9, 5)])):
+            self.assertEqual((True, [(-1.4, 0., 0.)]), self.beside(make(), (1.4, 0., 0.), (-1.4, 0., 0.), **more))
+        self.assertEqual((True, [(-2.2, 0., 0.)]), self.beside(make(items=[(1, -4, 9, 4, 103, 110)]), (2.2, 0., 0.), (-2.2, 0., 0.)))
+
+    def test_none_left_goes_back_to_the_old_way(self):
+        for ground, feet in ((make(), ((1., 0., 3.),)), (make(height=lambda x, z: 90. if x > 1 else 100., water=100.), ((1.4, 0., 0.),))):
+            used, found = self.beside(ground, *feet)
+            self.assertFalse(used)
+            self.assertTrue(found)
+
+    def test_nothing_shipped_changes_nothing(self):
+        for ground in (make(), make(height=lambda x, z: 100. if x < 1 else 60.), make(items=[(4, -10, 8, 10, 95, 130)])):
+            self.assertFalse(self.beside(ground)[0])
+
+
 class WayTests(unittest.TestCase):
     def ways(self, ground, at=None, shut=(), bosses=()):
         return chest_pick.ways(ground, at or spot(), shut, bosses)
@@ -155,6 +213,76 @@ class WayTests(unittest.TestCase):
         self.assertEqual(90., found[-1])
         wet = self.ways(make(height=lambda x, z: 99. if x > 10 else 100., water=99.5))
         self.assertEqual([22.5 * k for k in range(1, 8)], sorted(wet[-7:]))
+
+
+class LookoutTests(unittest.TestCase):
+    """旁边没有路跑的：传送走再飞回来，停在哪处半空看它（chest_pick.lookouts）。"""
+
+    def at(self, ground, one=None, shut=(), bosses=()):
+        """[(离箱子往东, 往北, 比它高)]。"""
+        one = one or spot()
+        x, z = ground.data.world(one.x, one.y)
+        return [(*(a - b for a, b in zip(ground.data.world(u, v), (x, z))), high - one.height) for u, v, high in chest_pick.lookouts(ground, one, shut, bosses)]
+
+    def test_near_enough_and_above_it(self):
+        found = self.at(make())
+        self.assertTrue(found)
+        for east, north, up in found:
+            self.assertTrue(24.9 <= math.hypot(east, north) <= 35.1, (east, north))
+            self.assertGreaterEqual(up, 5.)
+        self.assertAlmostEqual(30., math.hypot(*found[0][:2]), delta=.1)
+
+    def test_on_a_peak_too(self):
+        """站在尖顶上、四面都是崖，哪边都跑不开的：照样停得住。比它高，不是比那边的地高。"""
+        ground = make(height=lambda x, z: 100. if math.hypot(x, z) < 4 else 40.)
+        self.assertEqual((), chest_pick.ways(ground, spot(), (), ()))
+        self.assertTrue(self.at(ground) and all(up >= 5. for *_, up in self.at(ground)))
+
+    def test_nothing_around_and_nothing_overhead(self):
+        """四周一圈的树、石头都在脚底下，头上一直到天都没有盖的；太高的山包旁边不去。"""
+        trees = [(14, -60, 60, 60, 95, 112), (-60, 20, 60, 60, 160, 170), (-60, -60, 60, -20, 95, 190)]
+        for east, north, up in self.at(make(items=trees)):
+            self.assertLess(north, 20 - 5., "头顶盖着的")
+            self.assertGreater(north, -20 + 5., "一百米高的崖")
+            if east > 14 - 5.:
+                self.assertGreaterEqual(up, 12. + 2.)
+
+    def test_never_in_a_boss_ring_or_a_closed_zone(self):
+        for more, far in ((dict(bosses=[boss(70, 0, 60)]), lambda east, north: math.dist((east, north), (70, 0)) - 60.), (dict(shut=[zone(10, -60, 60, 60)]), lambda east, north: 10. - east)):
+            found = self.at(make(), **more)
+            self.assertTrue(found)
+            for east, north, _ in found:
+                self.assertGreaterEqual(far(east, north), 4.9, (east, north))
+        self.assertEqual([], self.at(make(), bosses=[boss(0, 0, 60)]))
+
+    def test_the_ones_that_can_see_it_come_first(self):
+        """中间有石头挡着的排后面。从旁边进去的只要看得见的：一处都没有，就是在里面。"""
+        wall = make(items=[(8, -30, 12, 30, 95, 106)])
+        found = self.at(wall)
+        self.assertEqual((True, True), (found[0][0] < 8., found[-1][0] > 12.))
+        cave = [(-15, -15, 15, 15, 104, 110), (-15, -15, 15, -5, 95, 110), (-15, 5, 15, 15, 95, 110), (-15, -15, -5, 15, 95, 110)]
+        for walls, seen in ((cave, True), ([*cave, (13, -15, 15, 15, 95, 110)], False)):           # 东边开着口；口也堵上
+            one = spot()
+            self.assertTrue(self.at(make(items=walls), one))
+            one.side = side_way.Side(90., 20., 0., 0., 0., 2.)
+            found = self.at(make(items=walls), one)
+            self.assertEqual(seen, bool(found))
+            self.assertTrue(all(east > 20. for east, *_ in found))
+
+    def test_not_past_the_edge(self):
+        """出了能飞的边界的那几处不要：一起飞就被挡回来。"""
+        ground = make()
+        for allowed, some in ((lambda a, b: a[0] > 0. and ground.data.world(*a)[0] < 0., True), (lambda a, b: False, False)):
+            found = chest_pick.lookouts(ground, spot(), (), (), allowed)
+            self.assertEqual(some, bool(found))
+            self.assertTrue(all(ground.data.world(*at[:2])[0] < 0. for at in found))
+
+    def test_seeing_it_from_where_you_really_are(self):
+        """停得比挑好的高，洞口的上沿就把箱子挡住了：同一处，低的看得见，高的看不见。"""
+        ground = make(items=[(-15, -15, 15, 15, 104, 110), (-15, -15, -5, 15, 95, 110)])
+        x, z = ground.data.world(spot().x, spot().y)
+        out = ground.data.pixel(x + 30., z)
+        self.assertEqual((True, False), tuple(chest_pick.sees(ground, spot(), out, high) for high in (105., 135.)))
 
 
 class ClosedTests(unittest.TestCase):

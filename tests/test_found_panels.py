@@ -146,9 +146,10 @@ class Data(Plain):
     def test_how_the_place_is_known(self):
         from src.ui.panels.p_found import old_of
         said = [old_of([record(at(22, 9), note=note, accuracy_m=off)])[0].how for note, off in
-                (("小地图图标推算", 7.6), ("小地图边缘方向", 55), ("小地图多方位交会", 11), ("", None))]
+                (("小地图图标推算", 7.6), ("小地图边缘方向", 55), ("小地图多方位交会", 11), ("照画面标记推的位置", 18), ("小地图位置＋画面标记", 8), ("", None))]
         self.assertEqual(["看小地图上的图标认出来的，大约差 8 米。", "只在小地图边上看到过，位置是估的，大约差 55 米。",
-                          "从几个方向都看到过，算出来的位置，大约差 11 米。", "位置是认出来的，可能差一点。"], said)
+                          "从几个方向都看到过，算出来的位置，大约差 11 米。", "照它头上的标记推出来的位置，大约差 18 米。飞近了会对得更准。",
+                          "看小地图上的图标认出来的，大约差 8 米。", "位置是认出来的，可能差一点。"], said)
 
     def test_days_and_sizes(self):
         from src.ui.panels.p_found import day_words, run_when, size_words
@@ -432,6 +433,7 @@ class Runs(Board):
                 (last(ended="stopped", why="found", reopened=1), "新芽山谷，没跑完，发现 2 只",
                  ["停在第 2 段，共 3 段。", "停下来是因为：发现了一只，按你选的停下来。", "掉线重开过 1 次。", "画面已经清掉了，日志和小结还在。"]),
                 (last(whole=False, ended="done", missed=None), "新芽山谷，飞了一条自己的线，发现 2 只", ["画面已经清掉了，日志和小结还在。"]),
+                (last(whole=False, route="auto", ended="done", missed=None), "新芽山谷，飞了今天还没看过的地方，发现 2 只", ["画面已经清掉了，日志和小结还在。"]),
                 (last(whole=False, route="goto", regions=("fls",), ended="done", found=0, missed=None), "弗利斯城邦，去一个地方，没有新的",
                  ["画面已经清掉了，日志和小结还在。"]),
                 (last(whole=False, route="eggs", regions=("fls",), ended="done", found=0, missed=None), "弗利斯城邦，去捡蛋了，没有新的",
@@ -594,6 +596,21 @@ class Browsing(Page):
         self.shell._wrong_at -= 30                                 # 过了半分钟，标记没再变过，也自己补上
         self.shell.beat()
         self.wait(lambda: wrong() == ["k1", "k2"])
+
+    def test_a_special_mimic_the_trip_found_first(self):
+        """捡宝箱的那条线先认准的，界面照样写进长期记录：不写的话凌晨 4 点一清空就没了。没写成的过一阵再写。"""
+        from src.kibo.records import MIMIC, RecordBook
+        self.seen_today("它")
+        kept = lambda: [(one.mark_id, one.source) for one in RecordBook().all()]
+        next(one for one in self.store.data["marks"] if one["id"] == "它").update(mimic=102106, snap={"why": "宝箱怪不住在刷新点上"})
+        with patch.object(RecordBook, "mimic", side_effect=OSError("正被占着")), patch("src.ui.panels.shell.logger"):
+            self.store.version += 1
+            self.shell.beat()
+            self.wait(lambda: "wrong" not in self.shell._busy)
+        self.assertNotIn(("它", MIMIC), kept())
+        self.shell._wrong_at -= 30
+        self.shell.beat()
+        self.wait(lambda: kept() == [("它", MIMIC)])
 
     def test_what_he_ticked_shows_and_stays(self):
         """点「抓到了」：列表收到后面，地图跟着变，长期记录写上一笔，过了 4 点还看得出来。点错改得回来，只数一只不少。"""
@@ -762,7 +779,20 @@ class Browsing(Page):
         shell.do(SimpleNamespace(do="pick_find", arg="b"))
         one = self.body("one")
         self.assertEqual("没飞近看清过，位置大约差 25 米。跑图的最后，软件会自己飞过去看一眼。", one.how.text())
-        self.assertEqual((True, False, False, False), tuple(button.isVisible() for button in (one.see, one.got, one.none, one.bad)))
+        self.assertEqual((True,) * 4 + (False,), tuple(button.isVisible() for button in (one.see, one.got, one.none, one.bad, one.here)), "没看清的也说得出抓到了没有（玩家 2026-12-30）")
+        for button, tag, group, total in ((one.none, "去了没有", "今天标过的", 2), (one.got, "已经抓到了", "今天标过的", 3)):
+            button.clicked.emit()
+            env.pump()
+            self.tick()
+            rows = self.body("history").list.rows
+            self.assertEqual(["a", "d", "b"] if tag == "去了没有" else ["a", "b", "d"], [row.id for row in rows.rows if not isinstance(row, tuple)])
+            self.assertIn(tag, rows.said(next(row for row in rows.rows if getattr(row, "id", "") == "b")))
+            self.assertIn(f"一共 {total} 只", self.body("history").total.text(), "抓到了的算一只，去了没有的不算")
+            self.assertEqual((False, True), (one.got.isVisible(), one.here.isVisible()))
+            one.here.clicked.emit()
+            env.pump()
+            self.tick()
+            self.assertTrue(one.got.isVisible(), "点错了改得回来")
         with patch.object(type(page), "_focus_mark") as focus:
             one.see.clicked.emit()
         self.assertEqual("那只没看清的奇波", focus.call_args.args[1])
@@ -937,8 +967,17 @@ class Cleaning(Page):
                              ([at + 30 * day, size], True), (True, True), ("?", True)):                # 电脑的钟往回拨过；1.2.2 以前只记着问过
             with self.subTest(asked=asked):
                 self.ask_ages_ago(asked)
+                if again:
+                    self.wait(lambda: "clean" in self.shell.notes)          # 数大小和问是后台前后两件，电脑忙的时候中间有空档
                 self.assertEqual(again, "clean" in self.shell.notes)
         self.assertEqual(7, len(self.pictures()), "再问几次也绝不替他点头")
+
+    def test_asked_at_the_end_of_a_second(self):
+        """后半秒问的，马上再看：刚问过，不再问。以前四舍五入记到了后一秒，像是钟往回拨了。"""
+        self.runs(7)
+        with patch("src.ui.panels.shell.time.time", return_value=time.time() // 1 + .9):
+            self.finish_a_run()
+            self.assertFalse(self.shell._ask_clean(self.shell._seen()["clean_ask"][1]))
 
     def test_no_means_never_again(self):
         self.runs(7)

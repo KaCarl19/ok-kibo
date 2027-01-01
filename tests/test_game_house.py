@@ -103,6 +103,29 @@ class ScreenTests(unittest.TestCase):
             self.assertFalse(game_screen.back())
         self.assertEqual(([], False), (self.registry.wrote, self.file.exists()))
 
+    def test_an_account_that_keeps_a_window(self):
+        """每个号还各存一份：存着窗口的，登录以后游戏自己换回去。他接着在游戏里换成全屏的，关了照他的（2026-12-30 实机：又给改回了 1280×720 的窗口）。"""
+        self.fill(3)
+        mode = next(row for row in self.registry.rows if row[0] == MODE)
+        self.open.return_value = True
+        with patch.dict(sys.modules, winreg=self.registry):
+            self.assertFalse(game_screen.mind(), "还是软件换的那样：关了照旧还他")
+            self.assertTrue(self.file.exists())
+            mode[1] = 3
+            self.registry.wrote.clear()
+            self.assertTrue(game_screen.mind())
+            self.assertFalse(game_screen.mind())
+            mode[1], self.open.return_value = 1, False
+            self.assertFalse(game_screen.back())
+        self.assertEqual([], self.registry.wrote)
+
+    def test_the_watcher_minds_it(self):
+        seen, leaving = [], Mock(is_set=Mock(side_effect=[False, False, True]))
+        self.open.side_effect = [True, True]
+        with patch.object(game_screen, "mind", lambda: seen.append(1)), patch.object(game_screen, "back"), patch.object(game_launcher, "look_once"):
+            game_launcher.watch_version(lambda: None, leaving)
+        self.assertEqual([1, 1], seen)
+
     def test_what_cannot_be_noted_down_is_not_changed(self):
         with patch.object(Path, "write_text", side_effect=OSError("满了")), self.assertLogs(game_screen.logger, "WARNING"):
             self.assertFalse(self.fill(3))

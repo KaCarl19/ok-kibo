@@ -12,7 +12,7 @@ from unittest import mock
 
 import numpy as np
 
-from src.kibo import account
+from src.kibo import account, scan_range
 from src.kibo.kibo_marks import KiboMarks, is_confirmed
 from src.kibo.records import BEIJING, RecordBook
 
@@ -1070,6 +1070,75 @@ class MeetTest(KeeperCase):
             self.assertEqual(self.book.tag, account.meet(self.nap))
 
 
+class MeantTest(KeeperCase):
+    """挂机单子是给哪个号定的：开工以前认准了不是它，或者认不出来，都不开始。"""
+
+    def setUp(self):
+        super().setUp()
+        self.enterContext(mock.patch.object(account, "_keeper", self.keeper))
+        self.enterContext(mock.patch.object(account, "at", lambda *_: self.book))
+        self.enterContext(mock.patch.object(account, "_meant", lambda: self.meant))
+        self.meant, self.naps = "", []
+        self.tick(SMALL, times=account.NEW)
+        self.tick("", here=False, times=account.AWAY_S + 1)
+        self.tick(BIG, times=account.NEW)
+
+    nap = MeetTest.nap
+
+    def away(self, uid):
+        """退出去，再用 uid 登进来，还没认。"""
+        self.meant = self.book.tag
+        self.tick("", here=False, times=account.AWAY_S + 1)
+        self.uid = uid
+
+    def test_same_account_goes_on(self):
+        self.away(BIG)
+        self.assertEqual(self.meant, account.meet(self.nap))
+        account.entered(self.nap)
+
+    def test_another_account_is_not_started(self):
+        for ask in (account.meet, account.entered):
+            self.away(SMALL)
+            with self.assertRaisesRegex(account.Stuck, "第 2 个号.*第 1 个号"):
+                ask(self.nap)
+            self.assertEqual(self.book.id_of(SMALL), self.book.now, "号照样认、照样分开，只是单子不做")
+            self.meant = ""
+            self.assertEqual(self.book.tag, account.meet(self.nap), "不是单子开始的，照旧")
+            self.tick("", here=False, times=account.AWAY_S + 1)
+            self.tick(BIG, times=account.NEW)
+
+    def test_cannot_tell_is_not_started(self):
+        self.away("")
+        with self.assertRaisesRegex(account.Stuck, "认不出"):
+            account.meet(self.nap)
+        with self.assertRaisesRegex(account.Stuck, "认不出"):
+            account.meet(self.nap)                           # 已经当没换放过去的，也要再认一遍
+        with mock.patch.object(account, "_waived", lambda: True):
+            self.assertEqual(self.meant, account.meet(self.nap), "他看过那句话、说就照这个做的")
+            self.uid = SMALL
+            self.keeper.let_go()
+            with self.assertRaisesRegex(account.Stuck, "第 2 个号.*第 1 个号"):
+                account.meet(self.nap)                       # 认出来是别的号，他那句话就不算了
+            self.tick("", here=False, times=account.AWAY_S + 1)
+        self.uid = BIG
+        self.assertEqual(self.meant, account.meet(self.nap))
+
+    def test_looks_again_after_giving_up(self):
+        """站在大世界里一分钟认不出来，当没换放过去了：不叫它就再也不看。叫一声，重新认；认准了的不动。"""
+        self.assertTrue(account.look_again())
+        self.assertTrue(account.proven(), "认准了的不动")
+        self.keeper.let_go()
+        self.assertEqual((True, ""), (self.keeper.sure, account.proven()))
+        self.tick(BIG, times=5)
+        self.assertEqual("", account.proven())
+        self.keeper._turn.acquire()
+        self.assertFalse(account.look_again(), "正忙着认，不在界面线程里等")
+        self.keeper._turn.release()
+        self.assertTrue(account.look_again())
+        self.tick(BIG, times=account.KNOWN)
+        self.assertEqual(self.book.tag, account.proven())
+
+
 class EnteredTest(KeeperCase):
     """游戏刚打开、刚进大世界：可能是用另一个号登进去的。跑图、作业、软件打开都走 camera.enter_world 这一条路。"""
 
@@ -1166,6 +1235,12 @@ class SweepTest(Case):
         self.assertEqual(0, self.covered())
         self.assertGreater(self.sweep.tracker.version, version)          # 界面靠它知道要重画
         self.assertEqual((True, 77., 77.), (self.sweep.tracker.enabled, self.sweep.tracker.foot_radius, self.sweep.tracker.mount_radius))
+        with scan_range.pretend(100):
+            self.sweep.tracker.wide = True                               # 半径是照改过的范围换上的，换了号还记得：改回一百米跟着退
+            self.come(BIG)
+            self.assertTrue(self.sweep.tracker.wide)
+            self.come(SMALL)
+            self.sweep.tracker.wide = False
         self.sweep.flush()                                               # 没飞过也存一份，开没开扫图记在里面
         self.assertTrue((self.root / "map_sweep.json").exists())
         self.come(BIG)

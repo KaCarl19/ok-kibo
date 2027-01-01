@@ -542,6 +542,16 @@ class FlyOffTests(unittest.TestCase):
 
 
 class HomeTests(unittest.TestCase):
+    def test_bad_save_keeps_old_book_without_a_draft(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "now.json"
+            work.keep(path, {"原来": [1, 2]})
+            old = path.read_bytes()
+            with self.assertRaises(TypeError):
+                work.keep(path, {"第一项": [3, 4], "坏的": object()})
+            self.assertEqual(old, path.read_bytes())
+            self.assertEqual([path], list(path.parent.iterdir()))
+
     """看家园：照步骤做，等到了才做下一步；一步两次都不成就停。"""
 
     def setUp(self):
@@ -1542,7 +1552,9 @@ class FightTests(unittest.TestCase):
         self.walk.start()
         self.addCleanup(self.walk.stop)
         self.here = SimpleNamespace(fix=True, region="xysg", x=1000., y=1000., m_per_px=.5)
-        service = SimpleNamespace(state=lambda: self.here, special_kibo_at=0., clock=lambda: 1e9)
+        from src.kibo.map_service import MapService
+        self.kept = None                                                   # 最后认准在哪、过了几秒，见 MapService.lately
+        service = SimpleNamespace(state=lambda: self.here, lately=lambda seconds: self.kept if self.kept and self.kept[1] <= seconds else None, special_kibo_at=0., by_float=False, _ring_far=False, clock=lambda: 1e9, beside=lambda: MapService.beside(service))
         stack.enter_context(patch("src.kibo.map_service.MapService.ensure_running", return_value=service))
         stack.enter_context(patch("src.kibo.map_service.MapService.running", return_value=service))
         self.service, self.bosses = service, [(3000., 1000.)]
@@ -1664,12 +1676,12 @@ class FightTests(unittest.TestCase):
         self.assertEqual("world_walk", recognise(unsure).scene)
         self.assertTrue(self.fight(unsure).ok)
 
-    def test_never_jumps_off_when_the_ground_does_not_come(self):
+    def test_a_mount_that_only_flies_is_left_after_enough_descents(self):
+        """只会飞的坐骑落了地也写着「提升高度」。降够了就下来：真还悬着的，掉下去也不掉血（主人 2026-12-24）。"""
         rider = Rider(drops=99)
         got = self.fight(hands=self.hands(who=rider))
-        self.assertEqual((False, []), (got.ok, self.made))
-        self.assertNotIn(("key", "t"), rider.sent)
-        self.assertIn("自己", got.text)
+        self.assertTrue(got.ok)
+        self.assertEqual([("key", "ctrl")] * work.DROPS + [("key", "t")], [row for row in rider.sent if row[0] == "key"][:work.DROPS + 1])
 
     def test_a_mount_that_stays_under_you_stops_it(self):
         rider = Rider(stuck=True)
@@ -1743,6 +1755,29 @@ class FightTests(unittest.TestCase):
         got = self.fight()
         self.assertEqual((False, []), (got.ok, self.made))
         self.assertIn("地图", got.text)
+
+    def test_the_place_was_lost_a_moment_ago(self):
+        """刚停下、这一会儿认不出位置：几秒前认准过的照样拿来问首领，这几秒里可能走开的也算在里面。太久的、离首领不够远的，照旧不打。"""
+        self.here.fix = False
+        for age, boss, good in ((2., 1400., True), (2., 1170., False), (6., 1400., False)):
+            self.bosses = [(boss, 1000.)]
+            self.made.clear()
+            self.kept = SimpleNamespace(**vars(self.here)), age
+            with self.subTest(age=age, boss=boss):
+                self.assertEqual(good, self.fight().ok)
+
+    def test_the_time_it_waited_counts_too(self):
+        """先等的那两眼里人也还能走开：算可能差几米照用的那一刻，不照头一眼。"""
+        from src.kibo.map_service import MapService
+        self.here.fix, self.bosses = False, [(3000., 1000.)]
+        self.kept = SimpleNamespace(**vars(self.here)), 2.
+        hands = FakeHands(world())
+        _, slack = work.clear_of_bosses(hands, world())
+        self.assertGreater(hands.clock, 0.)
+        self.assertAlmostEqual(work.KEPT_MPS * (2. + hands.clock), slack)
+        self.bosses = [(1000. + 2. * (60. + work.KEPT_MPS * 2. + 1.), 1000.)]              # 照头一眼刚好够不着，再等这一会儿就够得着了
+        with self.assertRaises(work.Halted):
+            work.clear_of_bosses(FakeHands(world()), world())
 
     def test_other_servers_are_left_alone(self):
         got = self.fight(Look(world().words, minimap=True, mounted=False, lang="ja"))

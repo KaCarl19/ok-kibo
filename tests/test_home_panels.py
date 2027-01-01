@@ -80,7 +80,7 @@ def hunts() -> dict:
     """反复打一种奇波：正在打、停下来问、要人看一眼、收尾、打完、自己停的。话都用最长的那种。"""
     told = ("你按了停止。这次刷了 35 分钟，打了 41 只，抓到 0 只特殊奇波。档位没调回「灵之星流」，现在是「初之星溯」。请你在大地图左上角自己调回来；"
             "下次开刷我也记得原来是哪一档。")
-    yours = ("yours", "找到一只闪光异色奇波，软件停下来等你抓，不是出错。它在「演示的地方」往外约 120 米。走回去试了 3 回，用掉 5 张卡，都没抓到。处理完告诉我，我就接着打：", ("抓到了", "没抓到", "先不管它"))
+    yours = ("yours", "找到一只闪光异色奇波，软件停下来等你抓，不是出错。它在「演示的地方」往外约 120 米。走回去试了 3 回，用掉 5 张卡，都没抓到。处理完告诉我，我就接着打：", ("抓到了", "没抓到", "先不管它", "看过了，没有"))
     return {"hunt": hunting(), "hunt-asked": hunting(phase="ask", ask=SWEEP), "hunt-yours": hunting(phase="ask", ask=yours),
             "hunt-held": replace(hunting(phase="paused", held="有个窗口我不敢替你点，请你看一眼，处理好以后再点继续。"), phase="pause", keys_up=True),
             **{f"hunt-desk-{name}": replace(f, where="desk") for name, f in dict(run=hunting(phase="fight"), yours=hunting(phase="ask", ask=yours), asked=hunting(phase="ask", ask=SWEEP),
@@ -169,7 +169,7 @@ class Fits(Board):
         self.panel = self.put(StartPanel(), 604, 536)
 
     def test_every_case_fits_with_one_alert(self):
-        self.assertEqual(67, len(cases()))
+        self.assertEqual(69, len(cases()))
         for wide in (604, 571):
             self.panel.setGeometry(0, 0, wide, 536)
             for name, f in (cases() | chores() | hunts() | trips()).items():
@@ -182,10 +182,10 @@ class Fits(Board):
 
     def test_what_it_says_when_the_background_game_did_not_open_fits(self):
         """这几句是原话照摆的，比写好的那几步长：最窄的一栏里字也不能切掉。"""
-        from src.kibo.game_launcher import DESK_LATE, DESK_SIGN_IN, DESK_UNSURE, HERE, NOT_OPENED, UPDATE_FIRST
+        from src.kibo.game_launcher import DESK_LATE, DESK_SIGN_IN, DESK_UNSURE, HERE, NOT_OPENED, UPDATE_FIRST, UPDATE_LAUNCHER
         from src.kibo.plain_words import classify
         from src.ui import ok_patches
-        said = {**HERE, **NOT_OPENED, "updating": UPDATE_FIRST, **{name: getattr(ok_patches, name) for name in (
+        said = {**HERE, **NOT_OPENED, "updating": UPDATE_FIRST, "updating_launcher": UPDATE_LAUNCHER, **{name: getattr(ok_patches, name) for name in (
             "_SESSION_WAIT", "_SESSION_LATE", "_SESSION_UNSURE", "_SESSION_MUTE", "_SESSION_CHANGED", "_SESSION_PERMISSION")}}
         del said["maybe_here"]                              # 只弹一句，不停下来
         made = {name: over(f"help:{classify(text)}", ending_text=text, maps=(), seg=None, carry=None, found=0) for name, text in said.items()}
@@ -362,6 +362,8 @@ class Buttons(Board):
         self.assertTrue(panel.agree.isChecked())
         self.assertEqual([("set_risk", True)], self.did())
         self.assertFalse(self.feed(panel, f).agree.isChecked())
+        with patch("src.kibo.catch_skips.READY", False):       # 设置里存着还没放出来的那一样，也不报错（12-31 实机一直在报）
+            self.assertEqual("go", self.feed(panel, facts(on_found="catch")).found.current_key())
         ready = facts(on_found="stop")
         self.asked.clear()
         self.feed(panel, ready)
@@ -529,6 +531,8 @@ class Small(Board):
                 (last(ended="done", regions=("xysg", "fls"), missed=3, reopened=2), "跑完了，用了 38 分钟", "新芽山谷、弗利斯城邦，发现 2 只，漏了 3 个点。中间掉线重开过 2 次。"),
                 (last(ended="done", found=0, missed=0), "跑完了，用了 38 分钟", "新芽山谷，没有新的，漏了 0 个点。"),
                 (last(whole=False), "飞了一条自己的线，用了 38 分钟", "新芽山谷，发现 2 只。"),
+                (last(whole=False, route="auto"), "飞了今天还没看过的地方，用了 38 分钟", "新芽山谷，发现 2 只。"),
+                (last(whole=False, route="look", found=0), "回头看没看清的特殊奇波，用了 38 分钟", "新芽山谷，没有新的。"),
                 (last(whole=False, route="eggs", regions=("fls",), found=0), "去捡蛋了，用了 38 分钟", "弗利斯城邦，没有新的。"),
                 (last(whole=False, route="goto", regions=("fls",), found=0), "去一个地方，飞了 38 分钟", "弗利斯城邦，没有新的。"),
                 (last(whole=False, route="hunt", found=0, kills=41), "反复打奇波，38 分钟打了 41 只", "新芽山谷，没有新的。"),
@@ -658,6 +662,7 @@ class FirstTime(Home):
         from src.kibo import watch
         spy = MagicMock()
         spy.start.return_value = ""
+        spy.state.return_value = watch.Watching(True, NOW)
         with patch.object(watch, "shared", lambda: spy):
             self.tap(self.start.option_buttons[2])
         spy.start.assert_called_once_with()
@@ -806,6 +811,16 @@ class Starting(Home):
             shut.assert_not_called()
         self.assertEqual([], self.started)
 
+    def test_a_planned_route_keeps_being_planned(self):
+        """选着「让软件规划」，在首页换一张图：只换飞哪张，不把它换成默认路线；选着的那张亮着。"""
+        from src.ui import actions
+        self.task.config.update({"路线来源": actions.AUTO, MAP: "新芽山谷"})
+        self.shell.do(types.SimpleNamespace(do="pick_map", arg="弗利斯城邦"))
+        self.assertEqual((actions.AUTO, "弗利斯城邦"), (self.task.config["路线来源"], self.task.config[MAP]))
+        self.task.config["路线来源"] = "路线文件"
+        self.shell.do(types.SimpleNamespace(do="pick_map", arg="新芽山谷"))
+        self.assertEqual("整图全覆盖", self.task.config["路线来源"])
+
     def test_done_leads_on(self):
         """跑完了：换一张图只换不开始；看今天的去「发现」；再看一遍设置去帮助页那一页。"""
         self.shell.do(types.SimpleNamespace(do="pick_map", arg="新芽山谷"))
@@ -951,6 +966,7 @@ class Guard(Home):
         self.set_up()
         self.clock = [100.]
         self.enterContext(patch.object(self.actions, "_now", lambda: self.clock[0]))
+        self.enterContext(patch("src.ui.ui_state.may_ask", return_value=False))          # 没跑完先问的那一句，另在 test_shell.BeforeItIsDone 里试
         self.stop = self.enterContext(patch.object(self.actions, "stop_all"))
 
     def check(self, button, before, after):
@@ -1208,23 +1224,31 @@ class Sizes(Home):
         self.shell.go("map")
         self.assertFalse(page.vBoxLayout.contentsMargins().isNull())
 
-    def test_catching_on_the_way_stays_hidden(self):
-        """跑图路上去抓没在游戏里试过：首页没有那一项，自动跑图页没有那一块，任务也不带。"""
+    def test_catching_on_the_way_has_one_switch(self):
+        """跑图路上去抓 2027-01-01 打开了：首页有那一项，自动跑图页有那一块，默认还是只记不抓。`catch_skips.READY` 改回去，就又哪里都不抓。没点头的开着也不抓。"""
         from src.kibo import catch_skips
         from src.tasks.KiboRouteTask import KiboRouteTask
+        from src.ui import actions
         from src.ui.panels import registry
-        self.assertFalse(catch_skips.READY)
-        self.assertNotIn("catchset", registry.PANELS)
-        self.assertNotIn("去抓", "".join(words(self.shell.widgets["home/start"])))
-        self.assertIsNone(KiboRouteTask._catcher_for(Mock(config={"路线来源": SOURCE, "发现后": "记录并去抓"}), None, None, None, None, ("xysg",), ""))
+        self.assertTrue(catch_skips.READY)
+        self.assertIn("catchset", registry.PANELS)
+        start = self.shell.widgets["home/start"]
+        self.assertIsNotNone(start.found.item("catch"))
+        self.assertEqual("go", start.found.current_key())
+        task = Mock(config={"路线来源": actions.WHOLE, "发现后": "记录并去抓", actions.FOLLOW: True, actions.CLIMB: True})
+        self.assertTrue(actions.wants_cards(task))
+        self.assertIsNone(KiboRouteTask._catcher_for(task, None, None, None, None, ("xysg",), ""))
+        with patch.object(catch_skips, "READY", False):
+            self.assertFalse(actions.wants_cards(task))
+            self.assertIsNone(KiboRouteTask._catcher_for(task, None, None, None, None, ("xysg",), "一张凭证"))
 
     def test_every_page_has_its_own_copy(self):
         """轻的每一页各造一份：把首页那份拿出去，别的页的还在。大地图全软件一份。"""
         from src.ui.panels import registry
         bench = self.shell.bench
         self.assertEqual(("home/today", "found/one", "map"), (bench.slot("today", "home"), bench.slot("one", "found"), bench.slot("map", "home")))
-        self.assertEqual({"start", "today", "daily_home", "todo", "last", "watch", "plan", "bag", "team", "finder", "boxes", "homework", "myai", "aicost",
-                          "aisent", "gateway", "nods", "history", "one", "runs", "disk", "routeset", "habits", "calib", "tally", "share", "guide", "more", "newbie", "keys", "trouble", "check",
+        self.assertEqual({"start", "chain_home", "today", "daily_home", "todo", "last", "watch", "plan", "bag", "team", "finder", "phone", "boxes", "homework", "myai", "aicost",
+                          "aisent", "gateway", "nods", "history", "one", "runs", "disk", "routeset", "habits", "calib", "tally", "farm", "share", "guide", "more", "newbie", "keys", "trouble", "check",
                           "look", "hotkey", "notify", "consent", "boot", "server", "software", "about", *registry.CATCHING}, {key for key, panel in registry.PANELS.items() if not panel.one})
         pages = dict(registry.PAGES)
         pages["found"] = registry.PageSpec("found", "nav.found", "star", ((1, ("today", "one")),))

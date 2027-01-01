@@ -14,9 +14,10 @@ from unittest.mock import patch
 
 import numpy as np
 
-from src.kibo import game_data, swept
+from src.kibo import game_data, scan_range, swept
 from src.kibo.coverage import Coverage
 from src.kibo.game_data import NODATA, UNIT_M, WATER, Grid, RegionData
+from src.kibo.run_recorder import RunRecorder
 from src.kibo.swept import CELL_M, MAYBE, MISSED, NONE, SURE, Book, Cells, Rule, Spots, Tracker
 
 DAY = "2026-12-22"
@@ -41,7 +42,7 @@ def px(data, east, north):
     return data.pixel(east, north)
 
 
-def book_on(data, points=(), rule=swept.RULE, outline=None):
+def book_on(data, points=(), rule=None, outline=None):
     """points: [(编号, 东, 北)]，世界米。"""
     cells = Cells.build("xysg", data, outline)
     rows = [(name, "某只", *px(data, east, north)) for name, east, north in points]
@@ -237,6 +238,20 @@ class LogTests(unittest.TestCase):
         self.enterContext(patch.object(swept, "cells_for", lambda region: cells))
         self.enterContext(patch.object(swept, "spots_for", lambda region: spots))
 
+    def test_rows_take_one_snapshot_without_splitting_it_all_up(self):
+        class LongLog(bytes):
+            def split(self, *args, **kwargs):
+                raise AssertionError("整晚的记录不能一次拆成许多份")
+
+        data = LongLog(b'{"located_fix":true}\r\n{"ground_bound":bad}\n{"t":3}\n'
+                       b'{"extra":1}\n{"ground_bound":2}\n{"located_fix":false}')
+        with patch.object(Path, "read_bytes", return_value=data) as read:
+            rows = swept.rows(self.folder / "log.jsonl", more=b'"extra"')
+            self.assertEqual({"located_fix": True}, next(rows))
+            read.return_value = b'{"located_fix":false}\n'
+            self.assertEqual([{"extra": 1}, {"ground_bound": 2}], list(rows))
+            read.assert_called_once()
+
     def rows(self, seconds=60, begin=0.):
         out, x = [], -150.
         for i in range(int(seconds / .5)):
@@ -392,8 +407,125 @@ class StoreTests(unittest.TestCase):
 
     def test_other_rule_is_not_reused(self):
         swept.save(self.book, self.root)
-        with patch.object(swept, "RULE", Rule(ball=math.inf, flat=70., tall=100.)):
+        with patch.object(swept, "rule_now", return_value=Rule(ball=math.inf, flat=70., tall=100.)):
             self.assertIsNone(swept.load(DAY, "xysg", self.root))
+
+    def run_of(self, name, away, scan=None):
+        """站在 (away, 0) 上空两秒半的一趟记录。scan：那一趟按多少米算，不写就是以前的记录。"""
+        run = self.root / "runs" / name
+        run.mkdir(parents=True)
+        x, y = px(self.data, away, 0)
+        rows = [{"t": 0., "scan_m": scan}] if scan else []
+        rows += [{"t": t, "type": "flight", "region": "xysg", "located_fix": True, "x": x, "y": y, "exact_z": 130., "exact_sigma": 1.,
+                  "height_integral": 1., "space": False, "ctrl": False} for t in np.arange(0, 3, .5).tolist()]
+        (run / "log.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+        return run
+
+    def test_a_wider_range_keeps_what_was_seen(self):
+        """游戏把范围改大了：以前看过的照旧算看过，不用重算。"""
+        swept.save(self.book, self.root)
+        with scan_range.pretend(300):
+            again = swept.load(DAY, "xysg", self.root)
+            self.assertEqual((300., [SURE, MISSED], {"20261222_103841": 2.}), (again.rule.ball, list(again.seen), again.runs))
+            swept.save(again, self.root)
+            again.seen[:] = SURE                               # 照三百米又看到了更多
+            swept.save(again, self.root)
+        back = swept.load(DAY, "xysg", self.root)
+        self.assertEqual([SURE, MISSED], list(back.seen), "改回来：还是照一百米记的那份，多算的不带过来")
+        self.assertFalse(swept.alike(again, back))
+        self.assertEqual({(DAY, "xysg")}, swept.kept(self.root), "一天一张图只算一份")
+        with scan_range.pretend(300):
+            self.assertEqual({SURE}, set(swept.load(DAY, "xysg", self.root).seen), "再改大：照三百米记的那份还在")
+        with scan_range.pretend(200):
+            self.assertEqual([SURE, MISSED], list(swept.load(DAY, "xysg", self.root).seen), "没记过的范围，用比它小的")
+
+    def test_narrower_keeps_what_was_cleared_and_what_cannot_be_rebuilt(self):
+        run, runs, root = self.run_of("20261222_103841", 0, 300), self.root / "runs", self.root / "swept"
+        with scan_range.pretend(300):
+            swept.open_day(DAY, "xysg", root=root, runs=runs)
+            swept.wipe(DAY, "xysg", root=root, runs=runs)
+        self.assertEqual({MISSED}, set(swept.open_day(DAY, "xysg", root=root, runs=runs).seen), "他清空过的，换个范围也不能又冒出来")
+        with scan_range.pretend(300):
+            swept.save(self.book_seen(), root)                 # 手动盯着记的，没有跑图记录
+        (run / "log.jsonl").unlink()
+        run.rmdir()
+        self.assertEqual({MISSED}, set(swept.open_day(DAY, "xysg", root=root, runs=runs).seen))
+        with scan_range.pretend(300):
+            self.assertEqual({SURE}, set(swept.open_day(DAY, "xysg", root=root, runs=runs).seen), "手动记的没有记录可补：改来改去都不能盖掉")
+
+    def test_back_and_forth_counts_each_run_in_full(self):
+        """三百米飞过，改成一百米看了看，又改回三百米：还是照三百米算的那份。"""
+        runs, root = self.root / "runs", self.root / "swept"
+        self.run_of("20261222_103841", 0, 300)
+        look = lambda: list(swept.open_day(DAY, "xysg", root=root, runs=runs).seen)
+        for reach, want in ((300, [SURE, SURE]), (100, [SURE, MISSED]), (300, [SURE, SURE]), (100, [SURE, MISSED])):
+            with self.subTest(reach), scan_range.pretend(reach):
+                self.assertEqual(want, look())
+
+    def test_between_the_two_it_is_counted_again(self):
+        """照三百米飞的，回一百米看过一眼，再改成两百五：照两百五重算，不能停在一百米那一圈。"""
+        runs, root = self.root / "runs", self.root / "swept"
+        self.run_of("20261222_103841", 0, 300)
+        look = lambda reach: list(self.at(reach, lambda: swept.open_day(DAY, "xysg", root=root, runs=runs)).seen)
+        with scan_range.pretend(300):
+            swept.save(swept.rebuild_run(runs / "20261222_103841")[DAY, "xysg"], root)
+        self.assertEqual([[SURE, MISSED], [SURE, SURE]], [look(100), look(250)])
+
+    @staticmethod
+    def at(reach, act):
+        with scan_range.pretend(reach):
+            return act()
+
+    def test_changed_in_the_middle_of_counting(self):
+        """补算到一半范围改大了：手上这本还是照一百米算，多看到的不混进去。"""
+        runs, root = self.root / "runs", self.root / "swept"
+        self.run_of("20261222_103841", 0, 300)
+        real = swept.load
+
+        def load(*args, **more):
+            book = real(*args, **more) or swept.Book("xysg", DAY)
+            self.enterContext(scan_range.pretend(300))
+            return book
+        with patch.object(swept, "load", load):
+            book = swept.open_day(DAY, "xysg", root=root, runs=runs)
+        self.assertEqual((100., [SURE, MISSED]), (book.rule.ball, list(book.seen)))
+
+    def test_a_hand_kept_book_is_saved_where_it_began(self):
+        """开着「帮我盯着」时改了范围：手上这本照它开头的范围存，不把上午记的盖掉。"""
+        swept.save(self.book, self.root)
+        with scan_range.pretend(110):
+            wide = swept.load(DAY, "xysg", self.root)
+            wide.seen[:] = SURE
+            keeper = Tracker("20261222_150000", root=self.root, hand=True)
+            keeper.books[DAY, "xysg"] = wide
+        keeper.keep()
+        self.assertEqual([SURE, MISSED], list(swept.load(DAY, "xysg", self.root).seen))
+        with scan_range.pretend(110):
+            self.assertEqual({SURE}, set(swept.load(DAY, "xysg", self.root).seen))
+
+    def book_seen(self):
+        book = swept.Book("xysg", DAY)
+        book.seen[:] = SURE
+        return book
+
+    def test_each_run_counts_by_its_own_range(self):
+        """「乙」在 150 米外。更新那天的上半天按 100 米扫的，下半天按 300 米扫的；自己填大了又改回来的，不留多算的。"""
+        old, new = self.run_of("20261222_103841", 0), self.run_of("20261222_120000", 0, 300)
+        with scan_range.pretend(300):
+            self.assertEqual([SURE, MISSED], list(swept.rebuild_run(old)[DAY, "xysg"].seen))
+            self.assertEqual([SURE, SURE], list(swept.rebuild_run(new)[DAY, "xysg"].seen))
+            self.assertEqual([SURE, SURE], list(swept.open_day(DAY, "xysg", root=self.root / "swept", runs=self.root / "runs").seen))
+        self.assertEqual([SURE, MISSED], list(swept.rebuild_run(new)[DAY, "xysg"].seen))
+        self.assertEqual([SURE, MISSED], list(swept.open_day(DAY, "xysg", root=self.root / "swept", runs=self.root / "runs").seen))
+
+    def test_the_recorder_says_which_range(self):
+        for reach, wrote in ((100, None), (300, 300)):
+            with self.subTest(reach), scan_range.pretend(reach):
+                recorder = RunRecorder(self.root / f"runs{reach}")
+                recorder.flight(region="xysg", located_fix=False)
+                recorder.close()
+                first = json.loads((recorder.folder / "log.jsonl").read_text(encoding="utf-8").splitlines()[0])
+                self.assertEqual(wrote, first.get("scan_m"))
 
     def test_damaged_day_is_rebuilt_from_logs(self):
         run = self.root / "runs" / "20261222_103841"

@@ -29,6 +29,15 @@ class ReadTests(unittest.TestCase):
         self.assertRegex(got.most, r"^\d")
         self.assertRegex(got.lap, r"^一圈 4 处 12 只，大约 .+，在 10 分钟以内$")
 
+    def test_a_level_it_does_not_touch(self):
+        """外服、单子上不动世界等级的：上回欠着的不说没调回去，可也得说还欠着，不能当成调回去了。没欠着的、照常调的都不算。"""
+        got = hunting.read(self.working())
+        self.assertEqual(("灵之星流", False), (got.tier, got.owes))
+        for restore in ({"xysg": {"original": 5, "ours": [1]}}, {}):
+            loop = start(self.plan, self.world, dict(tiers=False, hands_off=True), saved=dict(schema=1, run=None, ledger={"restore": restore}))
+            got = hunting.read(loop)
+            self.assertEqual(("", bool(restore)), (got.tier, got.owes))
+
     def test_what_it_is_really_doing_while_reading_the_tier(self):
         """玩家（1.1.2）：「在这看了 10 分钟了」。看等级时先要甩开旁边的奇波、掉线重进要好几分钟，不能一直写「正在看世界等级」。"""
         from src.ui.texts import TEXTS

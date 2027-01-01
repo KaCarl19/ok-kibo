@@ -31,6 +31,14 @@ def blank(case) -> None:
     case.enterContext(patch.object(tested, "_notes", tested.Notes(path)))
 
 
+def broke(case) -> None:
+    """当「让软件规划」还是有人跑坏过、作者没跑完过的：考的是先问一句的那一套，不是表上这一刻写着谁。12-30 作者自己跑完过一趟，真的表上不问了。"""
+    from src.kibo import tested
+    one = next(item for item in tested.ITEMS if item.id == "s.route")
+    asks = one._replace(tried=one.tried[:1], odd={AUTO: (tested.ASK, tested.PLAYER, "软件现排的路线，有玩家这样跑，没跑成")})
+    case.enterContext(patch.object(tested, "ITEMS", tuple(asks if item is one else item for item in tested.ITEMS)))
+
+
 def row(n=1, id="", act="warn", put=None, fix="", now=""):
     from src.kibo.tested import Row
     return Row(id or f"s.x{n}", f"第 {n} 样", now or f"现在的 {n}", f"测过的 {n}", act, "别的数没有试过。", fix, {f"键{n}": n} if put is None else put)
@@ -316,7 +324,7 @@ class PanelTests(home.Board):
 
     def test_a_long_line_uses_the_whole_width(self):
         """窄的时候折行，要占满再折：只用半边会多出一行，把上面顶得要滚。"""
-        self.panel.setGeometry(0, 0, 420, 520)
+        self.panel.setGeometry(0, 0, 420, 550)          # 比以前多「发现以后」一行
         line = self.feed(self.panel, facts(where="desk"), tested=told(sight="ask")).line_tested
         self.assertGreater(line.words.width(), line.width() - 40)
         self.assertEqual(0, self.panel.area.verticalScrollBar().maximum(), "要滚才看得完")
@@ -354,7 +362,7 @@ class PanelTests(home.Board):
         """第 2 步的三样就是那张单子上的三样，日服写日文原名。"""
         second = home.NEW | dict(setup=frozenset({"where"}), where="desk")
         said = "".join(words(self.feed(self.panel, facts(**second))))
-        for text in ("空中骑乘快捷操作，选「长按跳跃」", "小地图锁定模式，选「锁定方向」", "柔和镜头，调到 0", "野外BOSS登场演出", "奇波对决邀请", "地图上的传送点，点亮得越多，跑得越全。"):
+        for text in ("空中骑乘快捷操作，选「长按跳跃」", "小地图锁定模式，选「锁定方向」", "柔和镜头，调到 0", "野外BOSS登场演出", "奇波对决邀请", "点亮的传送点越多，跑得越全。"):
             self.assertIn(text, said)
         said = "".join(words(self.feed(self.panel, facts(**(second | dict(server="日服"))))))
         for text in ("飛行騎乗ショートカット操作", "最左边是「操作」，最右边是「その他」", "移動方向カメラアシスト", "フィールドボスの登場演出", "キボファイトの招待", "OFF（閉じる）"):
@@ -375,6 +383,7 @@ class ActionTests(acts.Running):
     def setUp(self):
         env.app()                                              # 这一组排在最前：不先装好字体，后面量字的都量不准
         super().setUp()
+        broke(self)
         blank(self)
         from src.kibo import game_version, tested
         from src.tasks.KiboRouteTask import KiboRouteTask
@@ -468,6 +477,7 @@ class Front(home.Home):
         from src.kibo import game_version
         from src.tasks.KiboRouteTask import KiboRouteTask
         super().setUp()
+        broke(self)
         blank(self)
         self.shell_plan().later, self.shell_plan().before = {}, {}        # 全软件一份，上一条测试记着的不带过来
         self.enterContext(patch.object(game_version, "SERVER", Path("user_data/没有这个.json")))
@@ -673,7 +683,9 @@ class AskTests(Front):
         self.tap(self.start.go)
         self.assertEqual("ask", self.start.opened, "先不跑的，什么都没记")
         self.tap(self.start.second)
-        self.assertEqual(([self.task], AUTO), (self.started, self.task.config[SOURCE]))
+        self.assertEqual(([self.task], "整图全覆盖", True), (self.started, self.task.config[SOURCE], self.task.config[self.actions.LEFT]), "照整图飞、飞现排的，只借这一趟")
+        self.actions.restore_map()
+        self.assertEqual(AUTO, self.task.config[SOURCE], "他选的不动")
         self.started.clear()
         self.actions._run.started_at = 0
         self.tick()

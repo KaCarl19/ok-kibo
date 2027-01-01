@@ -580,6 +580,9 @@ class WheelMovedTests(unittest.TestCase):
 
 
 class ReplayMountTest(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.object(m, "ROOT", Path(self.enterContext(TemporaryDirectory())) / "mounts"))         # 挑坐骑以前会建这个文件夹，别建到用户那里
+
     def test_replay_routes_keep_current_mount(self):
         """整图路线、自己的录制都是照一种坐骑飞的：自动选坐骑会试骑别的并留在上面，不许去选。整图指定了哪一格也不看。"""
         from src.tasks.KiboRouteTask import FULL_MAP, MY_REPLAY

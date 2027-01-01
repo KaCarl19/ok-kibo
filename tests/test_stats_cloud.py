@@ -16,7 +16,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from src.kibo import consent, snap, stats_cloud as cloud, stats_local as stats, swept
+from src.kibo import consent, scan_range, snap, stats_cloud as cloud, stats_local as stats, swept
 from src.kibo.records import BEIJING, KiboRecord
 from src.kibo.stats_local import Day
 from src.kibo.swept import MAYBE, MISSED, SURE
@@ -434,6 +434,29 @@ class DailyTests(Queue):
         with patch.object(snap, "table_for", return_value=None):
             share.work(self.gather)
             self.assertFalse(share.due(), "也不能每一拍都去试")
+        self.now += 3600
+        share.work(self.gather)
+        self.assertEqual(["2026-12-20"], self.server.days)
+
+    def test_waits_while_the_scan_range_is_set_too_wide(self):
+        """他把扫描范围填得比游戏的大，没看到的都算成了看过：不装，改回来再装，不弄脏大家的数。"""
+        share = self.joined()
+        self.now = at(21, 7)
+        with scan_range.pretend(300):
+            share.work(self.gather)
+            self.assertFalse(share.due())
+            with patch.object(scan_range, "GAME_M", 300):
+                self.now += 3600
+                self.assertTrue(share.due())
+        self.assertEqual([], self.server.days)
+        self.now += 3600
+
+        def slow(*args):
+            self.enterContext(scan_range.pretend(300))          # 数到一半改大了
+            return self.gather(*args)
+        share.work(slow)
+        self.assertEqual([], self.server.days)
+        self.enterContext(scan_range.pretend(100))
         self.now += 3600
         share.work(self.gather)
         self.assertEqual(["2026-12-20"], self.server.days)

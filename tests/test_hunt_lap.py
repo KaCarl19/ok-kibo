@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 import tests._lap_replay as replay
 import tests.test_hunt_loop as loops                      # 只借里面的假世界；测试类直接引进来会再跑一遍
+from src.kibo import hunt_loop
 from src.kibo import hunt_plan as hp
 
 
@@ -140,6 +141,26 @@ class PlaceTests(unittest.TestCase):
         for lap in range(5):
             self.assertIn(0, self.lap(42., redo=300.), lap)
         self.assertGreater(loop.run["last"], 900., "真忙了多久照旧说真的")
+
+    @patch.object(hunt_loop, "MAKE_UP_S", 30.)               # 这几处隔着 60 米，飞一程十几秒：当成顺路的
+    def test_goes_back_for_the_rest_only_when_there_is_time(self):
+        """打掉过几只、没打够的，顺路也要这一圈赶得回第一处接上重生才回去：玩家那两晚这样回去 47 回，31 回一只没有，54 秒才多打一只，去下一处 20 秒就一只。一只都没打着的照旧一定回去。"""
+        for n, seconds, got, back in ((17, 42., 2, False), (17, 42., 0, True), (8, 30., 2, True)):
+            loop = self.begin(n)
+            self.lap(seconds)
+            self.world.makes_up = True
+            for k in range(3):
+                self.assertEqual(k, loop.run["index"])
+                self.world.t += seconds
+                loop.run["here"], loop._got = seconds, got if k == 1 else 3
+                loop.run["lap"] += seconds
+                loop._down_at(loop.spot.key, self.world.t)
+                loop._onward()
+                if loop._making:
+                    break
+            with self.subTest(n=n, got=got):
+                self.assertEqual((back, 1 if back else 3), (loop._making, loop.run["index"]))
+                self.assertEqual([] if back else [1], loop._owed, "没去的还记着，圈末有工夫再去")
 
     def test_nothing_there_three_laps_running(self):
         """连着三圈一只都没打到的先不去，过几圈再去看一次；还是没有，马上又放下。反正要站着等的，照样去看。"""

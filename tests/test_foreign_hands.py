@@ -10,12 +10,12 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 
-from src.kibo import ai_control, boss_territory, chest_look, consent, egg_pick, egg_sightings, game_version, nest_gauge, screen_marker, server_trial, servers, speed_gauge
+from src.kibo import ai_control, boss_territory, chest_book, chest_look, consent, egg_pick, egg_sightings, game_version, nest_gauge, screen_marker, server_trial, servers, speed_gauge
 from src.kibo.egg_sightings import HAS, Nest
 from src.kibo.flight_motion import FIXED, HANG
 from src.kibo.game_launcher import LaunchPaused
 from src.kibo.game_locale import canonical
-from src.kibo.run_summary import BackfillEnd, RunSummary
+from src.kibo.run_summary import FOUND, BackfillEnd, RunSummary
 from src.kibo.servers import CHEST, CN, EGG, HUNT, JA, KO, RUN, TW, Proof
 from src.tasks import AIControlTask as ai, KiboRouteTask as module, chest_hands, clear_hands
 from src.tasks.AIControlTask import RISK
@@ -135,12 +135,11 @@ class OnePressTests(HandsCase):
                 "第一行没见过": first("ヌルポ" if lang == JA else "奇怪的東西"),
                 "第一行只是带着这个字": first("神秘的蛋糕" if job == EGG else "副本寶箱"),
                 "第一行是开门": first("打開" if lang == TW else "開く"),
-                "文件说是别的服": has(_server_proof=SURE(other)),
+                "文件说是别的服": has(_server_proof=SURE(other), _screen_lang=lang),
                 "文件说不准": has(_server_proof=Proof(lang, "猜的", False)),
                 "文件没看成": has(_server_proof=None),
                 "画面上看着是别的服": has(_screen_lang=other),
                 "画面上还没认出来": has(_screen_lang=None),
-                "半路认出是国服": has(_screen_lang=CN),
                 "半路改按别的服读": has(_game_lang=other, _screen_lang=other),
                 "其实是韩服": has(_game_lang=KO, _server_proof=Proof(KO, "试的", True)),
                 "还没认出是哪个服": has(_game_lang=None, _screen_lang=None, _server_proof=None),
@@ -149,6 +148,10 @@ class OnePressTests(HandsCase):
                 "风险勾去掉了": lambda: self.task.config.update({RISK: False}),
                 "点了停止": has(_enabled=False),
             }
+            if lang == JA:                      # 确凿的日服，票数像繁体的就是日文：照做，见下一条用例
+                del wrongs["画面上看着是别的服"], wrongs["半路改按别的服读"]
+            elif job == EGG:                    # 文件确凿是日服的，这一屏就是上面那一种
+                del wrongs["文件说是别的服"]
             for name, spoil in wrongs.items():
                 with self.subTest(lang=lang, job=job, name=name):
                     server_trial.STORE.unlink(missing_ok=True)
@@ -167,6 +170,17 @@ class OnePressTests(HandsCase):
                 self.assertEqual([], self.hand.sent)
                 self.doCleanups()
                 self.setUp()
+
+    def test_a_proven_japanese_client_with_traditional_votes_is_japanese(self):
+        """日文里的汉字（報酬、強化）、名字是汉字的玩家都算繁体票。文件确凿是日服的，票数像繁体也当日文：捡蛋、宝箱照做。文件说不准的不这么认，一下都不按。"""
+        for job in (EGG, CHEST):
+            for more in (dict(_screen_lang=TW), dict(_screen_lang=TW, _game_lang=TW)):
+                for proof, sent in ((SURE(JA), ["f"]), (Proof(JA, "猜的", False), []), (None, [])):
+                    with self.subTest(job=job, sure=proof and proof.sure, **more):
+                        server_trial.STORE.unlink(missing_ok=True)
+                        self.make(JA, job, _server_proof=proof, **more)
+                        self.press()
+                        self.assertEqual(sent, self.hand.sent)
 
     def test_what_is_shut_stays_shut(self):
         self.enterContext(patch.dict(servers.CAN[JA], {EGG: servers.SHUT}))
@@ -308,7 +322,8 @@ class TrialTests(HandsCase):
         self.eyes.take()
         self.eyes.take()
         self.assertEqual(["f", "f"], self.hand.sent, "同一个上面没反应的，还许再按")
-        self.assertIn("做完了，停在这里", server_trial.rest(self.task, EGG))
+        self.assertIn("做完了，这一样先到这里，别的照做", server_trial.rest(self.task, EGG))
+        self.assertEqual([True, False], [server_trial.over(self.task, job) for job in (EGG, CHEST)])
         self.eyes.take()
         self.assertEqual(2, len(self.hand.sent), "没答以前一下都不按")
         self.assertIn("还没说做对没有", server_trial.why(self.task, EGG))
@@ -377,14 +392,22 @@ class TrialTests(HandsCase):
     def test_a_broken_file_means_nobody_tried(self):
         for text in ("", "[]", "{", '{"zh-TW:egg": 3}'):
             server_trial.STORE.write_text(text, encoding="utf-8")
-            self.assertEqual((1, None, 0), (server_trial.left(TW, EGG), server_trial.left(CN, EGG), server_trial.left(JA, HUNT)))
+            self.assertEqual((1, None, 0), (server_trial.left(TW, EGG), server_trial.left(CN, EGG), server_trial.left(JA, "还没有的一样")))
 
     def test_three_in_a_row_with_nothing_pressed_stops(self):
         self.make(TW, CHEST)
         self.assertEqual(["", ""], [server_trial.rest(self.task, CHEST, True) for _ in range(2)], "今天本来就没有的不算")
         self.assertEqual(["", ""], [server_trial.rest(self.task, CHEST) for _ in range(2)])
-        self.assertIn("一下都没按", server_trial.rest(self.task, CHEST))
-        self.task._game_lang = CN
+        self.assertEqual("", server_trial.rest(self.task, EGG), "各数各的：蛋的头一处没弄成，不能算成连着第 3 处")
+        said = server_trial.rest(self.task, CHEST)
+        self.assertEqual("捡宝箱连着 3 处都没做成，先不捡宝箱了。捡宝箱一下都没按，不算试过，可以再来一次", said, "写明是哪一样：别的还在做")
+        self.assertEqual([(True, False), (False, False)], [(server_trial.over(self.task, job), server_trial.tried(self.task, job)) for job in (CHEST, EGG)])
+        self.assertEqual("", server_trial.asks(self.task), "一下都没按，没有要他看的")
+        from src.ui.ui_state import classify
+        self.task._trial_over = {EGG: True, CHEST: True}
+        for line in (server_trial.asks(self.task), "繁中服先试的 1 个蛋做完了，这一样先到这里，别的照做。都做完了再请你看看做对了没有", said):
+            self.assertEqual("other", classify(line), "不能被当成要人帮忙的哪一种")
+        vars(self.task).update(_game_lang=CN, _server_proof=SURE(CN))
         self.assertEqual("", server_trial.rest(self.task, CHEST))
 
     def test_only_the_window_may_answer(self):
@@ -422,8 +445,122 @@ class TrialTests(HandsCase):
                     self.task._egg_round("xysg", Mock(), lambda: NS(located=True, region="xysg", x=1000., y=1000., mounted=False),
                                          lambda region, point, label, direct: flown.append(point.x) or (True, "到了"))
             self.assertEqual(went, len(set(flown)))
-            self.assertIn("停", str(end.exception))
+            self.assertIn("先到这里" if pressed else "捡蛋连着 3 处都没做成，先不捡蛋了", str(end.exception))
             self.assertEqual(["f"] * pressed, self.hand.sent)
+
+    def day(self, trips, fails=(), stops=None):
+        """「每天刷新」的一趟照真的那一套走：哪几张图上有蛋、有箱子都当有 3 个。fails 里的那一样按完以后，账存不下来；stops 里的按完就该整趟停。返回 (去过哪几处, 为什么没捡完)。"""
+        went = []
+
+        def one(job, region):
+            """到了一处：真的问许不许、真的按。做完了、一直没做成，就到这里。"""
+            for n in range(3):
+                if why := server_trial.why(self.task, job):
+                    self.task._run_summary.stop(why)
+                went.append((job, region))
+                with self.task._lent_hands(job, (), None, True):
+                    server_trial.begin(self.task, TW, job)
+                    self.hand.sent.append("f")
+                if job in fails:
+                    raise OSError("硬盘满了")
+                if job in (stops or {}):
+                    self.task._run_summary.stop(stops[job])
+                if stop := server_trial.rest(self.task, job):
+                    return stop
+            return ""
+
+        def eggs(region, *_):
+            if stop := one(EGG, region):
+                raise BackfillEnd(stop)
+        self.task._release_forward_hard = Mock()
+        self.task._egg_round = eggs
+        nav = NS(exact_source=lambda region: None)
+        with patch.object(egg_sightings, "todo", lambda region: [1]), patch.object(chest_hands, "_round", lambda task, region, *_: one(CHEST, region)), \
+                patch.object(chest_hands, "barred", return_value=""), patch.object(chest_hands, "count"), patch.object(chest_hands, "_special_mimic"), \
+                patch.object(chest_hands, "KiboMarks", NS(shared=lambda: NS(marks=lambda: []))), patch("src.kibo.no_go.walled_off", return_value=False):
+            self.task._mark_teleport_ground = Mock()
+            return went, self.task._pick_trips(trips, nav, lambda: NS(located=True, region="xysg", x=1000., y=1000., mounted=False), None)
+
+    TRIPS = [(CHEST, ("xysg",)), (EGG, ("xysg",)), (CHEST, ("fls",)), (EGG, ("fls",))]
+
+    def test_one_trial_does_not_end_the_whole_trip(self):
+        """玩家反馈（2026-12-30，繁中服）：蛋先试了一个就整趟停下，后面的宝箱没去。一样试完只停那一样；每样还是只按一下，换了图也不再试。"""
+        for trips in (self.TRIPS, self.TRIPS[::-1]):
+            server_trial.STORE.unlink(missing_ok=True)
+            self.make(TW, EGG)
+            went, why = self.day(trips)
+            self.assertEqual([(kind, regions[0]) for kind, regions in trips[:2]], went)
+            self.assertEqual((["f", "f"], ""), (self.hand.sent, why), "试完一个不是出了岔子")
+            self.assertEqual([0, 0], [server_trial.left(TW, job) for job in (EGG, CHEST)])
+            self.assertIsNone(self.task._run_summary.cancelled)
+            self.assertIn("先试的 1 个", server_trial.asks(self.task))
+            self.assertTrue(all(unit in server_trial.asks(self.task) for unit in ("1 个蛋", "1 个箱子")), server_trial.asks(self.task))
+
+    def test_the_other_one_that_is_free_goes_all_the_way(self):
+        """宝箱他说过做对了：蛋试完一个，宝箱两张图照捡，一个不少。"""
+        self.make(TW, EGG)
+        server_trial.begin(self.task, TW, CHEST)
+        server_trial.answer(TW, CHEST, True)
+        self.task._trial = None
+        went, why = self.day(self.TRIPS)
+        self.assertEqual([(CHEST, "xysg")] * 3 + [(EGG, "xysg")] + [(CHEST, "fls")] * 3, went)
+        self.assertEqual("", why)
+        self.assertEqual("繁中服先试的 1 个蛋做完了，请看看做对了没有。软件都忙完以后，到「每天刷新」说一声。", server_trial.asks(self.task))
+
+    def test_trouble_after_the_press_is_still_the_one(self):
+        """按过以后出了岔子、没走到收尾那一步：照样算试过了，换了图也绝不再按第二个。"""
+        self.make(TW, EGG)
+        went, why = self.day([(EGG, ("xysg",)), (CHEST, ("xysg",)), (EGG, ("fls",))], fails=(EGG,))
+        self.assertEqual([(EGG, "xysg"), (CHEST, "xysg")], went)
+        self.assertEqual((["f", "f"], "硬盘满了"), (self.hand.sent, why))
+        self.assertIn("1 个蛋、1 个箱子", server_trial.asks(self.task))
+
+    def test_the_last_line_says_which_one_never_worked(self):
+        """蛋连着 3 处没弄成、宝箱照开：最后那句写明没成的是捡蛋，读起来不能像是宝箱没成。"""
+        self.make(TW, CHEST)
+        summary = RunSummary()
+        summary.picking = "捡宝箱"
+        summary.chests += [("xysg", NS(id=i, x=1., y=1.), "开了", "") for i in range(12)]
+        summary.eggs += [("xysg", NS(id=i, x=1., y=1.), "", "飞不到") for i in range(3)]
+        why = [server_trial.rest(self.task, EGG) for _ in range(3)][-1]
+        self.task._trial_over[CHEST] = True
+        line = summary.headline({"xysg": "新芽山谷"}, why) + server_trial.asks(self.task)
+        self.assertTrue(line.startswith("没捡完（捡蛋连着 3 处都没做成，先不捡蛋了。捡蛋一下都没按，"), line)
+        self.assertIn("开了 12 个", line)
+        self.assertIn("先试的 1 个箱子做完了", line)
+
+    def test_what_it_asks_is_true_in_the_middle_of_a_list_too(self):
+        """挂机单子每做完一样都弹这一句，那时候「每天刷新」不问：写明要等软件忙完了再去。"""
+        self.make(TW, EGG)
+        self.task._trial_over = {EGG: True}
+        self.assertIn("软件都忙完以后，到「每天刷新」说一声", server_trial.asks(self.task))
+
+    def test_a_real_stop_right_after_the_press_ends_everything(self):
+        """刚按过先试的那一个，冒出要花钱的字、发现了特殊奇波要停：整趟都停，别的一样都不做。"""
+        for kind in (EGG, CHEST):
+            for why in ("画面上有要花钱的字", FOUND):
+                with self.subTest(kind=kind, why=why):
+                    server_trial.STORE.unlink(missing_ok=True)
+                    self.make(TW, EGG)
+                    trips = self.TRIPS if kind == CHEST else self.TRIPS[1:]
+                    self.assertEqual(([(kind, "xysg")], why), self.day(trips, stops={kind: why}))
+                    self.assertEqual(["f"], self.hand.sent)
+                    self.assertIn("先试的 1 个", server_trial.asks(self.task), "按过了，做对了没有照样请他看")
+
+    def test_only_eggs_ends_as_done(self):
+        """专门去捡蛋的那种趟：试完一个就到头了，不当成没捡完；一直没做成的照样写为什么。"""
+        self.make(TW, EGG)
+        with patch.object(egg_sightings, "todo", lambda region: [1]), patch("src.kibo.no_go.walled_off", return_value=False):
+            self.task._mark_teleport_ground = Mock()
+
+            def one(*_):
+                raise BackfillEnd(server_trial.rest(self.task, EGG))
+            self.task._egg_round = one
+            trip = lambda: self.task._egg_trip(["xysg"], None, lambda: NS(located=True, region="xysg", x=1., y=1., mounted=False), None)
+            server_trial.begin(self.task, TW, EGG)
+            self.assertEqual("", trip())
+            self.task._trial_over, self.task._trial_missed = {}, {EGG: 2}
+            self.assertIn("一下都没按", trip())
 
 
 class PeaceTests(HandsCase):
@@ -455,15 +592,16 @@ class PeaceTests(HandsCase):
                     self.assertEqual([], self.hand.sent)
 
     def test_a_mimic_is_left_alone_and_nothing_is_caught_on_the_way(self):
-        self.agreed |= {module.HITTING, module.CATCHING}
+        self.agreed |= {module.CATCHING}
         self.make(JA, CHEST)
-        self.task.config[module.ON_MIMIC], self.task._chest_cards = "打掉", "凭证"
-        with patch.object(chest_hands, "FIGHTS", True):
+        self.task.config[module.ON_MIMIC], self.task._chest_cards = "特殊的就抓", "凭证"
+        with patch.object(chest_book, "CATCH_RARE", True), patch.object(module.catch_skips, "READY", True):
             self.assertEqual("leave", chest_hands.mimic(self.task))
             self.task._game_lang = CN
-            self.assertEqual("hit", chest_hands.mimic(self.task))
+            self.assertEqual("leave", chest_hands.mimic(self.task), "画面认岔成国服，文件说是日服")
+            self.task._server_proof = SURE(CN)
+            self.assertEqual("catch", chest_hands.mimic(self.task))
         self.task.config |= {"路线来源": module.FULL_MAP, "发现后": "记录并去抓"}
-        self.task._server_proof = SURE(CN)
         with patch.object(module.catch_skips, "READY", True):
             self.assertTrue(KiboRouteTask._wants_catch(self.task))
             self.task._game_lang = JA
@@ -482,14 +620,22 @@ class PeaceTests(HandsCase):
 class MapTests(HandsCase):
     """跑图：两个服都开着，点地图以前也要看清。"""
 
-    def test_the_teleport_button_must_be_read(self):
-        for lang, go, track in ((TW, "傳送", "追蹤"), (JA, "ワープ", "追跡")):
+    def test_the_teleport_button(self):
+        """认不出的和国服一样照点，记下读到的原字、存一张图（2026-12-30 日服玩家：认不出就不点，两趟一段都没飞成）；写着追踪的、要花钱的照旧不点。"""
+        for lang, go, track in ((TW, "傳送", ("追蹤", "追蹤中", "追踪")), (JA, "ワープ", ("追跡", "追跡解除", "◎追跡"))):
             self.make(lang, RUN)
-            for text, unlit in ((go, False), (track, True)):
+            self.task._feedback, self.task.log_info = Mock(), Mock()
+            for text, unlit in ((go, False), *((one, True) for one in track)):
                 self.screen = [box(text, lang, .83, .926)]
-                self.assertIs(unlit, KiboRouteTask._not_lit(self.task, self.task.next_frame()))
-            for shown in ([], [box("ヌルポ", lang, .83, .926)], [box("購買", lang, .83, .926)]):
+                self.assertIs(unlit, KiboRouteTask._not_lit(self.task, self.task.next_frame()), text)
+            self.task._feedback.assert_not_called()
+            for shown in ([], [box("ヌルポ", lang, .83, .926)], [box("F" + go, lang, .83, .926)]):
                 self.screen = shown
+                self.assertIs(False, KiboRouteTask._not_lit(self.task, self.task.next_frame()))
+                self.assertIn("".join(one.raw_name for one in shown), self.task.log_info.call_args.args[0])
+            self.assertEqual({"teleport_button"}, {one.args[0] for one in self.task._feedback.call_args_list})
+            for text in ("購買", "¥120", "120円"):
+                self.screen = [box(text, lang, .83, .926)]
                 with self.assertRaisesRegex(RuntimeError, "没有点"):
                     KiboRouteTask._not_lit(self.task, self.task.next_frame())
 
@@ -537,7 +683,7 @@ class FileFirstTests(HandsCase):
 
     def test_nothing_but_running(self):
         for proof in (SURE(TW), GUESS(TW), SURE(JA), SURE(KO)):
-            for chosen in (CN, ""):
+            for chosen in (CN, "")[:1 + (proof not in (SURE(TW), SURE(JA)))]:           # 没选过、文件又确凿的，不会按国服读
                 with self.subTest(proof=proof, chosen=chosen), patch.object(game_version, "chosen", return_value=chosen):
                     self.make(TW, EGG, _game_lang=CN, _screen_lang=CN, _server_proof=proof)
                     self.assertTrue(all(server_trial.why(self.task, job) for job in (EGG, CHEST, HUNT)))
@@ -557,7 +703,7 @@ class FileFirstTests(HandsCase):
                     with self.assertRaises(LaunchPaused):
                         getattr(self.task, name)(*spot)
             self.assertEqual([], self.hand.sent)
-            self.screen = []
+            self.screen = [box("購買", TW, .83, .926)]
             with self.assertRaisesRegex(RuntimeError, "没有点"):
                 KiboRouteTask._not_lit(self.task, self.task.next_frame())
             self.screen = [box("傳送", TW, .83, .926)]
@@ -596,7 +742,7 @@ class ChosenTests(HandsCase):
     """他在设置里选的服，和开着的游戏不是一个。"""
 
     def test_he_is_told_and_nothing_is_flown(self):
-        for chosen, proof, stops, says in ((CN, SURE(JA), True, "开着的游戏是日服.*改选日服，再点开始"), (TW, SURE(JA), True, "你选的是繁中服"), (JA, SURE(CN), False, "改选国服。"),
+        for chosen, proof, stops, says in ((CN, SURE(JA), True, "开着的游戏是日服.*改选日服.*再点开始"), (TW, SURE(JA), True, "你选的是繁中服"), (JA, SURE(CN), False, "改选国服。"),
                                            (CN, GUESS(TW), False, ""), (CN, SURE(CN), False, ""), (CN, None, False, ""), (JA, SURE(JA), False, ""), ("", SURE(JA), False, ""), (CN, SURE(KO), False, "")):
             with self.subTest(chosen=chosen, proof=proof), patch.object(game_version, "chosen", return_value=chosen):
                 self.make(TW, RUN, _server_proof=proof)
@@ -802,7 +948,7 @@ class AfterPressTests(HandsCase):
                         task._trial = TW, CHEST, False
                     raise work.Halted(chest_hands.PAUSED)
                 return chest_hands.NONE
-            vars(task).update(_chest_short={}, _chest_seen=set(), _chest_enough=set(), _backfill_blocked=[], _mark_teleport_ground=Mock())
+            vars(task).update(_chest_short={}, _chest_seen=set(), _chest_enough=set(), _chest_good={}, _backfill_blocked=[], _mark_teleport_ground=Mock())
             spot = NS(id=7, x=1., y=1., height=1., kind="box", group=1, side=None)
             nav = NS(exact_stood=None)
             with patch.object(chest_hands, "visit", visit), patch.object(chest_hands, "_land", return_value=NS(ground=None, shut=(), bosses=(), near=())), patch.object(chest_hands, "_calm"), \

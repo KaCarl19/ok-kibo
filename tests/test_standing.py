@@ -635,6 +635,7 @@ class NoHeadwayTests(unittest.TestCase):
                           _state=lambda: types.SimpleNamespace(mounted=True), _finish_transfer_timing=mock.Mock(), _learn_replay_stuck=mock.Mock())
         self.enterContext(mock.patch.object(module.pc_look, "in_front", lambda: "", create=True))
         self.enterContext(mock.patch.object(KiboRouteTask, "_recover_game", return_value=False))
+        self.enterContext(mock.patch.object(KiboRouteTask, "_map_may_differ", return_value=False))         # 更新过以后怎么办在 test_dead_legs_after_update
 
     def nav(self, *passed):
         """每飞一程走过几个点就被困。"""
@@ -814,6 +815,15 @@ class DeskFrontTests(unittest.TestCase):
         self.assertLess(self.clock.now, 100 + 30)
         self.assertIn("别的窗口", standing.told(self.service.said[0]))
 
+    def test_nothing_in_front_is_not_written_as_the_game(self):
+        """最前面一个窗口都没有的时候，日志里以前写的也是「没有别的窗口」，和游戏在最前面分不开。"""
+        self.task._main_thread = threading.get_ident()
+        window = self.task._executor.device_manager.hwnd_window
+        for front, words in ((None, "没有别的窗口"), ({"class": ""}, "一个窗口都没有"), ({"class": "SearchWindow"}, "SearchWindow")):
+            with self.subTest(words):
+                window.info = lambda refresh=False, front=front: {"exists": True, "foreground": front is None, "foreground_window": front}
+                self.assertIn(f"后台桌面最前面：{words}", self.task._clues())
+
     def test_unknown_front_is_left_alone(self):
         """问不出最前面是谁的，不停：说不准是不是真被挡着。"""
         for info in ({}, {"exists": True, "foreground": False, "foreground_window": {"class": ""}}, {"exists": False}):
@@ -876,14 +886,14 @@ class PageTests(unittest.TestCase):
 class HomeTests(Film):
     """首页照着写：在等什么，接下来怎么做。"""
 
-    def fly(self, **more):
+    def aloft(self, **more):
         self.start()
         self.next(enabled=True, running=True, pending=False)
         self.next(20, progress="新芽山谷 第 1/3 段 · 点 1/10", overall="新芽山谷 第 1/3 段", plan=(10, 10, 10), **more)
         return self.next(3)
 
     def test_what_it_is_waiting_for_is_on_the_home_page(self):
-        self.assertNotIn("停在原地", self.fly().say)
+        self.assertNotIn("停在原地", self.aloft().say)
         self.next(3, flight=standing.HEAD + standing.WHY["takeoff"])
         self.assertIn("先停在原地等一等", self.view.say)
         self.assertEqual(standing.WHY["takeoff"], self.view.line)
@@ -891,20 +901,20 @@ class HomeTests(Film):
         self.assertNotIn("停在原地", self.view.say)
 
     def test_lost_and_waiting_uses_the_whole_sentence(self):
-        self.fly()
+        self.aloft()
         self.next(8, here=None)
         self.next(12, flight=standing.HEAD + standing.WHY["lost"])
         self.assertEqual(standing.WHY["lost"], self.view.line)
 
     def test_his_own_pause_does_not_promise_anything(self):
         """说着「再认不出就传送，不用你动手」的时候他按了暂停：不点「接着跑」，它什么都不会做。"""
-        self.fly()
+        self.aloft()
         self.next(2, paused=True, flight=standing.HEAD + standing.WHY["lost"])
         self.assertEqual("pause", self.view.id)
         self.assertNotIn("不用你动手", self.view.line)
 
     def test_a_pause_he_did_not_press_says_why(self):
-        self.fly(back=False)
+        self.aloft(back=False)
         self.next(2, paused=True, front=False, flight=standing.HEAD + standing.WHY["window"])
         self.assertEqual("pause", self.view.id)
         self.assertEqual(standing.WHY["window"], self.view.line)

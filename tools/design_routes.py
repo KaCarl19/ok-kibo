@@ -3,6 +3,7 @@
     .venv/Scripts/python.exe -X utf8 tools/design_routes.py --region xysg              一块飞过 2.5 公里、又经过传送点附近才切
     加 --long：不限块长，少传送几次，写进 staging/long。飞得越久高度推算漂得越多，太长的块没有实飞过
     加 --flat 70：扫到的标准改成水平 70 米、高差 100 米，写进 staging/flat70
+    加 --reach 300：照 300 米的扫描范围排，写进 staging/r300
     加 --seed 2：换一个种子。同一个种子、同一份数据，每次排出来都一样
 
 一张图六到八分钟。排好以后用 tools/compare_routes.py 和现用路线比。只读数据，不碰游戏。约定见 docs/spec/route-design.md。
@@ -23,7 +24,7 @@ sys.path.insert(0, str(ROOT))
 from src.kibo.route import Route, Waypoint  # noqa: E402
 from src.kibo.route_cost import open_sky  # noqa: E402
 from src.kibo.route_design import Options, design  # noqa: E402
-from src.kibo.swept import RULE, Rule  # noqa: E402
+from src.kibo.swept import Rule, rule_now  # noqa: E402
 from tools import compare_routes as cr  # noqa: E402
 
 STAGING = ROOT / "user_data/routes/staging"
@@ -66,7 +67,7 @@ def written(folder, region):
 
 def report(plan, options, version):
     """排完以后的说明，和路线放在一起。"""
-    return dict(region=plan.region, data_version=version, seed=options.seed, rule=options.rule.words(), minutes=round(plan.seconds / 60, 1),
+    return dict(region=plan.region, data_version=version, seed=options.seed, rule=(options.rule or rule_now()).words(), minutes=round(plan.seconds / 60, 1),
                 blocks=[dict(station=b.station.name, minutes=round(b.seconds / 60, 2), metres=round(b.metres)) for b in plan.blocks],
                 cannot_scan=[dict(point=s.key, name=s.name, x=round(s.x), y=round(s.y), why=why) for s, why in plan.missed],
                 sometimes_missed=[dict(point=s.key, name=s.name, x=round(s.x), y=round(s.y), times=n) for s, n in plan.late], steps=list(plan.log))
@@ -77,6 +78,7 @@ def main():
     parser.add_argument("--region", choices=tuple(cr.NAMES), required=True)
     parser.add_argument("--long", action="store_true")
     parser.add_argument("--flat", type=float)
+    parser.add_argument("--reach", type=int, help="游戏扫一次扫多少米，不给就照现在设的")
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--search", type=int, default=Options.search, help="找走法时，每遍改多少次")
     parser.add_argument("--tries", type=int, default=Options.tries, help="照模拟修的时候，第一遍每块最多改几次，后面几遍减半")
@@ -85,9 +87,9 @@ def main():
     cr.calm()
     begin = time.time()
     say = lambda text: print(f"{time.time() - begin:4.0f} 秒  {text}", flush=True)
-    rule = Rule(ball=math.inf, flat=args.flat, tall=100.) if args.flat else RULE
+    rule = Rule(ball=math.inf, flat=args.flat, tall=100.) if args.flat else Rule(ball=args.reach) if args.reach else rule_now()
     options = Options(rule=rule, block_m=0. if args.long else Options.block_m, seed=args.seed, search=args.search, tries=args.tries)
-    folder = Path(args.out) if args.out else STAGING / "/".join(filter(None, ("long" if args.long else "", f"flat{args.flat:.0f}" if args.flat else "")))
+    folder = Path(args.out) if args.out else STAGING / "/".join(filter(None, ("long" if args.long else "", f"flat{args.flat:.0f}" if args.flat else "", f"r{args.reach}" if args.reach else "")))
     old, sky = written(folder, args.region), open_sky(args.region)
     if sky is None:
         raise SystemExit("本机没有这张图的数据包，排不了")

@@ -119,6 +119,22 @@ class NumberBoxPatchTest(unittest.TestCase):
                     self.assertEqual(free, kicked.held() is None, "还在等游戏打开的也算")
                 self.assertIsNotNone(kicked.held(), "停了、没进去就完了：接着拦")
 
+    def test_the_task_list_plans_the_new_way_too(self):
+        """从任务列表那一页点开始的，选着「让软件规划」：以前绕过了 actions，跑的是停用了的老规划。"""
+        from src.ui import actions, ok_patches
+        class KiboRouteTask(SimpleNamespace):
+            pass
+        for name, more, setting, want in (("平常", {}, {}, True), ("暂停着接着跑的", dict(enabled=True, paused=True), {}, False),
+                                          ("只量不跑的", {}, {"仅校准转向": True}, False), ("选的是默认路线", {}, {actions.SOURCE: actions.WHOLE}, False)):
+            task = KiboRouteTask(enabled=False, paused=False, config={actions.SOURCE: actions.AUTO, **setting})
+            vars(task).update(more)
+            with self.subTest(name), patch.object(actions, "_task", return_value=task), patch.object(actions, "_borrow") as borrow:
+                ok_patches._plan_the_new_way(task)
+                self.assertEqual([((task, {actions.SOURCE: actions.WHOLE, actions.LEFT: True, actions.FIRST: 1}),)] if want else [], borrow.call_args_list)
+        with patch.object(actions, "_borrow") as borrow:
+            ok_patches._plan_the_new_way(SimpleNamespace(config={actions.SOURCE: actions.AUTO}))
+        borrow.assert_not_called()
+
     def test_which_tasks_enter_the_game(self):
         from src.tasks.AIControlTask import AIControlTask
         from src.tasks.KiboRouteTask import KiboRouteTask

@@ -49,6 +49,15 @@ def summary(t, head, *lines):
         yield t, line
 
 
+class PlannedTests(Folder):
+    def test_a_planned_trip_that_was_never_written_down(self):
+        """「让软件规划」飞到一半软件没了，那一行是从日志里补的：写的是看没看过的地方，不是「一条自己的线」。"""
+        folder = self.log("20261230_060000", (5, "弗利斯城邦 第 1/6 段：left-fls-19b-01.json，12 个点"), (300, "弗利斯城邦 第 2/6 段：left-fls-19b-02.json，9 个点"))
+        got = read_run(folder)
+        self.assertEqual(("auto", False, ("fls",)), (got.route, got.whole, got.regions))
+        self.assertEqual("", read_run(self.log("20261230_070000", *segments("弗利斯城邦", "fls", 2, 5, 300))).route)
+
+
 class IndexTests(Folder):
     def test_one_line_a_run(self):
         index = RunIndex(self.root)
@@ -118,6 +127,14 @@ class TypicalTests(Folder):
     def test_middle_of_the_last_three(self):
         self.assertEqual((24, True), self.index(60, 27, 21, 24).typical(("xysg",)))
 
+    def test_a_planned_run_says_nothing_about_a_whole_map(self):
+        """「让软件规划」飞完剩下的几处只要两三分钟，算进来就成了整张图只要十二分钟。它花在补漏上的也不算。"""
+        index = self.index()
+        index.append(run("p", start="2026-12-29 08:00:00", minutes={"xysg": 2.5}, tail=10., whole=False))
+        self.assertEqual((25, False), index.typical(("xysg",), fill=20))
+        index.append(run("w", start="2026-12-28 08:00:00", minutes={"xysg": 21.}, tail=8.))
+        self.assertEqual((29, True), index.typical(("xysg",), fill=20))
+
     def test_one_or_two_runs_are_enough(self):
         self.assertEqual((27, True), self.index(27.2).typical(("xysg",)))
 
@@ -127,6 +144,19 @@ class TypicalTests(Folder):
     def test_each_map_has_its_own(self):
         self.assertEqual((30, False), self.index(27).typical(("fls",)))
         self.assertEqual((27 + 30, False), self.index(27).typical(("xysg", "fls")))           # 有一张是先估的，整句就是先估的
+
+    def test_another_scan_range_is_another_kind_of_run(self):
+        """看得远了，路短好几倍：那几趟的时间不能拿来估 100 米的，反过来也一样。"""
+        from src.kibo import scan_range, sweep_plan
+        index = self.index(27, 28, 26)
+        kept = sweep_plan.Kept("xysg", "r300abcdef", 300., 4.2, 1100., (), ())
+        with scan_range.pretend(300), patch.object(sweep_plan, "current", return_value=kept):
+            self.assertEqual((5, False), index.typical(("xysg",)), "还没飞过，照排路线时估的")
+            index.append(run("r8", start="2026-12-20 08:00:00", minutes={"xysg": 7.}, tail=0., scan=300))
+            self.assertEqual((7, True), index.typical(("xysg",)))
+            with patch.object(sweep_plan, "current", return_value=None):
+                self.assertEqual((30, False), index.typical(("fls",)), "没排成的飞随包那套")
+        self.assertEqual((27, True), index.typical(("xysg",)), "改回来以后不受那趟影响")
 
     def test_filling_the_gaps_is_counted_once_at_the_end(self):
         index = self.index(30, 32, 28, tail=14)
@@ -198,6 +228,16 @@ class ReadTests(Folder):
         self.assertEqual((10, 20), got.height)
         self.assertAlmostEqual(2400 / 60, got.minutes["xysg"], 1)
         self.assertEqual(0, got.tail)
+
+    def test_nothing_new_is_written_at_a_hundred_metres(self):
+        self.assertNotIn("scan", run().row())
+        self.assertEqual(300, run(scan=300).row()["scan"])
+
+    def test_the_scan_range_it_was_flown_with(self):
+        got = self.read(*segments("新芽山谷", "xysg", 3, 5, 60), (200, "整图全部跑完"), flight=[(-1, {"scan_m": 300})])
+        self.assertEqual(300, got.scan)
+        self.assertEqual(got, Run.of(json.loads(json.dumps(got.row()))))
+        self.assertIsNone(self.read(*segments("新芽山谷", "xysg", 3, 5, 60), (200, "整图全部跑完"), name="20261222_020000").scan)
 
     def test_both_maps_have_their_own_minutes(self):
         got = self.read(*segments("弗利斯城邦", "fls", 5, 10, 400), *segments("新芽山谷", "xysg", 3, 2010, 500), (3520, "整图全部跑完"))
@@ -648,6 +688,23 @@ class FlownTests(Folder):
 
 class DailyTests(Folder):
     WANT = ("两图都跑", "run", "chest", "egg")
+
+    def test_sparse_fields_and_the_last_valid_time_do_not_require_all_lines(self):
+        class LongLog(bytes):
+            def splitlines(self, *args, **kwargs):
+                raise AssertionError("不能一次拆出整趟的每一行")
+
+        for ending in (b"\r\n", b"\n", b"\r"):
+            data = LongLog(ending.join((
+                b'{"t":1,"event":"first","other":"event"}',
+                b'{"daily":false}', b'{"event":', b'{"daily":["run","egg"]}',
+                *(b'{"t":2,"located_fix":true}' for _ in range(1000)),
+                b'{"event":"last","t":3}', b'{"t":4.75}', b'', b'{}', b'{"t":5',
+            )))
+            self.assertEqual(([(1., "first"), (3., "last")], 4.75), run_index._events(data))
+            self.assertEqual(("run", "egg"), run_index._daily(data))
+        self.assertEqual(([], 0.), run_index._events(b""))
+        self.assertEqual(([(3., "ok")], 3.), run_index._events(b'{"t":3,"event":"ok"}'))
 
     def test_kept_in_the_index(self):
         index = RunIndex(self.root)

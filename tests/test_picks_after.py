@@ -47,11 +47,11 @@ class Picks(unittest.TestCase):
         answer = self.answers.get((regions[0], what), "")
         if isinstance(answer, Exception):
             raise answer
-        return answer
+        return answer() if callable(answer) else answer
 
     def after(self, day, regions=("fls",)):
         self.task._day = day
-        self.task._picks_after(list(regions), self.nav, lambda: self.at, "飞")
+        self.why = self.task._picks_after(list(regions), self.nav, lambda: self.at, "飞")
         return self.done
 
 
@@ -105,8 +105,23 @@ class AfterTests(Picks):
         self.assertTrue(any(module.BAG_SAYS in call.args[0] and call.kwargs.get("notify") for call in self.task.log_info.call_args_list))
         self.assertEqual("捡蛋", self.task._run_summary.picking)
 
+    def test_a_job_on_trial_only_stops_itself(self):
+        """外服先试的那一样做完了、或者连着几处没做成：换了图也不再去，别的照做。没做成的，最后那句要写。"""
+        from src.kibo import server_trial
+        for what, kind, tried, order in (("蛋", "egg", True, self.ORDER[:-1]), ("宝箱", "chest", True, self.ORDER[:3] + self.ORDER[4:]), ("宝箱", "chest", False, self.ORDER[:3] + self.ORDER[4:])):
+            with self.subTest(what=what, tried=tried):
+                self.done, self.task._trial_over = [], {}
+
+                def answer(kind=kind, tried=tried):
+                    self.task._trial_over[kind] = tried
+                    return "" if tried else "连着 3 处都没做成"
+                self.answers = {("fls", what): answer}
+                self.assertEqual(order, self.after(self.ALL))
+                self.assertEqual("" if tried else "连着 3 处都没做成", self.why)
+                self.assertTrue(server_trial.over(self.task, kind))
+
     def test_told_to_stop_means_everything_stops(self):
-        for why in ("已按发现特殊奇波后的设置停止补飞", "发现付费相关画面", "你收回了「捡宝箱」的同意"):
+        for why in ("已按发现特殊奇波后的设置停下", "发现付费相关画面", "你收回了「捡宝箱」的同意"):
             self.done, self.answers = [], {("fls", "宝箱"): why}
             self.assertEqual(self.ORDER[:2], self.after(self.ALL), why)
         self.done, self.task._run_summary.cancelled = [], "连续五次传送失败，结束补飞"
@@ -244,20 +259,20 @@ class StartTests(Picks):
 class NamesTests(unittest.TestCase):
     def test_the_choice_is_out_of_sight_until_it_is_ready(self):
         for ready in (False, True):
-            with patch.object(chest_book, "READY", ready), patch.object(chest_book, "HIT_OR_CATCH", True):
+            with patch.object(chest_book, "READY", ready), patch.object(chest_book, "can_catch", return_value=True):
                 task = KiboRouteTask(Mock(), Mock())
             text = repr((task.default_config, task.config_description, task.config_type, task.description))
             self.assertEqual(ready, "宝箱" in text)
             self.assertEqual(ready, CHESTS in task.config_type["路线来源"]["options"])
             self.assertEqual("不管它" if ready else None, task.default_config.get(module.ON_MIMIC))
-        with patch.object(chest_book, "READY", True), patch.object(chest_book, "HIT_OR_CATCH", False):
+        with patch.object(chest_book, "READY", True):
             task = KiboRouteTask(Mock(), Mock())
-        self.assertNotIn(module.ON_MIMIC, {**task.default_config, **task.config_description, **task.config_type}, "打掉、抓还没写完，设置里也不给选")
+        self.assertNotIn(module.ON_MIMIC, {**task.default_config, **task.config_description, **task.config_type}, "「特殊的就抓」还没在游戏里试过，设置里也不给选")
         self.assertIn(CHESTS, task.config_type["路线来源"]["options"])
 
     def test_the_names_are_the_ones_agreed(self):
-        self.assertEqual(("去捡宝箱", "碰到宝箱怪", {"leave": "不管它", "hit": "打掉", "catch": "抓"}), (module.CHESTS, module.ON_MIMIC, module.MIMICS))
-        self.assertEqual([("first_r2", "捡宝箱"), ("first_r2", "打宝箱怪"), ("first_r2", "抓宝箱怪")], [module.CHESTING, module.HITTING, module.CATCHING])
+        self.assertEqual(("去捡宝箱", "碰到宝箱怪", {"leave": "不管它", "catch": "特殊的就抓"}), (module.CHESTS, module.ON_MIMIC, module.MIMICS))
+        self.assertEqual([("first_r2", "捡宝箱"), ("first_r2", "抓宝箱怪")], [module.CHESTING, module.CATCHING])
         self.assertIn(CHESTS, module.FLOWN)
 
     def test_only_our_own_scripts_can_name_the_places(self):

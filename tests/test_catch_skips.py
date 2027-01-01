@@ -206,8 +206,8 @@ class MatchTests(unittest.TestCase):
         self.assertEqual(1, len((only("闪光", code=CHICK, name="苗鸡") | only("异色", code=CHICK2, name="苗鸡")).rows))
 
     def test_words_on_the_list(self):
-        self.assertEqual("没有点名不抓的，碰到什么都抓。", Skips().words())
-        self.assertEqual("没有点名不抓的，碰到什么都抓。", only().words())
+        self.assertEqual("没有点名不抓的，哪种特殊的都抓。", Skips().words())
+        self.assertEqual("没有点名不抓的，哪种特殊的都抓。", only().words())
         skips = Skips(frozenset({"闪光星彩"}), only("闪光异色", "闪光").rows)
         self.assertEqual("不抓、只叫你来的：加多利的闪光、闪光异色；所有奇波的闪光星彩。", skips.words())
         self.assertIn("加多利（五种都算）", only(*KINDS).words())
@@ -266,6 +266,11 @@ class TellTests(unittest.TestCase):
                  self.one("unsure", thrown=1, why="抓到了一只小岩蹄，是头一次抓到的，可是没看清是不是特殊的那只。先停下，请到奇波小屋里看一眼。"))):
             with self.subTest(told):
                 self.assertEqual(told, tell(one))
+
+    def test_what_comes_next(self):
+        """捡宝箱的路上抓的，后面接着捡宝箱，不是跑图。"""
+        self.assertEqual("抓到了异色加多利，用掉 1 张卡。接着捡宝箱。", tell(self.one("caught", thrown=1), "接着捡宝箱"))
+        self.assertEqual("异色加多利跑了，用掉 1 张卡，没抓到。接着捡宝箱。", tell(self.one("gone", thrown=1), "接着捡宝箱"))
 
     def test_no_cards_no_word_about_cards(self):
         for how in ("caught", "gone", "spared", "left"):

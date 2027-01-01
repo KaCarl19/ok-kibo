@@ -235,6 +235,10 @@ class PaidWordsTests(unittest.TestCase):
 
     def test_words_split_over_two_boxes(self):
         """「6」和「元」是两块，合起来才像价格。"""
+        for text in ("元1白明站", "元12 号营地"):          # 大地图最上边露出半截的地名
+            self.assertEqual([], lost.paid_words(look((text, .34, .01), ("冒险地图", .07, .04))), text)
+        for text in ("元30", "元30.5", "元 648"):
+            self.assertTrue(lost.paid_words(look((text, .3, .5))), text)
         self.assertEqual([["6元", .3, .5]], lost.paid_words(look(("新芽山谷", .5, .05), ("6", .3, .5), ("元", .32, .5))))
 
     def test_nothing_there(self):

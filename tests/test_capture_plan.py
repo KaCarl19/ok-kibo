@@ -275,6 +275,29 @@ class Case(unittest.TestCase):
 
 
 class WholeMarkTests(Case):
+    def test_a_card_thrown_before_the_name_was_read(self):
+        """离得远、照标记投的，账上还没有是哪一种。走近看清了名字，那一张也算在它身上：不然每只三张会用掉四张。"""
+        with patch.object(plan, "faces", return_value={}):
+            purse = Purse(plan.agree(plan.Offer("路上碰到的", (), (PLAIN,), 3, 10, (None,)), clock=lambda: self.now), lambda: Rules(per_day=20), self.book(), clock=lambda: self.now)
+            for who, result in (("甲", "escaped"), ("乙", "escaped"), ("甲/500132", "escaped")):
+                purse.settle(purse.spend(PLAIN, Target(who, EASY), .5), result)
+            self.assertEqual((1, ""), purse.left("甲/500132"))
+            self.assertEqual((2, ""), purse.left("甲"), "没看清名字的只数自己那几张；飞过去以前问的是 whole")
+            self.assertEqual((1, ""), purse.left("甲", whole=True))
+
+    def test_a_card_thrown_after_the_name_was_read(self):
+        """反过来：先看清名字投过，后来离得远、照标记再投。还不知道是哪一种的那张，要把这条标记名下的都算上。"""
+        with patch.object(plan, "faces", return_value={}):
+            purse = Purse(plan.agree(plan.Offer("路上碰到的", (), (PLAIN,), 3, 10, (None,)), clock=lambda: self.now), lambda: Rules(per_day=20), self.book(), clock=lambda: self.now)
+            for _ in range(2):
+                purse.settle(purse.spend(PLAIN, Target("甲/500132", EASY), .5), "escaped")
+            purse.settle(purse.spend(PLAIN, Target("甲", "", special="特殊"), .5), "escaped")
+            with self.assertRaisesRegex(plan.Refused, "已经用了 3 张"):
+                purse.spend(PLAIN, Target("甲", "", special="特殊"), .5)
+            with self.assertRaisesRegex(plan.Refused, "已经用了 3 张"):
+                purse.spend(PLAIN, Target("甲/500132", EASY), .5)
+            purse.settle(purse.spend(PLAIN, Target("甲/500133", EASY), .5), "escaped")          # 走近看清了是另一只的，照它自己的算
+
     def test_before_flying_there_every_kind_under_the_mark_counts(self):
         """账上记的是「标记/哪一种」。还没飞过去、不知道是哪一种的，拿光标记去问也要数得出来；抓到了、跑没了的从头数。"""
         with patch.object(plan, "faces", return_value={}):
@@ -384,7 +407,7 @@ class TicketTests(Case):
 
     def test_list_says_what_is_left_alone(self):
         """点头的人要看得到：哪几种不抓。"""
-        self.assertIn("没有点名不抓的，碰到什么都抓。", self.offer().text())
+        self.assertIn("没有点名不抓的，哪种特殊的都抓。", self.offer().text())
         catch_skips.save(MINE)
         self.assertEqual(MINE, self.offer().skips)
         self.assertIn("每只最多 3 张，这一回一共最多 3 张。\n不抓、只叫你来的：猪古力的闪光异色。\n星结卡用掉就没了", self.offer().text())
@@ -451,6 +474,17 @@ class TicketTests(Case):
         ticket = plan.agree(self.offer(), clock=lambda: self.now)
         who.tag = "甲号"
         self.assertEqual(3, plan.peek(ticket, lambda: self.now).each, "点头时还没认出过号的，不算换过")
+
+    def test_the_list_itself_knows_whose_it_is(self):
+        """两个号的张数正好一样，也不是同一张清单；看清单的时候是谁，凭证就是谁的，不管点头那一刻是谁。"""
+        who = Mock(tag="甲号")
+        self.enterContext(patch.object(plan.account, "at", return_value=who))
+        first = self.offer()
+        who.tag = "乙号"
+        self.assertNotEqual(first, self.offer())
+        self.assertEqual(first.text(), self.offer().text())
+        with self.assertRaisesRegex(Refused, "另一个游戏号"):
+            plan.peek(plan.agree(first, clock=lambda: self.now), lambda: self.now)
 
     def test_nothing_to_offer_says_why(self):
         with self.assertRaisesRegex(Refused, "蓝卡"):

@@ -13,7 +13,7 @@ from src.kibo.side_way import Side
 from tests.test_egg_pick import SCALE, TOP, World as Open
 
 with patch.object(sys, "path", sys.path[:]):               # 那个脚本会往前面加几个文件夹，别留给别的测试
-    from tools.build_side_ways import scan
+    from tools.build_side_ways import scan, ways_in
 
 
 SIDE = Side(20., 22., 0., .4, .2, 2.5)
@@ -264,6 +264,31 @@ class ScanTests(unittest.TestCase):
         self.assertEqual(set(), self.stops(slice(80, 105), slice(80, 105), 14))
         beside = self.stops(slice(88, 93), slice(80, 105), 14)
         self.assertTrue(beside and all(a >= 94 or a < 87 for a, _ in beside), beside)
+
+    def test_only_stops_where_it_lands_steadily(self):
+        """宝箱停的地方，落得稳的才要；问的是真要停的那一点、那么高。一面都不剩的照旧用不看这一条的：不能变回「去不了」（100704）。"""
+        full = np.zeros((184, 184, 40), np.uint8)
+        full[:, :, :10] = 1
+        place, asked = (full, np.zeros(3), (46.25, 5., 46.25), 1.4, lambda *at: False), []
+        plain = scan(*place)
+        picked = {row["stop"] for row in plain}
+        rows, steady = ways_in(*place, lambda *stop: asked.append(stop) or stop not in picked and stop[2] >= 2.)
+        self.assertTrue(steady and rows)
+        for east, north, high in (row["stop"] for row in rows):
+            self.assertTrue((east, north, high) in asked and (east, north, high) not in picked and high >= 2., rows)
+        self.assertEqual((plain, False), ways_in(*place, lambda *stop: False))
+        self.assertEqual((plain, True), ways_in(*place, None), "蛋不看这一条")
+
+    def test_comes_in_high_enough_to_be_a_metre_low(self):
+        """目标四周 3 米外一圈栏杆，高一米半。平着进、贴着栏杆顶过去的，低一点就撞在栏杆上、在外头下了坐骑（101001、102011）：宝箱要高出一米来。蛋的照旧。"""
+        full = np.zeros((184, 184, 40), np.uint8)
+        full[:, :, :10] = 1
+        full[86:99, 86:99, 10:13] = 1
+        full[87:98, 87:98, 10:13] = 0
+        place = full, np.zeros(3), (46.25, 5., 46.25), 1.4, lambda *at: False
+        high = lambda steady: {row["stop"][2] for row in ways_in(*place, steady)[0]}
+        self.assertEqual({1.5}, high(None))
+        self.assertEqual({2.5}, high(lambda *stop: True))
 
 
 class TableTests(unittest.TestCase):

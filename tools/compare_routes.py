@@ -28,7 +28,7 @@ for folder in (ROOT / "tools", ROOT / "apmap", ROOT):
     if str(folder) not in sys.path:
         sys.path.insert(0, str(folder))
 import sim_terrain_flight as sim  # noqa: E402
-from src.kibo import caves, snap, swept  # noqa: E402
+from src.kibo import caves, scan_range, snap, swept  # noqa: E402
 from src.kibo.colliders import Table  # noqa: E402
 from src.kibo.coverage import Coverage  # noqa: E402
 from src.kibo.exact_ground import ExactGround  # noqa: E402
@@ -36,7 +36,7 @@ from src.kibo.game_data import NODATA, UNIT_M, Grid  # noqa: E402
 from src.kibo.route import BLOCK_MAX_M, Route, Stuck, TransferRemainder, Waypoint  # noqa: E402
 from src.kibo.route_cost import open_sky, transfer_s  # noqa: E402
 from src.kibo.route_design import catch_up, flown_room, shut_in, spots_at  # noqa: E402
-from src.kibo.swept import RULE, Rule  # noqa: E402
+from src.kibo.swept import Rule, rule_now  # noqa: E402
 
 NAMES = {"xysg": "新芽山谷", "fls": "弗利斯城邦"}
 MOUNT_S = 8.             # 模拟里传送、骑乘占的时间，算总用时的时候换成 route_cost.transfer_s
@@ -313,8 +313,9 @@ def ledgers(region, soft, flights):
             [s for s in stands if s.id not in done], len(places.ids) - len(shut))
 
 
-def judge(region, blocks, spots, seed, rule=RULE, lost=sim.World.LOST_PER_MIN, hang=0.):
+def judge(region, blocks, spots, seed, rule=None, lost=sim.World.LOST_PER_MIN, hang=0.):
     """整套飞一趟，返回一行数字。"""
+    rule = rule or rule_now()
     soft, flights = software(region), []
     for k, (_, points, station, recorded) in enumerate(blocks):
         flights.append(fly(region, soft.ground, points, station.spot, seed * 1000 + k, lost=lost, hang=hang, allowed=soft.allowed,
@@ -361,12 +362,15 @@ def main():
     parser.add_argument("--new", action="append", help="新路线的文件夹，可以给几个；默认 user_data/routes/staging")
     parser.add_argument("--seeds", default="1,2,3", help="飞哪几趟，逗号隔开")
     parser.add_argument("--flat", type=float, help="扫到的标准改成水平这么多米、高差 100 米")
+    parser.add_argument("--reach", type=int, help="照多少米的扫描范围算扫到；软件账上的两列也照它")
     parser.add_argument("--lost", type=float, default=sim.World.LOST_PER_MIN, help="每分钟丢几次定位")
     parser.add_argument("--hang", type=float, default=0., help=f"往前飞时每分钟卡几次；后台很忙的那两趟实飞约 {sim.World.HANG_PER_MIN:.0f} 次")
     parser.add_argument("--save", help="数字存成 JSON")
     args = parser.parse_args()
     calm()
-    rule = Rule(ball=math.inf, flat=args.flat, tall=100.) if args.flat else RULE
+    if args.reach:
+        scan_range.pretend(args.reach).__enter__()           # 一直到这个程序结束
+    rule = Rule(ball=math.inf, flat=args.flat, tall=100.) if args.flat else rule_now()
     spots, seeds = spots_of(args.region), [int(v) for v in args.seeds.split(",")]              # 没有数据包，这一句会说清楚再停下
     print(f"{NAMES[args.region]}：必扫 {len({s.key for s in spots})} 个刷新点、{len(spots)} 个站位；{rule.words()}，连着 1.5 秒算扫到\n")
     print(HEAD + "\n|" + "---|" * (HEAD.count("|") - 1), flush=True)

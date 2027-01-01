@@ -319,6 +319,9 @@ class DoorTests(unittest.TestCase):
                 (("抓到了", "没抓到", "先不管它"), {"抓到了！": "抓到了", "抓到了呀": "抓到了", "刚抓到它了": "抓到了", "没抓到啊": "没抓到", "先不管了吧": "先不管它",
                                            # 还在抓的、正要去抓的、在猜的
                                            "没抓呢": "", "没抓到呢": "", "没抓": "", "现在没抓到": "", "快抓到了": "", "先抓到它吧": "", "帮我抓到它": "", "抓到了？": "", "抓到了吧": ""}),
+                # 光说「没有」多半是没抓到，光说「看过了」不知道看到什么，「看过了没有」是在问：选错了，那一处又开打，真有一只就给打死了
+                (("抓到了", "没抓到", "先不管它", "看过了，没有"), {**dict.fromkeys(("看过了，没有", "我去看过了，没有", "看了，什么都没有", "那里没有特殊奇波", "那边啥都没有", "你看错了", "嗯，看过了，没有"), "看过了，没有"),
+                                                      **dict.fromkeys(("没有", "看过了", "看过了没有", "没有看", "还没有", "看过了，没有吧", "没看过"), ""), "没抓到": "没抓到", "不管了": "先不管它"}),
                 (("还在", "不见了"), {"还在呢": "还在", "现在还在": "还在", "它已经不见了": "不见了", "刚刚还在": "", "刚还在呢": "", "我还在": "", "好像还在": "", "还在吧": "", "还在吗": ""}),
                 (switch, {"我切好了": switch[1], "你切吧": switch[0], "先不切了": switch[2], "就在这一档处理吧": switch[2],
                           "我自己切": "", "我自己切吧": "", "自己切": "", "你自己切好了": "", "切": "", "那就切好了": "", "那我自己切好了": ""}),
@@ -344,7 +347,7 @@ class DoorTests(unittest.TestCase):
         self.assertGreater(len(asked), 7)
         for options in asked:
             for one in options:
-                for said in (one, *one.split("，")):
+                for said in (one, *(() if one in orders.WHOLE else one.split("，"))):
                     self.assertEqual(one, orders._choice(said, options))
         self.assertLessEqual({*orders.SAYS, *orders.FACTS}, {one for options in asked for one in options})
 

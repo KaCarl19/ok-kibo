@@ -286,10 +286,27 @@ class Install(Shelled):
                 self.shell.beat()
                 beat.assert_called_once_with(busy)
 
+    def test_the_modules_page_leaves_room_for_the_pull_out_button(self):
+        """「看看有没有新的」和右上角「拿出去」叠在一起的话，点它的右边一截，整页就跑出去了。"""
+        from src.kibo import module_sign, modules
+        self.enterContext(patch.object(modules, "INDEX_URL", "https://example.invalid/list"))
+        self.enterContext(patch.object(modules, "CONFIGURED", True))
+        self.enterContext(patch.dict(module_sign.KEYS, k1="ab" * 32))
+        for mode in ("simple", "advanced"):
+            self.window._kibo_mode.choose(mode)
+            self.window.resize(self.window.minimumSize())
+            self.shell.go("mods")
+            env.pump()
+            panel = self.shell.widgets["mods"]
+            corner = next(one.corner for one in self.shell.bench.shells.values() if one.content is panel)
+            self.assertTrue(panel.check.isVisible() and corner.isVisible())
+            check, out = (QRect(one.mapToGlobal(QPoint(0, 0)), one.size()) for one in (panel.check, corner))
+            self.assertFalse(check.intersects(out), (mode, check, out))
+
     def test_every_page_opens_and_keeps_its_name(self):
         from src.ui.panels import registry
         shell = self.shell
-        self.assertEqual("首页 地图 发现 每天刷新 配队养成 小工具 自动跑图 找奇波 反复打奇波 蛋和材料 我的路线 仓库家园 别让这些软件跟着开 AI 任务列表 运行日志 截图和认字检查 统计 帮助 设置".split(),
+        self.assertEqual("首页 地图 发现 每天刷新 挂机单子 配队养成 小工具 功能包 自动跑图 找奇波 反复打奇波 蛋和材料 我的路线 仓库家园 别让这些软件跟着开 AI 任务列表 运行日志 截图和认字检查 统计 帮助 设置".split(),
                          [shell.nav.item(key).text() for key in shell.nav.keys()])
         for key, page in shell.bench.pages.items():
             with self.subTest(key):
@@ -300,7 +317,7 @@ class Install(Shelled):
                 self.assertTrue(shell.nav.item(key).isChecked())
                 first = shell.widgets[shell.bench.slot(page.wide[0][1][0], key)]
                 self.assertTrue(first.isVisible())
-                if key in ("home", "found", "daily", "raise", "tools", "auto", "hunt", "box", "ai", "stats", "help", "setting"):      # 新做的，不是框架认识的哪一页
+                if key in ("home", "found", "daily", "chain", "raise", "tools", "mods", "auto", "hunt", "box", "ai", "stats", "help", "setting"):      # 新做的，不是框架认识的哪一页
                     self.assertIsNone(self.window.current_page())
                     continue
                 self.assertIs(self.window.current_page(), first)
@@ -330,7 +347,7 @@ class Install(Shelled):
             with self.subTest(have=have), self.game_data(have):
                 self.window._kibo_mode.choose("advanced")
                 self.window._kibo_mode.choose("simple")
-                self.assertEqual(["home", "map", "found", "daily", *more, "tools", "help", "setting"], self.shown_nav())
+                self.assertEqual(["home", "map", "found", "daily", "chain", *more, "tools", "mods", "help", "setting"], self.shown_nav())
         self.assertEqual([148, 0], [shell.nav.width(), sum(box.isVisible() for box, *_ in [shell.nav._sections[g] for g in ("run", "back", "look", "more")])])
         self.window.show_task(self.task)                         # 从别处跳到进阶才有的页：人在那儿时露出来，走开再藏
         self.assertIn("auto", self.shown_nav())
@@ -662,6 +679,65 @@ class Strip(Shelled):
         self.window._kibo_mode.choose("simple")
         self.assertFalse(strip.pause.isVisible())
 
+    def test_the_pause_button_shows_its_key(self):
+        """换了键，下一拍就跟着变；没定、被占着的不写。"""
+        type(self.task).KEYS_UP_ON_PAUSE = True
+        for key in ("F10", "Ctrl+Alt+K", ""):
+            self.now(**(self.RUN | dict(pause_key=key)))
+            self.assertEqual(key, self.shell.strip.pause.hint())
+
+    def test_long_key_names_make_way_when_narrow(self):
+        type(self.task).KEYS_UP_ON_PAUSE = True
+        strip = self.shell.strip
+        for width, stop, keys in ((600, "F9", ("F9", "")), (600, "Ctrl+Alt+Shift+K", ("", "")), (760, "Ctrl+Alt+Shift+K", ("Ctrl+Alt+Shift+K", "F10"))):
+            self.window.resize(width, 600)
+            self.now(**(self.RUN | dict(hotkey=stop, pause_key="F10")))
+            self.assertEqual(keys, (strip.stop.hint(), strip.pause.hint()), width)
+            self.assertGreaterEqual(strip.say.width(), 60)
+
+    def test_changed_keys_show_up_by_themselves(self):
+        from src.ui import hotkeys
+        bar, tick = self.window.run_bar, lambda: (self.shell.state.tick(), self.shell.refresh())
+        type(self.task).KEYS_UP_ON_PAUSE = True
+        self.task.enabled = self.task.running = True
+        tick()
+        self.task.info["进度"] = "新芽山谷 第 1/5 段 · 点 3/51"
+        tick()
+        self.assertEqual(("F9", "F10"), (self.shell.strip.stop.hint(), self.shell.strip.pause.hint()))
+        hotkeys.book().put(bar.basic_options, "stop", "F12")
+        hotkeys.book().put(bar.basic_options, "pause", "Ctrl+Alt+K")
+        tick()
+        self.assertEqual(("F12", "Ctrl+Alt+K"), (self.shell.strip.stop.hint(), self.shell.strip.pause.hint()))
+        self.assertIn("暂停按 Ctrl+Alt+K。", self.shell.state.view.small)
+        bar._kibo_pause_ok = False
+        tick()
+        self.assertEqual("", self.shell.strip.pause.hint())
+
+    def test_the_pause_key_pauses_and_never_starts(self):
+        """从顶栏听到，一路到任务。"""
+        from src.ui import actions
+        bar, controller = self.window.run_bar, self.env.app.start_controller
+        clock = [1000.]
+        self.enterContext(patch.object(actions, "_now", lambda: clock[0]))
+
+        def press():
+            clock[0] += 5
+            bar._kibo_pause()
+            env.pump()
+        press()
+        self.assertEqual((False, []), (self.task.enabled, controller.started))
+        type(self.task).KEYS_UP_ON_PAUSE = True
+        self.task.pause = lambda: setattr(self.task, "paused", True)
+        self.task.enabled = self.task.running = True
+        self.env.executor.current_task = self.task
+        press()
+        self.assertEqual((True, "pause"), (self.task.paused, self.shell.state.view.id))
+        press()
+        self.assertEqual((True, False, []), (self.task.enabled, self.task.paused, controller.started))
+        self.task._entered = False
+        press()
+        self.assertTrue(any("停不下来" in text for text in self.says()), self.says())
+
     def test_nothing_is_squeezed_at_any_width(self):
         """最小 600×450。停止、换模式任何宽度都在，字一个都不能被切掉。"""
         shell, window = self.shell, self.window
@@ -671,7 +747,7 @@ class Strip(Shelled):
                                             (899, True, False, True), (900, True, True, True), (959, True, True, True), (960, True, True, False)):
             with self.subTest(width):
                 window.resize(width, 450 if width == 600 else 700)
-                self.now(**(self.RUN | dict(fresh=self.finds(3))))
+                self.now(**(self.RUN | dict(fresh=self.finds(3), pause_key="F10")))
                 self.assertEqual(width, window.width())
                 strip = shell.strip
                 self.assertEqual((link, words, compact), (strip.link_text.isVisible(), bool(self.host.lock_button.text()), shell.nav._compact))
@@ -1095,7 +1171,7 @@ class OldPages(Shelled):
     def test_jumps_still_land_somewhere(self):
         shell, window = self.shell, self.window
         self.assertIsNotNone(shell)
-        self.assertEqual(["首页", "发现", "每天刷新", "配队养成", "小工具", "仓库家园", "AI", "任务列表", "运行日志", "截图和认字检查", "统计", "设置", "关于"], [shell.nav.item(key).text() for key in shell.nav.keys()],
+        self.assertEqual(["首页", "发现", "每天刷新", "挂机单子", "配队养成", "小工具", "功能包", "仓库家园", "AI", "任务列表", "运行日志", "截图和认字检查", "统计", "设置", "关于"], [shell.nav.item(key).text() for key in shell.nav.keys()],
                          "通知那一页这里没有：假的框架没登记那组设置")
         self.assertTrue(window.show_task(self.task))
         self.assertIs(window.tasks_page, window.current_page())
@@ -1165,7 +1241,7 @@ class Help(Shelled):
         handed |= set(re.findall(r'do="(\w+)"', source)) | {
             "show_risk", "pick_where", "pick_hotkey", "game_done", "first_back", "go_game", "see_found", "quit", "reconnect", "restart_admin",
             "watch_off", "go_help", "see_place", "ok_found", "cut_owner"}
-        mine = {"start_run", "resume_run", "fetch_eggs", "do_daily", "look_again", "stop_all", "cancel_count"}
+        mine = {"start_run", "resume_run", "look_rest", "fetch_eggs", "do_daily", "look_again", "stop_all", "cancel_count"}
         self.assertTrue(mine <= handed)
         self.assertEqual([], [do for do in sorted(handed - mine) if do and not hasattr(self.shell, f"_do_{do}")])
         self.assertIsNone(actions.press(env.NS(do="go_help", arg=None)))
@@ -1327,7 +1403,7 @@ class Eggs(Shelled):
         from src.ui import actions
         with patch.object(actions, "fetch_eggs", return_value="abroad"), patch("src.kibo.game_version.server", return_value="ja"):
             self.shell.do(ui_button("fetch_eggs", "弗利斯城邦"))
-        self.assertIn("日服现在只能跑图、捡蛋、捡每日宝箱，别的还没做好", self.says()[0])
+        self.assertIn("日服现在只能跑图、捡蛋、捡每日宝箱、反复打奇波（游戏里的文字是简体中文的才行），别的还没做好", self.says()[0])
 
 
 class GoThere(Shelled):
@@ -1451,6 +1527,51 @@ class CameUp(Shelled):
     def test_settings_that_could_not_be_read(self):
         """设置坏了换成默认，不能一声不吭：他以为还是照原来的跑。"""
         self.assertEqual("有 1 份设置坏了，这次用的是默认的", self.shell.notes["settings_bad"].title)
+
+
+class StartupLost(Shelled):
+    """以前的版本把别的软件的开机自启弄丢了：问一声，点了「恢复」才动。"""
+
+    @staticmethod
+    def parts():
+        from src.ui.panels import shell
+        return shell
+
+    def look(self, found):
+        with patch.object(self.parts().startup_apps, "leaked", return_value=found):
+            self.shell._look_at_startup()
+            self.wait(lambda: not self.shell._startup.busy)
+
+    def wait(self, ready):
+        for _ in range(200):
+            if ready():
+                return
+            env.pump(.02)
+        self.fail("后台那件事没做完")
+
+    def test_nothing_to_say(self):
+        self.look(())
+        self.assertNotIn("startup", self.shell.notes)
+
+    def test_asks_then_repairs(self):
+        self.look(("mine", "everyone"))
+        note = self.shell.notes["startup"]
+        self.assertEqual(["startup_fix", "startup_own"], [one.do for one in note.buttons])
+        with patch.object(self.parts().startup_apps, "repair", return_value=False):
+            self.shell.do(note.buttons[0])
+            self.wait(lambda: not self.shell._startup.busy)
+        self.assertEqual("开机自动打开还没恢复好", self.shell.notes["startup"].title)
+        with patch.object(self.parts().startup_apps, "repair", return_value=True):
+            self.shell.do(self.shell.notes["startup"].buttons[0])
+            self.wait(lambda: not self.shell._startup.busy)
+        self.assertNotIn("startup", self.shell.notes)
+
+    def test_his_own_choice_is_not_asked_again(self):
+        self.look(("mine",))
+        self.shell.do(self.shell.notes["startup"].buttons[1])
+        self.assertNotIn("startup", self.shell.notes)
+        self.look(("mine",))
+        self.assertNotIn("startup", self.shell.notes)
 
 
 class SignedOut(Shelled):
@@ -1858,6 +1979,24 @@ class Hunts(Shelled):
         for kind in (QEvent.Type.KeyPress, QEvent.Type.KeyRelease):
             QApplication.sendEvent(widget, QKeyEvent(kind, key, Qt.KeyboardModifier.NoModifier))
 
+    def test_the_first_try_is_asked_about_before_another(self):
+        """外服先试过一回反复打奇波、还没说做对没有：「再打一次」、手机上点的，带到单子那一页，马上就问，不是摆着一张单子什么都不说。"""
+        from src.ui import actions
+        shell = self.shell
+        with patch.object(actions, "hunt", return_value="first"), patch.object(actions, "doubt", lambda job: ("做对了没有？", "zh-TW") if job == "hunt" else ()):
+            shell.go("home")
+            shell._do_start_hunt({})
+            env.pump()
+            asked = shell.bench.shells["hunt"].content.question
+            self.assertEqual("hunt", shell.bench.current)
+            self.assertEqual(("做对了没有？", False), (asked.text.text(), asked.isHidden()))
+            asked.no.clicked.emit()
+            self.assertTrue(asked.isHidden())
+        with patch.object(actions, "hunt", return_value="first"), patch.object(actions, "doubt", lambda job: ()):
+            shell._do_start_hunt({})
+            env.pump()
+            self.assertTrue(asked.isHidden(), "没有要问的，照旧只带到那一页")
+
     def test_the_order_could_not_be_written(self):
         """硬盘满了、单子正被别的程序占着：点了「开始打」不能什么反应都没有。"""
         from src.tasks import hunt_hands
@@ -2217,7 +2356,7 @@ class TrayIcon(Shelled):
         self.assertNotEqual(plain, running)
         self.shell.beat()
         self.assertEqual(running, self.window.tray.icon().cacheKey(), "没变就别动它，动一次任务栏要重画一遍")
-        with patch("src.ui.actions.stop_all") as stop:
+        with patch("src.ui.actions.stop_all") as stop, patch("src.ui.ui_state.may_ask", return_value=False):
             self.shell.tray.stop.trigger()
             stop.assert_called_once()
 
@@ -2294,7 +2433,7 @@ class Modes(Shelled):
                 self.shell.go("ai")
                 self.window._kibo_mode.choose("simple")
                 self.assertEqual("home", self.shell.bench.current)
-                self.assertEqual(["home", "map", "found", "daily", *more, "tools", "help", "setting"], self.shown_nav())
+                self.assertEqual(["home", "map", "found", "daily", "chain", *more, "tools", "mods", "help", "setting"], self.shown_nav())
 
 
 class Invite(Shelled):
@@ -2662,3 +2801,282 @@ class Look(Shelled):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BeforeItIsDone(Shelled):
+    """整张图没跑完，点界面上的停止、暂停先问一句（docs/spec/ui-shell.md「没跑完先别停」）。真的任务在跑，真的状态机。"""
+
+    def setUp(self):
+        super().setUp()
+        from src.ui import actions
+        self.actions = actions
+        self.clock = [5000.]
+        self.enterContext(patch.object(self.shell.state.tracker, "_lost_for", return_value=0.))        # 位置一直认得出：认不出满 30 秒的不问。上面那一拍照真的钟记，刚开机的电脑上差着一大截
+        self.enterContext(patch.object(actions, "_now", lambda: self.clock[0]))
+        self.enterContext(patch("src.ui.ui_state.time", env.NS(monotonic=lambda: self.clock[0])))
+        self.enterContext(patch.object(actions, "_run", actions._Run()))
+        self.enterContext(patch.object(self.shell.state.index, "append"))          # 这里跑的几趟不记：写进这个进程共用的文件夹，后面的测试就成了跑过图的人
+        self.enterContext(patch.object(self.task, "paused", False, create=True))
+        self.game = self.enterContext(patch.object(actions, "game_open", return_value=True))
+        self.task.pause = lambda: setattr(self.task, "paused", True)
+        type(self.task).KEYS_UP_ON_PAUSE = True
+        self.task.enabled = self.task.running = True
+        self.task.config |= {"路线来源": "整图全覆盖", RISK: True}
+        self.shell.state.timer.stop()
+        self.beat()
+        self.task.info["进度"] = "新芽山谷 第 1/5 段 · 点 3/51"
+        self.beat()
+        self.assertEqual("run", self.shell.state.view.id)
+
+    def beat(self, seconds=1.):
+        self.clock[0] += seconds
+        self.shell.state.tick()
+        self.shell.refresh()
+        env.pump()
+
+    def asking(self):
+        return self.shell.state.facts.leave
+
+    def big(self):
+        start = self.shell.start
+        return start.go.text(), start.second.isVisible() and start.second.press.text
+
+    def test_the_big_button_asks_in_its_own_place(self):
+        """第一下就暂停，停止留在原位。接着跑只解开这一次暂停，不另开一趟。"""
+        start, tops = self.shell.start, set(QApplication.topLevelWidgets())
+        from dataclasses import replace
+        read = self.shell.state.read
+        self.enterContext(patch.object(self.shell.state, "read", lambda: replace(
+            read(), overall=self.task.info["进度"], counts={1: 2}, plan=(51,) * 5)))
+        self.beat()
+        self.assertEqual(1, self.shell.state.facts.seg)
+        trip = self.shell.state.tracker.trip
+        with patch.object(self.shell, "_come", side_effect=AssertionError("不许把窗口弹到前面")), patch.object(self.shell, "_to_game", side_effect=AssertionError("不许切窗口")):
+            start.go.clicked.emit()
+            env.pump()
+        self.assertEqual((True, "stop"), (self.task.enabled, self.asking()))
+        self.assertTrue(self.task.paused)
+        self.assertEqual("pause", self.shell.state.view.id)
+        self.assertEqual(("就停在这里", "接着跑"), self.big())
+        self.assertTrue(start.stay_card.isVisible())
+        self.assertIn("还有 5 段没飞完", start.stay_title.text())
+        self.assertIn("3 分钟", start.stay_line.text())
+        self.assertEqual([], [one.kind for one in self.shell.stack.alerts if one.kind == "stay"], "这一块自己写着，上面不说两遍")
+        self.assertEqual(tops, set(QApplication.topLevelWidgets()))
+        self.beat()
+        with patch.object(self.actions, "_start", side_effect=AssertionError("不能另开一趟")):
+            start.second.clicked.emit()
+            env.pump()
+        self.assertFalse(self.task.paused)
+        self.assertIs(trip, self.shell.state.tracker.trip)
+        self.assertEqual(1, self.shell.state.facts.seg)
+        self.assertEqual((True, "", "停止"), (self.task.enabled, self.asking(), self.big()[0]))
+        self.assertFalse(start.stay_card.isVisible())
+
+    def test_still_stop_really_stops(self):
+        start = self.shell.start
+        start.go.clicked.emit()
+        self.assertTrue(self.task.paused)
+        # 防误触只拦刚冒出来的「接着跑」，不拦原位的第二次停止。
+        start.second.clicked.emit()
+        self.assertTrue(self.task.paused)
+        start.go.clicked.emit()
+        env.pump()
+        self.assertFalse(self.task.enabled)
+
+    def test_the_strip_asks_once_and_never_twice(self):
+        """状态条上的「停止」：头一下问，第二下真停。翻在别的页上，那一条出在状态条下面。"""
+        self.shell.go("found")
+        self.beat()
+        self.shell.strip.stop.clicked.emit()
+        env.pump()
+        self.assertTrue(self.task.enabled and self.shell.strip.stop.isVisible())
+        row = self.shell.stack.rows[0]
+        self.assertEqual(("stay", ["接着跑", "就停在这里"]), (row.alert.kind, [button.text() for button in row.buttons]))
+        self.shell.strip.stop.clicked.emit()
+        self.assertFalse(self.task.enabled)
+
+    def test_hidden_window_stops_normally_after_three_minutes(self):
+        self.shell.strip.stop.clicked.emit()
+        self.window.hide()
+        with patch.object(self.actions, "nobody_came") as abandoned, patch.object(self.actions, "press_stop", wraps=self.actions.press_stop) as stop:
+            for wait in (16, 163):
+                self.beat(wait)
+                self.assertEqual((True, True, "stop"), (self.task.enabled, self.task.paused, self.asking()))
+            self.beat()
+            self.assertEqual((False, ""), (self.task.enabled, self.asking()))
+            self.beat()
+            stop.assert_called_once()
+            abandoned.assert_not_called()
+
+    def test_lost_game_or_stale_reply_never_restarts(self):
+        self.shell.strip.stop.clicked.emit()
+        self.game.return_value = False
+        with patch.object(self.actions, "resume_run") as resume:
+            self.shell.do(ui_button("stay_on"))
+            self.beat()
+            self.assertFalse(self.task.enabled)
+            self.assertEqual("", self.asking())
+            self.shell.do(ui_button("stay_on"))
+            resume.assert_not_called()
+
+    def test_no_question_until_the_task_has_released_the_keys(self):
+        with patch.object(self.task, "_fronting", False, create=True):
+            self.shell.strip.stop.clicked.emit()
+            self.assertTrue(self.task.paused)
+            self.assertIsNone(self.shell.state.view.stay)
+            self.assertEqual("stop_all", self.shell.state.view.main.do)
+            self.task._fronting = True
+            self.beat()
+            self.assertEqual("stop", self.asking())
+            self.assertIn("还有 5 段没飞完", self.shell.state.view.stay.line, "地图计数没跟上，仍可用任务这一段的进度")
+            self.beat(179)
+            self.assertFalse(self.task.enabled)
+
+    def test_no_stale_timeout_after_resume_and_another_pause(self):
+        with patch.object(self.task, "_pauses", 1, create=True):
+            self.shell.strip.stop.clicked.emit()
+            self.assertEqual("stop", self.asking())
+            self.task._pauses = 2
+            self.beat(181)
+            self.assertEqual(("", True, True), (self.asking(), self.task.enabled, self.task.paused))
+
+    def test_resume_at_the_deadline_cannot_continue(self):
+        self.shell.strip.stop.clicked.emit()
+        self.clock[0] += 180.
+        with patch.object(self.actions, "resume_run") as resume:
+            self.shell.do(ui_button("stay_on"))
+            resume.assert_not_called()
+        self.assertFalse(self.task.enabled)
+
+    def test_lost_game_while_waiting_stops_without_an_answer(self):
+        self.shell.strip.stop.clicked.emit()
+        self.game.return_value = False
+        self.beat()
+        self.assertFalse(self.task.enabled)
+        self.assertFalse(self.asking())
+
+    def test_connection_lost_while_pausing_never_resumes_by_itself(self):
+        with patch.object(self.task, "_fronting", False, create=True):
+            self.shell.strip.stop.clicked.emit()
+            self.task.info["跑图状态"] = "游戏掉线，正在重开游戏"
+            self.beat()
+            self.assertFalse(self.task.enabled)
+            self.assertFalse(self.asking())
+
+    def test_stop_still_works_before_the_pause_is_acknowledged(self):
+        with patch.object(self.task, "_fronting", False, create=True):
+            self.shell.strip.stop.clicked.emit()
+            self.assertTrue(self.task.paused)
+            self.shell.strip.stop.clicked.emit()
+            self.assertFalse(self.task.enabled)
+
+    def test_pausing_asks_too(self):
+        self.window._kibo_mode.choose("advanced")
+        self.shell.refresh()
+        self.shell.strip.pause.clicked.emit()
+        env.pump()
+        self.assertEqual((False, "pause"), (self.task.paused, self.asking()))
+        self.assertEqual(("接着跑", "还是要暂停"), self.big())
+        self.beat()
+        self.shell.start.second.clicked.emit()
+        self.assertEqual((True, True), (self.task.paused, self.task.enabled))
+        self.beat()
+        self.assertEqual("pause", self.shell.state.view.id)
+        self.shell.strip.stop.clicked.emit()
+        self.assertFalse(self.task.enabled, "暂停着再点停止，不问")
+
+    def test_keys_ai_chain_and_quitting_are_never_held(self):
+        """停止键、暂停键一按就停。AI、挂机单子、收回风险勾、退出软件都不经过这一句；正问着的时候按也一样。"""
+        from src.ui import ai_door
+        ways = dict(停止键=lambda: self.window.run_bar.toggle_requested.emit(), 停止=lambda: self.actions.stop_all(), 按钮以外的停止=lambda: self.actions.press_stop(), 退出=lambda: self.shell.quit())
+        for asked in (False, True):
+            for name, way in ways.items():
+                with self.subTest(name, asked=asked), patch.object(self.shell, "_leave"):
+                    self.task.enabled = self.task.running = True
+                    self.beat()
+                    if asked:
+                        self.shell.strip.stop.clicked.emit()
+                        self.assertEqual("stop", self.asking())
+                    way()
+                    env.pump()
+                    self.assertFalse(self.task.enabled)
+                    self.task.running = False
+                    self.beat(), self.beat()
+                    self.assertEqual("", self.asking())
+                    self.shell._leaving = None
+                    self.task.paused = False
+                    self.task.info["进度"] = ""
+                    self.task.enabled = self.task.running = True
+                    self.beat()
+                    self.task.info["进度"] = "新芽山谷 第 1/5 段 · 点 3/51"
+                    self.beat()
+        source = Path(ai_door.__file__).read_text("utf-8") + (Path(ai_door.__file__).parent / "chain_run.py").read_text("utf-8")
+        self.assertNotRegex(source, r"state\.hold\(|shell\._hold")
+        self.env.executor.current_task = self.task
+        self.window.run_bar._kibo_pause()
+        env.pump()
+        self.assertTrue(self.task.paused)
+
+    def test_when_something_is_wrong_it_stops_at_once(self):
+        self.task.info["跑图状态"] = "游戏掉线，正在重开游戏"
+        self.beat(), self.beat(3)
+        self.assertEqual("reopen", self.shell.state.facts.doing)
+        self.shell.strip.stop.clicked.emit()
+        self.assertFalse(self.task.enabled)
+
+    def test_from_the_tray_with_no_window_open(self):
+        """右下角菜单一下就停，收在后台也不用等他再选。"""
+        self.window.hide()
+        self.shell.tray.stop.trigger()
+        self.assertEqual("", self.asking())
+        self.assertFalse(self.task.enabled)
+
+    def test_in_a_small_window(self):
+        """「开始跑图」拿出去放：够大的自己写着；缩成小条的写不下，出在它上面那一条。"""
+        frame = self.out(self.shell.start)
+        for size, card in ((QPoint(520, 640), True), (QPoint(330, 200), False)):
+            frame.resize(size.x(), size.y())
+            env.pump()
+            self.beat()
+            self.shell.strip.stop.clicked.emit()
+            env.pump()
+            self.assertEqual((card, not card), (self.shell.start.stay_card.isVisible(), "stay" in [one.kind for one in frame.alerts.alerts]), size)
+            self.assertTrue(self.task.paused)
+            if not card:
+                self.assertIn("3 分钟", frame.alerts.alerts[0].line)
+                words = frame.alerts.rows[0]
+                self.assertIn("3 分钟", words.line.text())
+                self.assertNotIn("…", words.title.text() + words.line.text())
+                self.assertEqual("stop_all", self.shell.start.mini_go.press.do)
+            self.shell.do(ui_button("stay_on"))
+            self.assertTrue(self.task.enabled)
+            self.assertFalse(self.task.paused)
+
+    def test_staying_on_his_own_desktop_goes_back_to_the_game(self):
+        """用自己桌面的，切出来点的停止：点「接着跑」替他切回游戏，不然它一直停着等。后台跑的不切。"""
+        for where in ("desk", "back"):
+            with self.subTest(where), patch.object(self.shell, "_to_game", return_value=True) as game:
+                self.shell.strip.stop.clicked.emit()
+                self.assertEqual("stop", self.asking())
+                # 「接着跑」现在会重读任务，模拟桌面也要改在读取处。
+                read = self.shell.state.read
+                with patch.object(self.shell.state, "read", lambda: replace(read(), back=where == "back")):
+                    self.shell.do(ui_button("stay_on"))
+                self.assertEqual((where == "desk", True), (game.called, self.task.enabled))
+                self.beat()
+
+    def test_on_the_daily_page(self):
+        """「每天刷新」那一页的大按钮就是停止：同一个位置，头一下问，再点就停。"""
+        from src.ui.panels.p_daily import bottom
+        from tests.test_run_to_the_end import flying
+        from src.ui.ui_state import view
+        f = flying(2, phase="pause", leave="stop", daily=("新芽山谷", "run"), at="run")
+        got = bottom(f, view(f), "新芽山谷", ("run",))
+        self.assertEqual(("就停在这里", "leave_now", "stop"), (got.go.text, got.go.do, got.go.arg))
+        self.assertIn("还没跑完", got.line)
+
+    def test_carry_on_looking_from_the_home_page(self):
+        with patch.object(self.actions, "look_rest", return_value="") as look:
+            self.shell.do(ui_button("look_rest", ("xysg",)))
+            look.assert_called_once()

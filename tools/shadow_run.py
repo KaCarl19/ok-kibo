@@ -220,7 +220,7 @@ class RunView:
 
     def _progress(self, row):
         seg, target = row.get("seg"), row.get("target")
-        if seg and "补飞" in seg:
+        if seg and ("回头看" in seg or "补飞" in seg):          # 后一种是 1.3.0 以前的写法
             self.job = BACKFILL
         elif seg:
             total, which, done = self.points.get(seg), PART.search(seg), None

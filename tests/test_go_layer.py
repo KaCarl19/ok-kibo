@@ -31,7 +31,7 @@ class GoCase(unittest.TestCase):
         self.count = self.enterContext(patch.object(go_layer.actions, "counting", return_value=0))
         self.enterContext(patch.object(MapTab, "MAP_FILE", Path("没有")))
         self.marks = []
-        service = NS(maps={"xysg": 1, "fls": 1, "xll": 1}, loading="", status="", state=lambda: self.at, kibo_marks=NS(marks=lambda region: self.marks))
+        service = NS(maps={"xysg": 1, "fls": 1, "xll": 1}, loading="", status="", state=lambda: self.at, kibo_marks=NS(marks=lambda region: self.marks, likely=lambda region: []))
         self.page, self.canvas = QWidget(), MapTab.MapCanvas(service, lambda: False)
         self.canvas.categories = {name: NS(name=name) for name in ("boss", "kiboHabitat", "transfer")}
         self.enterContext(patch.object(self.canvas, "_paint_map", lambda painter: None))

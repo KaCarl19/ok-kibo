@@ -284,6 +284,8 @@ class SwitchAwayTests(unittest.TestCase):
         game = Game()
         task = self.task(game)
         game.register = lambda *_: None
+        read = task.ocr
+        task.ocr = lambda x, *rest, **more: [types.SimpleNamespace(name="新芽山谷")] if x == .35 else read(x, *rest, **more)        # 标题写着就是这张图，换也没用
         with mock.patch("src.kibo.teleport.register_global", return_value=None), self.assertRaisesRegex(RuntimeError, "配准失败"):
             task._transfer(types.SimpleNamespace(region="xysg", waypoints=[types.SimpleNamespace(x=2000, y=2000)]), game.state, force=True)
         self.assertEqual(1, task._transfer_failures)

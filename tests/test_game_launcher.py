@@ -20,6 +20,49 @@ def boxes(*texts):
     return [SimpleNamespace(name=text, x=40, y=30, width=20, height=20) for text in texts]
 
 
+class ProgressTests(unittest.TestCase):
+    def test_what_counts_as_progress(self):
+        from src.kibo.game_launcher import progress_text
+        for texts, want in ((("正在检查更新…(98.00%)",), "98.00%"), (("37 %", "正在下载"), "37%"), (("３７％",), "37%"), (("120MB/1.2GB", "3.4MB/s"), "120MB/1.2GB 3.4MB"),
+                            (("120/1200MB",), "120/1200MB"), (("AppVer:1.0.0.30", "第3天", "1080"), ""), ((), "")):
+            self.assertEqual(want, progress_text(boxes(*texts)), texts)
+        self.assertEqual("", progress_text(None))
+
+    def test_only_numbers_that_move_count(self):
+        from src.kibo.game_launcher import Progress
+        going = Progress(100.)
+        going.see("", 101.)
+        self.assertLess(going.until, 0)
+        going.see("37%", 110.)
+        self.assertEqual((230., False), (going.until, going.moving(111.)), "头一回看到，说不准在不在走")
+        for at in range(120, 200, 10):                                      # 停在 37，偶尔读成 31
+            going.see("31%" if at % 20 else "37%", at)
+        self.assertEqual(250., going.until)
+        going.see("38%", 200.)
+        self.assertEqual((320., True, False), (going.until, going.moving(210.), going.moving(321.)))
+        self.assertEqual([True, False, True], [going.due(at) for at in (210., 220., 241.)], "半分钟最多一句")
+        going.see("99%", 2450.)
+        self.assertEqual(2500., going.until, "一共不超过 40 分钟")
+
+
+    def test_busy_only_while_the_number_is_there_and_moving(self):
+        """这一屏算不算在准备资源：字上没有数字了就不算；头一回见的等 10 秒，变过的停了 90 秒才不算。"""
+        from src.kibo.game_launcher import FIRST_S, PROGRESS_S, STILL_S, Progress
+        self.assertLess(STILL_S, PROGRESS_S, "时限到以前，要轮得到去按 Esc")
+        going = Progress(0.)
+        self.assertFalse(going.busy("12%", 5.), "还没看过")
+        going.see("12%", 10.)
+        self.assertEqual((True, False, False), (going.busy("12%", 10. + FIRST_S - 1), going.busy("12%", 10. + FIRST_S), going.busy("", 11.)))
+        going.see("13%", 30.)
+        self.assertEqual((True, False, False), (going.busy("13%", 30. + STILL_S - 1), going.busy("13%", 30. + STILL_S), going.busy("", 31.)))
+        going.see("14%", 2395.)
+        self.assertEqual((True, False), (going.busy("14%", 2399.), going.busy("14%", 2401.)), "一共不超过 40 分钟")
+        with patch("src.kibo.game_launcher.PROGRESS_MOST_S", 0.):
+            off = Progress(0.)
+        off.see("1%", 1.)
+        self.assertFalse(off.busy("1%", 1.), "写 0 就是老样子")
+
+
 class GameLauncherTests(unittest.TestCase):
     def test_saved_login_sequence(self):
         sequence = [(boxes("加载中"), False), (boxes("公告", "×"), False),
@@ -34,6 +77,12 @@ class GameLauncherTests(unittest.TestCase):
         self.assertEqual(decision(boxes(*notice), False), ("等待", None))
         self.assertEqual(decision(boxes(*notice, "确定"), False)[0], "需要人工确认弹窗")
         self.assertEqual(decision(boxes("警告", "确定"), False)[0], "需要人工确认弹窗")
+        # 12-31 实机：游戏里开着活跃页，「累计登录 5 天」被当成停在登录画面，白等 10 分钟
+        for row in ("每日登录", "累计登录5天"):
+            self.assertEqual(decision(boxes("日常活跃", "周常活跃", row, "领取"), False), ("未知", None))
+        self.assertEqual(decision(boxes("周常活跃", "累计登录5天"), False)[0], "需要手动登录", "两个页签都在才算活跃页")
+        for ask in ("请输入验证码", "请输入密码", "实名认证"):       # 开着活跃页的时候弹出来的，是真要他自己填
+            self.assertEqual(decision(boxes("日常活跃", "周常活跃", "累计登录5天", ask), False)[0], "需要手动登录")
         self.assertEqual(decision(boxes(*notice, "立即更新"), False)[0], "需要手动处理游戏更新")
 
     def test_studio_splash_advice_is_not_a_dialog(self) -> None:

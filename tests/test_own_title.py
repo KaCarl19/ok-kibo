@@ -149,18 +149,19 @@ class TitleTests(unittest.TestCase):
 class LoadingTests(unittest.TestCase):
     """刚点完启动器的「启动游戏」就点了开始：等到标题页再替他进去。时间是假的，照画面和等的动作往前走。"""
 
-    def run_it(self, *before, after=(WORLD,), away=(), still=(), last=None, config=None, cover=()):
+    def run_it(self, *before, after=(WORLD,), later=(), away=(), still=(), last=None, config=None, cover=(), shade=0):
         """before：[(到第几秒为止, 看到什么)]，最后一样一直在。away：[(从第几秒, 到第几秒)] 他在别的窗口里。
         cover：[(从第几秒, 到第几秒, 哪个程序)] 盖着「开始旅程」。他切走的时候，最前面的是浏览器。
-        still：[(从第几秒, 到第几秒)] 画面一动不动，没有新的一张。last：上一回开着游戏时，框架手里留下的最后一张是什么。"""
+        still：[(从第几秒, 到第几秒)] 画面一动不动，没有新的一张。last：上一回开着游戏时，框架手里留下的最后一张是什么。
+        later：和 before 一样写，是点了以后的，从点的那一下数起，给了就不看 after。shade：画面有多亮，0 是全黑。"""
         self.now, self.clicks, self.raised, self.asked, self.beats = 0., [], [], 0, [0.]
-        blank = np.zeros((1080, 1920, 3), np.uint8)
+        blank = np.full((1080, 1920, 3), shade, np.uint8)
         pictures, old = {}, blank[:]
         pictures[id(old)] = old, last
         task, raised = KiboRouteTask.__new__(KiboRouteTask), []
 
         def seen():
-            rows = [(math.inf, one) for one in after] if self.clicks else before
+            rows = before if not self.clicks else [(self.clicks[0] + until, what) for until, what in later] or [(math.inf, one) for one in after]
             return next((what for until, what in rows if self.now < until), rows[-1][1])
 
         def front():
@@ -222,10 +223,13 @@ class LoadingTests(unittest.TestCase):
                           click=lambda x, y, **_: self.clicks.append(round(self.now)), ocr=ocr, _world_hud=hud,
                           _stall=mock.Mock(beat=mock.Mock(side_effect=lambda: self.beats.append(self.now))))
         self.task = task
+        import src.kibo.map_service  # noqa: F401  它把 bsm 的位置加进搜索路径
+        from bsm import calibrate
+        finder = calibrate.detect_minimap if isinstance(calibrate.detect_minimap, mock.Mock) else lambda *_: None          # 假画面是一张纯色的，里头没有小地图：真找一遍要好几十毫秒，下载那几条要看上千眼。自己摆了小地图的照它摆的
         with mock.patch.object(module.account, "entered"), mock.patch.object(kicked, "entered"), mock.patch("src.kibo.pc_look.in_front", lambda: "chrome.exe"), \
                 mock.patch("src.kibo.pc_look.covering", lambda *_: next((name for a, b, name in cover if a <= self.now < b), "")), \
                 mock.patch.object(module.time, "monotonic", lambda: self.now), mock.patch.object(module.time, "sleep", sleep), \
-                mock.patch("src.kibo.map_service._seen", (None, 0., 0.)):
+                mock.patch("src.kibo.map_service._seen", (None, 0., 0.)), mock.patch("bsm.calibrate.detect_minimap", finder):
             return task._leave_title()
 
     def told(self):
@@ -335,6 +339,81 @@ class LoadingTests(unittest.TestCase):
     def test_he_never_came_back(self):
         self.assertFalse(self.run_it((999, LOADING), away=((20, 999),)))
         self.assertIn("你切到别的窗口去了", self.task.info_set.call_args.args[1])
+
+    @staticmethod
+    def download(seconds, step=10, more=(("正在下载资源", .5, .8),)):
+        """画面上的百分数每 step 秒走一格，走到第几秒为止。more：同一屏上还有什么字。"""
+        return [(at + step, words(*more, (f"{at // step}%", .7, .8))) for at in range(0, seconds, step)]
+
+    def test_a_download_that_moves_is_waited_for(self):
+        """更新后头一次进游戏，要下载、编译十来分钟：数字还在走就接着等。"""
+        self.assertTrue(self.run_it(*self.download(600), (999, TITLE)))
+        self.assertEqual(1, len(self.clicks))
+        self.assertGreater(self.clicks[0], 600)
+        said = [call.args[0] for call in self.task.log_info.call_args_list if "在准备资源" in call.args[0]]
+        self.assertTrue(5 < len(said) < 25, said)
+        self.assertIn("还在加载", said[0])
+
+    def test_a_download_that_stands_still_is_not(self):
+        rows = self.download(290)
+        self.assertFalse(self.run_it(*rows, (999, rows[-1][1])))
+        self.assertTrue(395 < self.now < 415, self.now)
+        self.assertIn("等了 7 分钟", self.task.info_set.call_args.args[1])
+
+    def test_a_download_has_an_end_too(self):
+        from src.kibo import game_launcher
+        with mock.patch.object(game_launcher, "PROGRESS_MOST_S", 400.):
+            self.assertFalse(self.run_it(*self.download(850)))
+        self.assertTrue(395 < self.now < 415, self.now)
+        with mock.patch.object(game_launcher, "PROGRESS_MOST_S", 0.):
+            self.assertFalse(self.run_it(*self.download(850)))
+        self.assertTrue(295 < self.now < 310, "写 0 就是老样子")
+
+    def test_he_leaves_in_the_middle_of_a_download(self):
+        """下载到第七分钟切去做别的，四分钟后回来：不能按两分钟没动静算。"""
+        self.assertTrue(self.run_it(*self.download(420), (999, TITLE), away=((415, 660),)))
+        self.assertEqual(([], 1), (self.raised, len(self.clicks)))
+        self.assertGreater(self.clicks[0], 660)
+
+    def test_he_leaves_early_in_a_download(self):
+        """一看要下载很久，第二分钟就切走，第七分钟前回来：也给满 5 分钟。"""
+        self.assertTrue(self.run_it(*self.download(450), (999, TITLE), away=((120, 400),)))
+        self.assertEqual(([], 1), (self.raised, len(self.clicks)))
+        self.assertGreater(self.clicks[0], 450)
+
+    COMPILING = (*FOOT, ("首次进入需要编译着色器", .5, .5))
+    WORDY = tuple((text, .5, .3 + .05 * k) for k, text in enumerate(("正在编译着色器", "头一回进游戏要做这一步", "快慢看显卡，中间别关游戏", "做好以后画面会顺一些", "以后再进就不用等了", "风扇响一点是正常的")))
+
+    def test_compiling_is_waited_for_too(self):
+        """不带「下载」「更新」的编译页：底下有备案、版本号的像认不清的标题页，字多的像游戏里的一页，原来三眼就交还给他。"""
+        for name, more, shade in (("带备案", self.COMPILING, 0), ("字多", self.WORDY, 90)):          # 全黑的图本来就当在加载，要灰的才试得出
+            with self.subTest(name):
+                self.assertTrue(self.run_it(*self.download(400, step=5, more=more), (999, TITLE), shade=shade))
+                self.assertEqual(1, len(self.clicks))
+                self.assertGreater(self.clicks[0], 400)
+
+    def test_compiling_that_stands_still_is_handed_back(self):
+        self.assertTrue(self.run_it((999, words(*self.COMPILING, ("12%", .7, .8)))))
+        self.assertEqual([], self.clicks)
+        self.assertLess(self.now, 30)
+
+    def test_a_download_that_begins_after_the_click(self):
+        """点了「开始旅程」才开始下载：数字在走就接着等，不再点第二下。"""
+        with mock.patch.object(KiboRouteTask, "_came_in") as came:
+            self.assertTrue(self.run_it((10, LOADING), (999, TITLE), later=(*self.download(600), (999, WORLD))))
+        came.assert_called_once()
+        self.assertEqual(1, len(self.clicks))
+        self.assertGreater(self.now, 600)
+        said = [call.args[0] for call in self.task.log_info.call_args_list if "在准备资源" in call.args[0]]
+        self.assertTrue(5 < len(said) < 25, said)
+
+    def test_after_the_click_it_still_has_an_end(self):
+        for name, later, most in (("数字不走", ((999, self.download(10)[0][1]),), 350), ("要他点更新", (*self.download(60), (999, UPDATE)), 100)):
+            with self.subTest(name), mock.patch.object(KiboRouteTask, "_came_in") as came:
+                self.assertTrue(self.run_it((10, LOADING), (999, TITLE), later=later))
+                came.assert_not_called()
+                self.assertEqual(1, len(self.clicks))
+                self.assertLess(self.now, most)
 
     def test_the_game_was_closed(self):
         self.assertFalse(self.run_it((20, LOADING), (999, GONE)))

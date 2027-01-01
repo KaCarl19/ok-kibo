@@ -1,5 +1,6 @@
 import types
 import unittest
+import unittest.mock
 
 from src.kibo.map_service import MapService
 
@@ -74,6 +75,44 @@ class EnsureLocatedTests(unittest.TestCase):
         self.assertEqual(keys, ["m", "close"])
         self.assertEqual(task._cross_target, "fls")
         self.assertIn("新芽山谷", log[-1])
+
+    def test_a_map_the_software_does_not_have(self):
+        """1.1 版多了镜花洲：认得出不是要去的那张就行，不能因为没有它的名字报错。"""
+        from src.tasks import KiboRouteTask as module
+        task, state, log, keys = self.make([False])
+        text = ["镜花洲"]
+        task.ocr = lambda *_: [types.SimpleNamespace(name=text[0])]
+        self.assertFalse(task._ensure_located(state, first_wait=0, retry_wait=0, required=False, going_to="fls"))
+        self.assertEqual((["m", "close"], "fls"), (keys, task._cross_target))
+        self.assertIn("别的地图", log[-1])
+        for text[0], want in (("壬阳关", module.ELSEWHERE), ("新芽山谷", "xysg"), ("弗利斯城邦 镜花洲", "fls"), ("看不清", None)):
+            self.assertEqual(want, task._map_region(), text[0])
+        with unittest.mock.patch.dict(module.REGION_NAMES, jhz="镜花洲"):            # 以后加进来了，就是它自己
+            text[0] = "镜花洲"
+            self.assertEqual("jhz", task._map_region())
+
+    def test_a_map_that_opens_slowly_is_read_and_shut(self):
+        """按了 M 过两三秒地图才出来：还没出来就去关，会一下不按就走，地图随后打开，一直盖着小地图。"""
+        for late in (.5, 2.5, 3.5):
+            task, state, log, keys = self.make([False])
+            now, begun, shut = [0.], [], []
+            del task._close_map_ui                      # 用真的那个关
+
+            def press(key, **_):
+                keys.append(key)
+                (begun if key == "m" else shut).append(now[0])
+
+            def shown(frame=None):
+                return bool(begun) and not shut and now[0] >= begun[0] + late - .01
+            task.sleep, task.send_key = lambda seconds: now.__setitem__(0, now[0] + seconds), press
+            task.next_frame, task._map_title_visible, task._panel_visible = object, shown, lambda frame: False
+            task.ocr = lambda *zone, **_: [types.SimpleNamespace(name="新芽山谷")] if shown() and zone[0] == .35 else []
+            with self.subTest(late):
+                self.assertFalse(task._ensure_located(state, first_wait=0, retry_wait=0, required=False, going_to="fls"))
+                self.assertEqual((["m", "esc"], "fls"), (keys, task._cross_target))
+                self.assertIn("新芽山谷", log[-1])
+                if late < 1:
+                    self.assertAlmostEqual(1.5, shut[0] - begun[0], msg="开得快的不比以前慢")
 
     def test_right_map_but_unreadable_spot_teleports_without_wandering(self):
         for shown in ("fls", None):
@@ -405,6 +444,25 @@ class StaleFixTests(unittest.TestCase):
         self.assertNotIn("4321", facts)
         service.worker.thread = threading.current_thread()
         self.assertIn("定位线程在跑", service.locator_facts())
+
+    def test_the_last_sure_place(self):
+        """刚丢了位置：几秒里还拿得到最后认准的那一处，朝向不给、也不算已定位。临时认的、太久的、传送过换过图的都没有。"""
+        import time
+        from src.kibo import map_service as ms
+        service = ms.MapService(marks=types.SimpleNamespace(version=0, ensure_day=lambda: None))
+        self.assertIsNone(service.lately(5.))
+        fix = types.SimpleNamespace(region="fls", x=1, y=2, score=.9)
+        service._apply("frame", (0, fix, "已定位", 0, 8, 90.0))
+        service._apply("frame", (0, None, "定位中", 0, 8, None))
+        service._apply("frame", (0, types.SimpleNamespace(region="fls", x=7, y=7, score=.9, provisional=True), "已定位", 0, 8, 90.0))
+        last, age = service.lately(5.)
+        self.assertEqual(("fls", 1., 2., False, None, None), (last.region, last.x, last.y, last.fix, last.heading, last.view))
+        self.assertTrue(last.m_per_px and 0. <= age < 5.)
+        service._sure_at = time.time() - 6.
+        self.assertIsNone(service.lately(5.))
+        service._sure_at = time.time()
+        service._next_generation()
+        self.assertIsNone(service.lately(5.), "换过图、传送过，那一处不算数了")
 
     def test_old_fix_is_not_located(self):
         import time
