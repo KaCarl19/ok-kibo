@@ -39,6 +39,8 @@ h1,h2,h3,.disp{font-family:var(--head);font-weight:800;line-height:1.35;text-wra
 h1{font-size:clamp(34px,4.5vw,58px);line-height:1.22}
 h2{font-size:clamp(27px,3.3vw,42px)}
 h3{font-size:clamp(20px,1.9vw,24px)}
+/* 标题字里还没有「挂机单子动抓手」这几个字，这三个标题先整行用系统字，免得一半一半。字体补上这几个字以后，去掉 class="sys" 就行 */
+h3.sys{font-family:"Microsoft YaHei UI","Microsoft YaHei","PingFang SC","Noto Sans SC",sans-serif}
 img,video,svg{display:block;max-width:100%}
 a{color:var(--course-dark);text-underline-offset:4px}
 a:hover{text-decoration-thickness:2px}
@@ -347,14 +349,14 @@ button{font:inherit;color:inherit;cursor:pointer}
         <div class="say"><span class="pin" aria-hidden="true">2</span>
           <h3>贴着地面，一处一处飞过去</h3>
           <p>它照真实地形飞，自己绕开山。会刷新奇波的地方，新芽山谷有 962 处，弗利斯城邦有 1247 处。飞完一遍，再回头补漏掉的。</p>
-          <p class="fact">两张图连着跑，作者照新路线完整跑完过一趟，50 分钟，没有撞到东西，也没有卡住。</p>
+          <p class="fact">两张图连着跑，作者照新路线完整跑完过一趟，50 分钟，没有撞到东西，也没有卡住。最近分开各跑一趟，新芽山谷 18 分钟，弗利斯城邦 27 分钟。</p>
         </div>
       </li>
       <li class="stop">
         <figure class="clip" id="clip-found" data-clip="found"><video width="960" height="540" muted loop playsinline controls preload="none" data-poster="media/found.jpg" aria-label="路上见到特殊奇波，软件记下位置"><source src="media/found.webm" type="video/webm"><source src="media/found.mp4" type="video/mp4"></video><figcaption>前半是实机录像，小地图和大画面是同一趟的两个时刻；后半是软件界面的演示。</figcaption></figure>
         <div class="say"><span class="pin" aria-hidden="true">3</span>
           <h3>见到特殊的，马上记下来</h3>
-          <p>时间、位置、截图都记在「发现」里，一只一行，点开就能在地图上看。它不会替你抓，特殊奇波要你自己抓。</p>
+          <p>时间、位置、截图都记在「发现」里，一只一行，点开就能在地图上看。平时等你自己去抓；想让它路上顺手抓，在首页「发现以后」里选，先看过用卡的清单、点了头才抓。</p>
           <p class="fact">最多的一趟找到 7 只。去现场核对过 4 只，位置差 3 到 6 米。</p>
         </div>
       </li>
@@ -442,7 +444,7 @@ button{font:inherit;color:inherit;cursor:pointer}
         <p>选几种奇波，它一处一处轮着打，盼着冒出特殊的。见到特殊的就停手叫你，不管哪一种都不打。</p>
         <ul class="points">
           <li>开跑前它会问你要不要替你换编队：给上场的带上「星云伊欧」，练度差不多的远程角色换上场，打完换回去。</li>
-          <li>后台桌面、你自己的桌面都能打。最长连着打过 62 分钟，是在后台打的。</li>
+          <li>后台桌面、你自己的桌面都能打。最长连着打过 3 小时，打倒四百多只，是在后台打的。</li>
           <li>出一只特殊的全看运气。两种一起打，平均也要 20 个小时上下。</li>
           <li>角色会真的挨打，挑打得过的。个子高的经常打不完；飞得高的，没有「星云伊欧」也打不完。</li>
           <li>它会先把世界等级调低，停下再调回来。停了以后，自己看一眼大地图左上角。</li>
@@ -455,7 +457,7 @@ button{font:inherit;color:inherit;cursor:pointer}
       <svg viewBox="0 0 420 420" role="img" aria-label="示意图：八处奇波围成一圈，蝴蝶坐骑轮着去打"><circle cx="210" cy="210" r="150" fill="none" stroke="#7fa6b2" stroke-width="2" stroke-dasharray="3 9"/><circle id="lapTrace" cx="210" cy="210" r="150" fill="none" stroke="#ad1a68" stroke-width="4" transform="rotate(-90 210 210)" stroke-dasharray="0 999"/><g id="lapSpots"></g><text id="lapClock" x="210" y="216" text-anchor="middle" font-size="50" class="disp" fill="#112f3d">0:00</text><text x="210" y="246" text-anchor="middle" font-size="16" fill="#3d5966">这一圈用了多久</text><g id="lapMe"><use href="#butterfly" transform="scale(1.1)"/></g></svg>
       <div>
         <h3>为什么要十分钟以内转完一圈</h3>
-        <p style="margin-top:8px">奇波打完 10 分钟又会冒出来，所以一圈照 10 分钟以内排，转回来刚好接着打。打得慢的号会超一点，超了，下一圈它自己少去几处。</p>
+        <p style="margin-top:8px">奇波打完 10 分钟又会冒出来，所以一圈照 10 分钟以内排，转回来刚好接着打。每一处打完就开始数，漏没漏都一样。打得慢的号会超一点，要是少去一处真能打得更多，它才少去，最多少去 3 处。</p>
         <p class="tell" id="lapTell" role="status">点一下，看它转一圈。空心的是刚打完、还没冒出来的。</p>
         <button class="btn" id="lapGo" type="button">转一圈</button>
         <p class="cap">示意图，时间是随便举的例子。</p>
@@ -474,7 +476,10 @@ button{font:inherit;color:inherit;cursor:pointer}
 
     <ul class="more">
       <li><h3>每天刷新</h3><p>跑图、捡蛋、捡宝箱，每天凌晨 4 点换新的都放在一页，挑几样一起做完。中途停了，下次从停的地方接着做。</p><span class="tag hand">会动键盘鼠标</span></li>
-      <li><h3>捡每日宝箱<span class="trial">试验</span></h3><p>每天换地方的紫色宝箱，它一处一处飞过去看，有就打开。看不清的跳过，碰到宝箱怪就跑开。后台桌面、你自己的桌面都行，自己的桌面还没实机试过。</p><span class="tag hand">会动键盘鼠标，第一次会再问你</span></li>
+      <li><h3>捡每日宝箱<span class="trial">试验</span></h3><p>每天换地方的紫色宝箱，它一处一处飞过去看，有就打开。看不清的跳过。碰到宝箱怪就跑开，走远了再看一眼，是特殊的就标在地图上叫你。后台桌面、你自己的桌面都行，自己的桌面还没实机试过。</p><span class="tag hand">会动键盘鼠标，第一次会再问你</span></li>
+      <li><h3 class="sys">挂机单子<span class="trial">试验</span></h3><p>把跑图、捡蛋、捡宝箱、打奇波排成一列，现在就开始，或者定个时间，都做完了可以关机。平常做一遍，也能一直循环到你选的那天几点。关机前倒数 2 分钟，随时能取消。</p><span class="tag hand">会动键盘鼠标</span></li>
+      <li><h3 class="sys">路上自动抓<span class="trial">试验</span></h3><p>跑整张图的时候碰到特殊奇波，停下来用星结卡抓，抓完接着跑。只在国服、贴着地面飞的时候才抓。用哪种卡、最多几张，先给你看清单，点了头才抓。最高用到金卡，幻彩卡从来不用。默认不抓。</p><span class="tag hand">会动键盘鼠标，会用掉卡</span></li>
+      <li><h3 class="sys">手机上看<span class="trial">试验</span></h3><p>手机和电脑连同一个 Wi-Fi，扫码，再到电脑上点「就是这台」，就能看进度、看找到几只，也能点开始、暂停、停止。连着同一个 Wi-Fi 的人可能看得到、也可能替你点，所以只在自己家的 Wi-Fi 上开。默认关着。</p><span class="tag hand">在手机上点开始，就会动键盘鼠标</span></li>
       <li><h3>找宝箱</h3><p>要开锁、解谜、打怪的宝箱，三张图 362 处，都标在地图上。开过的你自己打勾。</p><span class="tag">只看画面</span></li>
       <li><h3>帮我盯着</h3><p>你自己玩，它在旁边看画面，见到特殊奇波就替你记下来。不用打勾就能开。</p><span class="tag">只看画面</span></li>
       <li><h3>地图</h3><p>看自己在哪、周围有什么、哪些地方今天看过了。每个游戏号的记录自动分开存。</p><span class="tag">只看画面</span></li>
@@ -495,7 +500,7 @@ button{font:inherit;color:inherit;cursor:pointer}
         <h3>怕复杂就用简易</h3>
         <p style="margin-top:8px">第一次打开是「简易」，只留常用的几页。右上角点「进阶」，左边会多出几页。换来换去，不影响正在跑的。点一下试试：</p>
         <div class="seg" role="group" aria-label="换简易或进阶"><button type="button" aria-pressed="true" data-mode="0">简易</button><button type="button" aria-pressed="false" data-mode="1">进阶</button></div>
-        <ul class="pages" id="pages"><li>首页</li><li>地图</li><li>发现</li><li>配队养成</li><li>后台桌面</li><li>帮助</li><li>设置</li><li class="x" hidden>自动跑图</li><li class="x" hidden>反复打奇波</li><li class="x" hidden>仓库家园</li><li class="x" hidden>AI</li><li class="x" hidden>统计</li></ul>
+        <ul class="pages" id="pages"><li>首页</li><li>地图</li><li>发现</li><li>每天刷新</li><li>挂机单子</li><li>配队养成</li><li>小工具</li><li>功能包</li><li>后台桌面</li><li>帮助</li><li>设置</li><li class="x" hidden>自动跑图</li><li class="x" hidden>反复打奇波</li><li class="x" hidden>仓库家园</li><li class="x" hidden>AI</li><li class="x" hidden>统计</li></ul>
       </div>
     </div>
     <div class="oldui">      
@@ -535,13 +540,13 @@ button{font:inherit;color:inherit;cursor:pointer}
     </div>
 
     <h2 style="margin-top:clamp(64px,8vw,104px)" id="first">装好以后，三步开始跑</h2>
-    <p class="lead">打开软件，首页会带着你走。第一次默认只跑新芽山谷，作者自己跑是半小时上下。</p>
+    <p class="lead">打开软件，首页会带着你走。第一次默认只跑新芽山谷，作者自己跑是 20 分钟出头。</p>
     <ol class="steps3">
       <li><span class="pin" aria-hidden="true">1</span><div>
         <h3>选在哪里跑</h3>
         <ul class="pick">
-          <li><b>在后台跑，不打扰我</b><p>你可以接着用电脑。头一次要多做几步，软件里有说明。</p></li>
-          <li><b>用我现在的桌面</b><p>马上能用。先自己把游戏开到能走动的画面，跑的时候别碰键盘鼠标。</p></li>
+          <li><b>用我现在的桌面</b><p>第一次先用这个，马上能用。先自己把游戏开到能走动的画面，跑的时候别碰键盘鼠标。</p></li>
+          <li><b>在后台跑</b><p>用熟了再开。你可以接着用电脑。头一次要多做几步，软件里有说明。</p></li>
           <li><b>我自己玩，只帮我盯着</b><p>软件只看画面，什么都不替你按。</p></li>
         </ul>
         <p><strong>Windows 家庭版：</strong>后台桌面能不能开，没试过。开不了的，选「用我现在的桌面」，功能一样能用，跑的时候别碰键盘鼠标。</p>
@@ -617,7 +622,12 @@ button{font:inherit;color:inherit;cursor:pointer}
           <tr><th>两张图连着跑</th><td>完整跑完两趟</td></tr>
           <tr><th>捡蛋</th><td>去得了的 65 个里捡到 59 个</td></tr>
           <tr><th>捡每日宝箱</th><td>两张图各走过一遍，56 处开了 26 个</td></tr>
-          <tr><th>反复打奇波</th><td>最长连着打了 62 分钟，还没有连着打过几个小时</td></tr>
+          <tr><th>反复打奇波</th><td>连着打满 3 小时，两趟，打倒 428 只和 446 只，都是第 1 级</td></tr>
+          <tr><th>挂机单子</th><td>最长连着挂了 4 小时 40 分钟，是作者自己要用号才停的</td></tr>
+          <tr><th>碰到特殊的自动抓</th><td>那 4 小时 40 分钟里碰到 2 只，跑图路上一只，打奇波的时候一只，都抓到了，用了 2 张卡</td></tr>
+          <tr><th>做完关机</th><td>真关过一次，关成了</td></tr>
+          <tr><th>软件自己关了、卡死了</th><td>各试过一次，不到 6 分钟、大约 9 分钟就又打上了</td></tr>
+          <tr><th>手机上看</th><td>一台安卓手机，开始、暂停、停止都管用</td></tr>
           <tr><th>「去这里」</th><td>试了一次，飞到了</td></tr>
           <tr><th>换游戏号</th><td>换过一次，记录没有混</td></tr>
         </tbody></table>
@@ -626,7 +636,9 @@ button{font:inherit;color:inherit;cursor:pointer}
         <h3>没试过的</h3>
         <ul class="points">
           <li>别人的电脑、WeGame 版。</li>
-          <li>繁中服、日服能跑图，作者没有那边的号，没在真游戏里试过，请在旁边看着。</li>
+          <li>挂机单子连着挂一整晚。</li>
+          <li>苹果手机。</li>
+          <li>繁中服、日服能跑图，反复打奇波先打一圈就停下来问你。作者没有那边的号，没在真游戏里试过，请在旁边看着。</li>
           <li>Windows 家庭版能不能开后台桌面。</li>
           <li>4K 屏幕。21:9 这类超宽画面不支持。</li>
           <li>接自己的 AI，还没在真软件里从头用过一遍。</li>
@@ -634,7 +646,7 @@ button{font:inherit;color:inherit;cursor:pointer}
         </ul>
         <h3 style="margin-top:32px">已知的毛病</h3>
         <ul class="points">
-          <li>作者的电脑同时开着游戏和 ok-kibo 的时候，蓝屏过四次。前三次查过记录，都停在游戏自带的反作弊驱动里，第四次的停止代码一样；不开 ok-kibo 会不会也这样，还不知道。有两次正好同时在反复开关很多别的程序，跑图时尽量别这样。打开以前先存好手上的东西。</li>
+          <li>作者的电脑同时开着游戏和 ok-kibo 的时候，蓝屏过六次。查过记录，都停在游戏自带的反作弊驱动里；不开 ok-kibo 会不会也这样，还不知道。有两次正好同时在反复开关很多别的程序，跑图时尽量别这样。打开以前先存好手上的东西。</li>
           <li>游戏更新以后，软件先用上一版的地形资料，会说一声。地图要是有改动，可能会撞上新加的东西，碰到了请告诉我们。</li>
         </ul>
       </div>
@@ -645,7 +657,7 @@ button{font:inherit;color:inherit;cursor:pointer}
         <h2>常见问题</h2>
         <details><summary>只看地图，会动我的鼠标吗？</summary><p>不会。「地图」和「帮我盯着」只看游戏画面，不发按键，也不碰游戏的内存。</p></details>
         <details><summary>它会不会替我抽卡、充值？</summary><p>默认不碰任何花钱的画面，看到就停下来等你。请别打开「允许操作氪金内容」。</p></details>
-        <details><summary>会往外传东西吗？</summary><p>发现记录、截图、录像都只存在你自己的电脑里。接自己的 AI、把通知发到手机，都要你自己打开、点过同意才发。查新版本、下载新版本时会连 GitHub；便携版连不上的时候，会去 Mirror酱 问一句最新的是几，发过去的只有软件的版本号和系统是 Windows。填了 Mirror酱 CDK 的，查新版先问它，发过去软件的版本号；点「保存」、下载新版时会把 CDK 和版本号发给它。</p></details>
+        <details><summary>会往外传东西吗？</summary><p>发现记录、截图、录像都只存在你自己的电脑里。接自己的 AI、把通知发到手机、参加大家的统计，都要你自己打开、点过同意才发。查新版本、下载新版本时会连 GitHub；便携版连不上的时候，会去 Mirror酱 问一句最新的是几，发过去的只有软件的版本号和系统是 Windows。填了 Mirror酱 CDK 的，查新版先问它，发过去软件的版本号；点「保存」、下载新版时会把 CDK 和版本号发给它。</p></details>
         <details><summary>没有蝴蝶坐骑怎么办？</summary><p>贴着地面飞的话，别的会飞的坐骑试过几只，能用，次数不多。只能滑翔的不行。</p></details>
         <details><summary>点了开始，人在原地不飞？</summary><p>多半是游戏里有一项没改：按 Esc，点左上角的齿轮，最下面最左边的「控制」里，「空中骑乘快捷操作」选「长按跳跃」。</p></details>
         <details><summary>后台桌面登录不进去，或者没有密码？</summary><p>先重启一次电脑，再点「启动」，不用填密码，多半就好了。以前填过密码的，先在「后台桌面」页左下角的「设置」里，把「已保存的密码」点「忘掉」。提示里代码 516 的，和密码没关系，是 Windows 的远程桌面服务没开。每种代码怎么办，看<a href="https://github.com/KaCarl19/ok-kibo#后台登录不进去">说明书</a>。</p></details>
@@ -669,7 +681,7 @@ button{font:inherit;color:inherit;cursor:pointer}
 
 <footer class="foot">
   <div class="wrap cols">
-    <p>ok-kibo 是玩家自己做的，不是官方软件，和《蓝色星原：旅谣》的开发商、运营商没有关系。这一页写的是 1.2.9。</p>
+    <p>ok-kibo 是玩家自己做的，不是官方软件，和《蓝色星原：旅谣》的开发商、运营商没有关系。这一页写的是 1.3.0。</p>
     <ul>
       <li><a href="https://github.com/KaCarl19/ok-kibo/blob/main/docs/index.md">使用指南</a></li>
       <li><a href="https://github.com/KaCarl19/ok-kibo/blob/main/docs/zh-TW/index.md" lang="zh-TW">繁體中文</a></li>
@@ -878,7 +890,7 @@ document.addEventListener('visibilitychange',syncAll);
   var btn=$('#lapGo'),tell=$('#lapTell'),clock=$('#lapClock'),me=$('#lapMe'),trace=$('#lapTrace'),box=$('#lapSpots');
   var ALL=8,R=150,C=2*Math.PI*R,spots=[],turn=0,busy=false;
   var laps=[
-    {n:8,t:672,say:'这一圈用了 11 分 12 秒，超了。下一圈它自己少去一处。'},
+    {n:8,t:672,say:'这一圈用了 11 分 12 秒，超了。算下来少去一处能打得更多，下一圈就少去一处。'},
     {n:7,t:571,say:'少去一处，9 分 31 秒转完。回到起点，那边的奇波刚好又冒出来了。'},
     {n:7,t:571,star:4,say:'冒出一只特殊的。它马上停手，叫你来抓。'}
   ];
