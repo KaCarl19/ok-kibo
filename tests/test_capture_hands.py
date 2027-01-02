@@ -365,6 +365,44 @@ class BlankClickTests(ai.FakeTask):
         self.assertTrue(where != "world" or game.screen == "world", where)
         return where
 
+    def test_first_catch_keeps_the_original_page_and_bottom_strip_checks(self):
+        for label, background in (("一键放生", "干净"), ("一键放生", "纹理"), ("一键放生", "变化"),
+                                  ("", "纹理"), ("一健放生", "变化"), ("一键放生选择小屋", "纹理")):
+            game = PageGame()
+            frame = game.frame
+
+            def shot(**kw):
+                image = frame(**kw)
+                if background != "干净":
+                    image[570:715:6, 138:332] = 230 if background == "纹理" else int(game.t * 200) % 256
+                return image
+
+            game.frame = shot
+            text = game.TEXT["page"].replace("一键放生 选择小屋", label if "选择小屋" in label else label + " 选择小屋")
+            with self.subTest(label=label, background=background), patch.dict(game.TEXT, page=text):
+                self.assertEqual("world", self.shut(game))
+                self.assertEqual(1, len(game.clicks))
+
+    def test_button_over_the_click_point_blocks_both_desktops(self):
+        from dataclasses import replace
+        from src.kibo.channel.pages import Word
+        for own in (True, False):
+            for word in (Word("按钮", .12, .60), Word("按钮", .38, .60, bounds=(.12, .57, .64, .63))):
+                hand = self.hands(PageGame())
+                look = hand.look
+
+                def covered():
+                    page = look()
+                    return replace(page, words=(*page.words, word))
+
+                hand.look = covered
+                if own:
+                    self.task._ai_child, self.task.click = None, Mock()
+                self.assertEqual("page", hands.shut(hand))
+                self.assertFalse(self.game.clicks)
+                if own:
+                    self.task.click.assert_not_called()
+
     def test_the_blank_is_far_from_the_buttons(self):
         """「一键放生」在 (662, 931)。点左边中间的空白，离底下那排按钮远远的。"""
         self.assertGreater(math.hypot(hands.BLANK[0] * 1920 - 662, hands.BLANK[1] * 1080 - 931), 400)
@@ -1083,6 +1121,58 @@ class FlowTests(Case):
                 self.assertEqual("caught", self.catch(field).how)
                 self.assertEqual(wanted, field.throws[0]["key"])
                 self.assertTrue(set(self.port.names()) <= {"mode", "flip", "throw", "slot1", "slot2", "slot3"})
+
+    def test_an_expired_last_look_cannot_carry_over_to_a_missing_name(self):
+        for slow in (True, False):
+            field, invalid, bad = Field(), [], []
+            mine = self.purse(field)
+            port = Port(field, mine.offer.listed)
+            sure, down = hands._Round._sure, port.down
+
+            def delay(one):
+                if slow and getattr(one, "booked", False) and not invalid:
+                    field.t += hands.LATE_S + .01
+                    invalid.append("过期")
+
+            def missing(one, frame, sight, key, last=False):
+                if len(invalid) == 1:
+                    invalid.append("没看清")
+                    one.tagged = one.seen
+                    return None, False
+                if len(invalid) == 2:
+                    invalid.append("再看")
+                return sure(one, frame, sight, key, last)
+
+            def press(name, within=None):
+                if name == "throw":
+                    if not slow and not invalid:
+                        invalid.append("没按成")
+                        return False
+                    if len(invalid) == 2:
+                        bad.append(name)
+                return down(name, within)
+
+            port.down = press
+            with self.subTest(slow=slow), patch.object(hands._Round, "_check_pause", delay), patch.object(hands._Round, "_sure", missing):
+                self.catch(field, port=port, purse=mine, ways=hands.MANUAL)
+                self.assertIn("没看清", invalid)
+                self.assertEqual([], bad, "过期或没按成之后那一眼没看清，不能投")
+
+    def test_pause_before_a_second_card(self):
+        field = Field(fate="calm")
+        with patch("src.kibo.pause_notice.blocked", side_effect=lambda *jobs: "catch" in jobs and bool(field.throws)):
+            end = self.catch(field)
+        self.assertEqual(("left", 1, 1), (end.how, end.thrown, len(field.throws)))
+        self.assertIn("暂停", end.why)
+        self.assertEqual(1, self.mine.book.used())
+
+    def test_pause_after_booking_never_throws_or_spends_a_card(self):
+        field = Field(fate="calm")
+        mine = self.purse(field)
+        with patch.object(mine, "spend", wraps=mine.spend) as spent, \
+                patch("src.kibo.pause_notice.blocked", side_effect=lambda *jobs: "catch" in jobs and spent.called):
+            self.refused(field, "left", "暂停", purse=mine)
+            spent.assert_called_once()
 
     def test_a_special_one_that_shook_it_off(self):
         """没抓住、它还在：接着跟着它，再投。用完三张就停，交给用户。"""
@@ -3768,6 +3858,7 @@ class EntryTests(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch.object(plan, "faces", return_value=shots.faces()))
         self.enterContext(patch.object(plan, "load", return_value=FACTS))
+        self.game_version = self.enterContext(patch("src.kibo.guard11.current", return_value=("zh-CN", 36930472)))
         self.catch = self.enterContext(patch.object(hands, "catch", return_value=hands.Outcome("caught", "星结成功。", 1)))
         self.folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.purse = SimpleNamespace(offer=SimpleNamespace(cards=(WHITE_CARD, BLUE_CARD), listed=(WHITE_CARD, BLUE_CARD), codes=()), off=lambda: "")
@@ -3928,6 +4019,14 @@ class EntryTests(unittest.TestCase):
         return plan.agree(plan.Offer("眼前这只", (), (WHITE_CARD,), 3, 6, (None,), time.time()))
 
     IN, OUT, NONE = "召出奇波 星结奇波 动作表情", "唤回奇波 星结奇波 动作表情", "开启骑乘轮盘 星结奇波 动作表情"
+
+    def test_update_while_waiting_in_queue_does_not_throw(self):
+        from src.kibo.channel.work import Halted
+        self.game_version.return_value = "zh-CN", None
+        with self.assertRaisesRegex(Halted, "版本"):
+            self.errand(self.IN, ticket=self.ticket())
+        self.desk.key.assert_not_called()
+        self.catch.assert_not_called()
 
     def test_as_an_errand(self):
         report = self.errand(self.IN, ticket=self.ticket(), kibo="嘟噜")

@@ -292,6 +292,7 @@ class OnlyRunsTests(unittest.TestCase):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         notes = tested.Notes(self.root / "tested.json")
         self.enterContext(patch.object(tested, "notes", lambda: notes))
+        self.enterContext(patch("src.kibo.guard11.current", return_value=("zh-CN", 36930472)))    # 先过版本关，进游戏以后才认出外服
         self.enterContext(patch.object(notes, "checked", return_value=True))          # 游戏里那三样自己对过了：没对过的先停一次，在 test_tested_run
         for name, file in (("STORE", "game_version.json"), ("SERVER", "game_server.json")):
             self.enterContext(patch.object(game_version, name, self.root / file))

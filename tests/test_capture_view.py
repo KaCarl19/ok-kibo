@@ -732,6 +732,9 @@ class SaidTests(unittest.TestCase):
         self.assertEqual("page", view.said(seen).kind)
         self.assertEqual("", view.text(None, screen.read))
 
+    def test_the_ledger_does_not_require_the_release_button(self):
+        self.assertTrue(view.page(Screen(1).img, lambda _: "选择小屋查看详情点击空白区域关闭"))
+
     def test_the_page_of_a_new_kibo_right_now(self):
         """点它的空白之前最后看一眼：只认底下那一条，又快又准。按钮、「点击空白区域关闭」两样都在才算。"""
         asked = []

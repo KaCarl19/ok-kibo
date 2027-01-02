@@ -139,6 +139,10 @@ class Board(unittest.TestCase):
         theme.set_theme(Theme.DARK)
         theme.set_accent(look.color("accent"))
 
+    def setUp(self):
+        super().setUp()
+        env.guard_dialogs(self)
+
     def put(self, panel, width, height, window=(1280, 720)):
         top = QWidget()
         top.resize(*window)
@@ -166,15 +170,73 @@ class Fits(Board):
 
     def setUp(self):
         from src.ui.panels.p_home import StartPanel
+        from src.kibo.records import BEIJING
+        self.enterContext(patch("src.kibo.game_version.server", return_value="zh-CN"))
+        self.clock = self.enterContext(patch("src.kibo.maintenance.datetime"))
+        self.clock.now.return_value = datetime(2027, 1, 2, 10, tzinfo=BEIJING)
         self.panel = self.put(StartPanel(), 604, 536)
 
+    def test_home_explains_manual_mark_only(self):
+        with patch("src.ui.panels.p_home.find", return_value=types.SimpleNamespace(guard_mark="version")):
+            p = self.feed(self.panel, facts())
+            self.assertIn("只记位置", p.mark_line.text())
+
+    def test_update_message_expires_and_pause_is_plain(self):
+        from src.kibo import maintenance, pause_notice
+        from src.kibo.records import BEIJING
+        row = dict(serial=7, off=["catch"], message="暂时别自动抓。")
+        now = datetime(2027, 1, 4, tzinfo=BEIJING)
+        f = facts()
+        with patch.object(maintenance, "home", return_value=maintenance.home(now)), patch.object(pause_notice, "active", return_value=row):
+            p = self.feed(self.panel, f)
+            self.assertIn("08:00", p.maintenance_line.text())
+            self.assertFalse(p.maintenance_line.isHidden())
+            self.assertEqual(Qt.TextFormat.PlainText, p.pause_note.textFormat())
+            self.assertEqual(row["message"], p.pause_note.text())
+            self.assertTrue(inside(p, p.go))
+            with patch.object(pause_notice, "override", return_value=True) as yes:
+                p.pause_yes.clicked.emit()
+                yes.assert_called_once_with(row)
+        with patch.object(maintenance, "home", return_value=""):
+            p = self.feed(self.panel, f)
+            self.assertTrue(p.maintenance_line.isHidden())
+            self.assertTrue(p.pause_yes.isHidden())
+
+    def test_text_only_notice_can_be_dismissed(self):
+        from src.kibo import pause_notice
+        row = dict(serial=8, off=[], message="游戏更新要自己点。")
+        with patch.object(pause_notice, "active", return_value=row), patch.object(pause_notice, "override", return_value=True) as yes:
+            p = self.feed(self.panel, facts())
+            self.assertFalse(p.pause_yes.isHidden())
+            self.assertEqual("知道了", p.pause_yes.text())
+            p.pause_yes.clicked.emit()
+            yes.assert_called_once_with(row)
+            self.assertTrue(p.pause_yes.isHidden())
+
+    def test_maintenance_fits_on_january_3(self):
+        self._fits_on(3)
+
+    def test_maintenance_fits_on_january_4(self):
+        self._fits_on(4)
+
+    def test_maintenance_fits_on_january_5(self):
+        self._fits_on(5)
+
+    def _fits_on(self, day):
+        self.clock.now.return_value = self.clock.now.return_value.replace(day=day)
+        self._all_cases(maintenance=True)
+
     def test_every_case_fits_with_one_alert(self):
+        self._all_cases(maintenance=False)
+
+    def _all_cases(self, maintenance):
         self.assertEqual(69, len(cases()))
         for wide in (604, 571):
             self.panel.setGeometry(0, 0, wide, 536)
             for name, f in (cases() | chores() | hunts() | trips()).items():
                 with self.subTest(name, wide=wide):
                     panel = self.feed(self.panel, f)
+                    self.assertEqual(maintenance, not panel.maintenance_line.isHidden())
                     self.assertEqual(0, panel.area.verticalScrollBar().maximum(), "要滚才看得完")
                     self.assertEqual([], clipped(panel))
                     if panel.view.main is not None:

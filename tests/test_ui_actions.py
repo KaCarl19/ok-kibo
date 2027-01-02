@@ -135,6 +135,7 @@ class Running(unittest.TestCase):
 
     def setUp(self):
         from PySide6.QtWidgets import QApplication
+        self.enterContext(patch("src.kibo.guard11.current", return_value=("zh-CN", 36930472)))    # 假游戏用核对过的版本
         self.app = QApplication.instance() or QApplication([])
         folder = Path(self.enterContext(TemporaryDirectory()))
         self.task = make_task()
@@ -403,6 +404,31 @@ class PauseKeyTests(Running):
 
 
 class StartTests(Running):
+    def test_refusal_while_confirming_cannot_replace_the_active_plan(self):
+        prepare = Mock()
+        with patch("src.ui.guard11_ui.permit", return_value=True), patch.object(actions, "_refusal", side_effect=("", "busy")), \
+                patch.object(actions, "_take_back") as take_back:
+            self.assertEqual("busy", actions._start(None, 1, prepare=prepare, ticket="reserved"))
+        prepare.assert_not_called()
+        self.start_task.assert_not_called()
+        take_back.assert_called_once_with("reserved", "")
+
+    def test_version_and_pause_refusals_reach_every_caller(self):
+        from src.kibo.channel import orders
+        from src.ui import egg_layer, line_layer
+        for reason, word in (("guard11", "版本"), ("guard11_pause", "暂停")):
+            for table in (egg_layer.REFUSED, line_layer.REFUSED):
+                self.assertIn(word, table[reason][0])
+            self.assertIn(word, orders.WHY[reason])
+
+    def test_timed_and_resumed_starts_cannot_ask_even_without_borrowed_settings(self):
+        with patch("src.ui.guard11_ui._ask", return_value=False) as ask, patch("src.kibo.guard11.current", return_value=("zh-CN", None)):
+            for also in ({}, {actions.MAP: "两图都跑"}):
+                with actions.lending(also, auto=True):
+                    self.assertEqual("guard11", actions._start(object(), 1, {actions.SOURCE: actions.HUNT}))
+            ask.assert_not_called()
+            self.start_task.assert_not_called()
+
     def test_starts_from_the_first_part(self):
         """以前改过「从第几段开始」，忘了改回来就会少跑几段。"""
         self.assertEqual("", actions.start_run())
@@ -690,6 +716,13 @@ class CountTests(Running):
         self.now += 60
         actions.cancel_count()
         self.assertEqual("", actions.start_run())                     # 在后台跑不占鼠标键盘，没有停止键也能点「停止」
+
+    def test_list_paused_while_counting(self):
+        with actions.lending({actions.EGGS_AFTER: False}, auto=True):
+            self.assertEqual("", actions.start_run())
+        with patch("src.kibo.pause_notice.blocked", side_effect=lambda *features: "lists" in features):
+            self.step(6)
+        self.start_task.assert_not_called()
 
     def test_tick_taken_back_while_counting(self):
         actions.start_run()

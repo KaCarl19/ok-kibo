@@ -493,7 +493,8 @@ class AskTests(Start):
         self.assertTrue(self.go(**{"切人键": "1", "仅校准转向": True})[0])
 
     def test_a_fight_needs_w(self):
-        with patch("src.tasks.hunt_hands.begin", return_value=NS(region="xysg", special="remind")):
+        with patch("src.kibo.guard11.current", return_value=("zh-CN", 36930472)), \
+                patch("src.tasks.hunt_hands.begin", return_value=NS(region="xysg", special="remind")):
             on, task = self.go(**{SOURCE: HUNT, "前进键": "e"})
             self.assertEqual((False, td.STOPS["s.go"]), (on, self.why(task)))
             self.assertTrue(self.go(**{SOURCE: HUNT})[0])

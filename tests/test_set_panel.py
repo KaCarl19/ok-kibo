@@ -665,6 +665,23 @@ class SoftwareTests(Panels):
         self.icons = app_icons
         self.enterContext(patch.object(app_icons, "kind", lambda: "setup"))        # 当成安装版开的
 
+    def test_pause_notice_is_hidden_until_enabled(self):
+        from src.kibo import pause_notice
+        self.assertEqual("https://kacarl19.github.io/ok-kibo/pause.json", pause_notice.URL)
+        with patch.object(pause_notice, "URL", ""):
+            self.assertFalse(self.show("software").pause_line.isVisible())
+
+    def test_pause_notice_can_be_disabled_locally(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from src.kibo import pause_notice
+        with TemporaryDirectory() as tmp, patch.multiple(pause_notice, URL="https://example.invalid/notice", PREF=Path(tmp) / "pref"):
+            body = self.show("software")
+            self.assertTrue(body.pause_line.isVisible())
+            self.assertTrue(body.pause_notices.isChecked())
+            self.flick(body.pause_notices, False)
+            self.assertFalse(pause_notice.enabled())
+
     def test_icon_rows_are_not_offered_from_source(self):
         with patch.object(self.icons, "kind", lambda: ""):
             body = self.show("software")

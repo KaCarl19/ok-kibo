@@ -152,6 +152,15 @@ class DoorTests(unittest.TestCase):
                         patch.object(self.door, "_here", return_value=""):
                     self.assertEqual(why, self.door._launch("fly_map"))
 
+    def test_remote_start_cannot_open_a_version_question(self):
+        from src.ui import guard11_ui
+        with patch("src.kibo.guard11.current", return_value=("zh-CN", None)), patch("src.kibo.game_launcher.look_once") as look, \
+                patch.object(guard11_ui, "_ask", return_value=False) as ask, \
+                patch.object(actions, "fly_map", side_effect=lambda window: "" if guard11_ui.permit(window, "farm") else "guard11"):
+            self.assertEqual("guard11", self.away(lambda: self.door._launch("fly_map")))
+            ask.assert_not_called()
+            look.assert_not_called()
+
     def test_a_run_the_ai_starts_is_not_his_start(self):
         """维护的不拦着，AI 再叫跑图照样开。可那不是用户点的：留在画面上的框软件不去关，免得它叫一次、软件就去试一次。"""
         from src.kibo import kicked

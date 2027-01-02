@@ -563,7 +563,7 @@ Everything below was tested on one PC only, the author's: mostly 1920×1080, bac
 
 ## Updating
 
-This page describes **1.3.0**. The interface is completely different from 1.0. If you are updating from 1.0, start with [what changes](#coming-from-10). If you still use 1.0.8, read the [1.0.8 guide](https://github.com/KaCarl19/ok-kibo/blob/v1.0.8/README.md) (Chinese).
+This page describes **1.3.1**. The interface is completely different from 1.0. If you are updating from 1.0, start with [what changes](#coming-from-10). If you still use 1.0.8, read the [1.0.8 guide](https://github.com/KaCarl19/ok-kibo/blob/v1.0.8/README.md) (Chinese).
 
 If a run is in progress, stop it first. How the update happens depends on how you open the app:
 
@@ -612,7 +612,7 @@ Sightings, screenshots and recordings stay on your PC. The items below are off b
 - **Shared statistics:** one small package a day with the spawn points you checked and which rare Kibo appeared where. It contains no name, no game account and no time of day. It carries a random number, used to avoid counting twice and to delete what you sent. The combined result is public on a web page.
 - **Shared farming statistics:** needs a separate yes. One small package a day: how many of each family you beat, which rare ones came, and how many you beat between one rare one and the next. No name, no game account, no place and no time of day. It carries the same random number as the package above, and deleting removes both.
 
-The app also goes online to check for and download new versions. It connects to GitHub. Each time it opens, it also fetches one small file from the ok-kibo website to see whether the game's scan range has changed; nothing is sent. It sometimes connects to MirrorChyan, PyPI and mirrors in China. If you saved a MirrorChyan CDK in Settings, that CDK is sent to MirrorChyan.
+The app also goes online to check for and download new versions. It connects to GitHub. By default, it fetches two small files from the ok-kibo website at startup. One lists scan ranges. The other contains signed feature pause notices and is checked again every 30 minutes. Neither request uploads your game version, account or local data. To turn off notices, use Advanced mode → Settings → Software and game → 接收功能暂停提醒. To override the current notice, choose 照样用 on the home page. It sometimes connects to MirrorChyan, PyPI and mirrors in China. If you saved a MirrorChyan CDK in Settings, that CDK is sent to MirrorChyan.
 
 <details>
 <summary><strong>Which services, and what they receive</strong></summary>
@@ -642,7 +642,7 @@ Positions are read from the picture and can be a few metres off. Those marked as
 
 - The author's PC has crashed with a blue screen six times while the game and the app were both open. The records show that all of them stopped inside the game's own anti-cheat driver. Whether it also happens without the app is not known. Two of them happened while many other programs were being opened and closed, so avoid that during a run. Save your work before you open them.
 - The app and the game use a lot of memory. A PC with 16 GB may stutter.
-- After a game update, the app keeps using the previous terrain data and tells you so. If the game changed the map, it may bump into new things. In 1.1.1 and earlier, flying close to the ground, egg collection and repeated farming stop working until you update ok-kibo.
+- After a game update, the app keeps using the previous terrain data and tells you so. If the game changed the map, it may bump into new things. For each unverified game version on your server, the app asks you once on your PC before you use automatic catching, locking or repeated farming. In 1.1.1 and earlier, flying close to the ground, egg collection and repeated farming stop working until you update ok-kibo.
 
 ## Common questions
 

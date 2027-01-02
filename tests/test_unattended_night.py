@@ -162,6 +162,7 @@ class Case(unittest.TestCase):
         self.addCleanup(room.cleanup)
         self.folder = Path(room.name) / "user_data" / "unattended"
         self.folder.mkdir(parents=True)
+        self.enterContext(patch("src.kibo.guard11.current", return_value=("zh-CN", 36930472)))  # 和单子测试一样，用核对过的假版本
         self.w = w = Night(self.folder)
         self.held = None
         self.boot = Boot()

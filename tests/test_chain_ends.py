@@ -22,6 +22,132 @@ class TimeUp(World):
     def gave(self):
         return sum(rest.give for _id, _map, rest, *_ in self.starts)
 
+    def test_a_debt_from_a_previous_run_is_restored_even_when_the_farm_is_skipped(self):
+        self.owing()
+        self.list(Item(HUNT, hours=3), EGG)
+        with patch("src.kibo.guard11.current", return_value=("zh-CN", None)):
+            self.until(NOW + timedelta(hours=1))
+        self.assertEqual([(HUNT, True), (EGG, False)], [(one[0], one[2].give) for one in self.starts])
+        self.assertEqual(SKIPPED, self.run.rows[0].how)
+        self.assertIn("跳过", self.run.rows[0].why)
+
+    def test_maintenance_skip_just_before_deadline_keeps_the_restore_job(self):
+        self.owing()
+        end = NOW + timedelta(hours=2)
+        self.list(Item(HUNT, hours=3), until=end)
+        with patch("src.kibo.guard11.current", return_value=("zh-CN", None)):
+            self.tick(30)
+            self.assertIsNotNone(self.run.part.kept)
+            self.run.time_up = self.clock + 1
+            self.until(NOW + timedelta(minutes=10))
+        self.assertEqual(1, self.gave())
+        self.assertEqual(SKIPPED, self.run.report.rows[0].how)
+
+    def test_pause_waits_for_withdrawal_without_a_rescue(self):
+        self.list(EGG, off=True)
+        with patch("src.kibo.pause_notice.blocked", side_effect=lambda *jobs: "lists" in jobs):
+            self.until(NOW + timedelta(minutes=10))
+            self.assertFalse(self.starts)
+            self.assertFalse(self.run.rescues)
+        self.until(NOW + timedelta(hours=1))
+        self.assertEqual([EGG], [one[0] for one in self.starts])
+        self.off.assert_called_once()
+
+    def test_a_list_pause_does_not_lose_the_end_time_or_shutdown(self):
+        end = NOW + timedelta(hours=1)
+        self.list(EGG, RUN, until=end, off=True, off_anyway=True)
+        with patch("src.kibo.pause_notice.blocked", side_effect=lambda *jobs: "lists" in jobs and self.wall() >= NOW + timedelta(minutes=2)):
+            self.until(end + timedelta(minutes=10))
+        self.assertEqual(1, len(self.starts))
+        self.off.assert_called_once()
+
+    def test_paused_daily_item_can_still_run_today(self):
+        end = NOW + timedelta(hours=2)
+        self.list(EGG, until=end)
+        with patch("src.kibo.pause_notice.blocked", side_effect=lambda *jobs: "eggs" in jobs):
+            self.until(NOW + timedelta(minutes=5))
+            self.assertFalse(self.starts)
+        self.until(end)
+        self.assertEqual([EGG], [one[0] for one in self.starts])
+
+    def test_active_loop_offers_a_button_after_update(self):
+        self.list(Item(HUNT, hours=2), until=NOW + timedelta(hours=5))
+        self.until(NOW + timedelta(minutes=3))
+        with patch("src.kibo.guard11.current", return_value=("zh-CN", None)):
+            self.assertIn("chain_confirm_version", [p.do for p in self.run.look(self.f).presses])
+
+    def test_restore_after_eight_hours_of_an_interrupted_farm(self):
+        self.owing()
+        self.list(Item(HUNT, hours=10), EGG, off=True, off_anyway=True)
+        self.run.part.spent = 480
+        with patch("src.kibo.guard11.current", return_value=("zh-CN", None)):
+            self.until(NOW + timedelta(hours=2), step=5.)
+        self.assertEqual([(EGG, False), (HUNT, True)], [(one[0], one[2].give) for one in self.starts])
+        self.assertEqual(1, self.gave())
+        self.stop.assert_not_called()
+        self.off.assert_called_once()
+
+    def test_running_one_shot_list_can_still_confirm_for_a_later_farm(self):
+        self.list(EGG, Item(HUNT, hours=1))
+        self.until(NOW + timedelta(minutes=2))
+        with patch("src.kibo.guard11.current", return_value=("zh-CN", None)):
+            self.assertIn("chain_confirm_version", [button.do for button in self.run.look(self.f).presses])
+
+    def test_continue_after_a_title_stop_confirms_before_resuming(self):
+        from types import SimpleNamespace
+        from src.ui.panels.shell_chain import Chained
+        self.list(Item(HUNT, hours=1), RUN, cards=True)
+        self.run.state, self.run.key = "stuck", "title"
+        shell = SimpleNamespace(_chain=self.run, window=object(), _after_chain=lambda: None)
+        with patch("src.kibo.guard11.current", return_value=("zh-CN", None)), \
+                patch("src.ui.guard11_ui.permit", side_effect=(False, True)) as ask:
+            for n, state in enumerate(("stuck", "retry"), 1):          # 问过一次就接着做，说不用的也不把单子卡在那里
+                self.run.state = state
+                Chained._do_chain_go_on(shell, None)
+                self.assertEqual(n, ask.call_count)
+                self.assertEqual({"catch", "farm"}, set(ask.call_args.args[1:]))
+                self.assertEqual("gap", self.run.state)
+
+    def test_a_skipped_farm_only_needs_restoration(self):
+        self.owing()
+        self.list(Item(HUNT, hours=3))
+        with patch("src.kibo.guard11.current", return_value=("zh-CN", None)):
+            self.tick()
+            self.assertIsNotNone(self.run.part.kept)
+            self.assertNotIn("chain_confirm_version", [p.do for p in self.run.look(self.f).presses])
+
+    def test_notice_wait_has_its_own_title_and_end_reason(self):
+        self.list(EGG)
+        with patch("src.kibo.pause_notice.blocked", side_effect=lambda *jobs: "lists" in jobs):
+            self.tick()
+            view = self.run.look(self.f)
+            self.assertIn("暂停", view.title)
+            self.assertIn("撤回", view.line)
+            self.assertIn("半小时", view.line)
+            self.assertNotIn("。。", view.line)
+            self.run.limit = self.clock + 1
+            self.tick()
+            self.assertIn("暂停", self.run.why)
+            self.assertNotIn("自救", self.run.why)
+
+    def test_restore_after_the_version_changes(self):
+        from src.ui import actions
+        self.owing()
+        end = NOW + timedelta(minutes=35)
+        self.list(Item(HUNT, hours=3), until=end)
+        self.until(NOW + timedelta(minutes=10))
+        calls = []
+        original = self._begin(HUNT)
+
+        def check(*args, **kwargs):
+            calls.append(actions._run.restore)
+            return original(*args, **kwargs) if actions._run.restore else "guard11"
+
+        with patch("src.kibo.guard11.current", return_value=("zh-CN", None)), patch.dict(kinds.KINDS, {HUNT: replace(kinds.KINDS[HUNT], start=check)}):
+            self.until(end + timedelta(minutes=20))
+        self.assertEqual([True], calls)
+        self.assertEqual(1, self.gave())
+
     def test_the_hunt_put_aside_is_written_down(self):
         """4:05 打到一半先放着去做新一天的，还没回来就到时候了：打了多久、抓到几只、用了几张卡都要写上。"""
         end = bj(30, 4, 40)

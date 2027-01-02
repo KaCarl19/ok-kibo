@@ -465,6 +465,35 @@ def settled(world, original=5):
 
 
 class RestoreTests(unittest.TestCase):
+    def test_pause_drops_a_trip_queued_but_not_yet_started(self):
+        world = World(make_plan(n=2), unsure=0., blink=0.)
+        loop = start(world.plan, world)
+        drive(loop, world, until=lambda: loop.phase == "travel" and world.job and world.job[0] == "go")
+        self.assertEqual(1, world.tier)
+        with patch.object(world, "_do_go", wraps=world._do_go) as moved, patch("src.kibo.pause_notice.blocked", side_effect=lambda *jobs: "farm" in jobs):
+            drive(loop, world, steps=600)
+            moved.assert_not_called()
+        self.assertEqual(5, world.tier)
+
+    def test_pause_before_the_next_spot_puts_the_level_back(self):
+        world = World(make_plan(n=2), unsure=0., blink=0.)
+        loop = start(world.plan, world)
+        with patch("src.kibo.pause_notice.blocked", side_effect=lambda *jobs: "farm" in jobs and loop.meter.visits >= 1):
+            drive(loop, world, steps=600)
+        self.assertEqual(1, loop.meter.visits)
+        self.assertEqual(5, world.tier)
+        self.assertIn("暂停", "".join(world.told))
+
+    def test_only_restore_does_not_fight(self):
+        world = World(make_plan(n=2), unsure=0., blink=0.)
+        first = start(world.plan, world)
+        drive(first, world, until=lambda: world.tier == 1)
+        loop = start(world.plan, world, saved=world.saved)
+        loop.restore_only = True
+        drive(loop, world, steps=300)
+        self.assertEqual(5, world.tier)
+        self.assertFalse(world.strikes)
+
     def test_the_enemies_are_gone_half_way_through_the_retreat(self):
         """调档以前正在脱战，血条刚好没了，就直接去调：照样要先记下原来是第几档，不然结束时调不回去，用户也不知道。"""
         world = World(make_plan(n=2), unsure=0., blink=0.)

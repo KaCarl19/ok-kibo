@@ -69,6 +69,8 @@ class HomeSceneTests(unittest.TestCase):
         for name, rows in STATION.items():
             with self.subTest(name=name):
                 self.assertEqual(seen((*rows, ("等更新才登录", .680, .360))).scene, "home_station")
+                for ask in ("游客登录", "点击登录", "请输入密码", "登录", "授权登录", "短信登录", "重新登录", "微信登录"):
+                    self.assertEqual(seen((*rows, (ask, .680, .360))).scene, "login")
 
     def test_a_question_on_top_comes_first(self):
         # 黑按钮「取消精确派驻」不是提示框的「取消」；真弹出框来，要先认出框

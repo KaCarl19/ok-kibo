@@ -191,10 +191,39 @@ class WorldTests(unittest.TestCase):
                 self.assertEqual(p.recognise(world(*WALK, (text, .50, .55))).scene, expected)
 
 
+    def test_login_task_and_its_ocr_variants_are_not_login_buttons(self):
+        for title, text in (("活动", "七日登录"), ("活动", "镜花洲登录"), ("邮件", "首日登录"), ("成就", "初次登录")):
+            rows = ((title, .06, .04), (text, .52, .32), ("第1天", .51, .42), ("领取", .85, .67))
+            with self.subTest(title=title, text=text):
+                self.assertEqual("mail" if title == "邮件" else "other_page", scene(*rows))
+                for ask in ("登录", "立即登录", "游客登录", "点击登录", "扫码登录", "输入密码", "请重新登录", "再次登录", "请登录", "手机登录", "邮箱登录", "哔哩哔哩登录",
+                            "使用微信登录", "请使用微信登录", "登录已过期，请重新登录", "先登录", "G登录"):
+                    self.assertEqual("login", scene(*rows, (ask, .51, .52)), ask)
+        for name in ("每日登录", "每曰登录", "每日登录1", "七日登录", "初次登录", "首日登录"):
+            self.assertEqual("activity", p.recognise(real("活跃页·日常", (name, .5, .6))).scene, name)
+
+    def test_login_in_mail_or_an_event_is_not_itself_a_button(self):
+        for text in ("使用手机登录的玩家每日登录", "活动期间前往登录即可领取", "使用手机登录的玩家", "更新完成后请重新登录游戏即可",
+                     "请提前下线并于维护后重新登录"):
+            self.assertEqual("mail", scene(("邮件", .06, .04), (text, .52, .32)))
+            self.assertEqual("activity", p.recognise(real("活跃页·日常", (text, .5, .54))).scene)
+        for text in ("继续登录", "登录已过期，请重新登录"):
+            self.assertEqual("login", scene(("邮件", .06, .04), (text, .52, .32)))
+            self.assertEqual("login", p.recognise(real("活跃页·日常", (text, .5, .54))).scene)
+
+    def test_a_maintenance_banner_does_not_hide_the_page_behind_it(self):
+        for name in ("骑着", "步行", "家园", "刚到家园", "大地图", "主菜单", "背包", "星结界面"):
+            before = p.recognise(real(name)).scene
+            for text in ("请提前下线并于维护后重新登录", "更新完成后请重新登录游戏即可"):
+                with self.subTest(name=name, text=text):
+                    self.assertEqual(before, p.recognise(real(name, (text, .5, .12))).scene)
+            for ask in ("立即登录", "游客登录", "登录已过期，请重新登录"):
+                self.assertEqual("login", p.recognise(real(name, (ask, .5, .5))).scene, (name, ask))
+
     def test_a_real_login_box_over_the_activity_page(self):
         """活跃页的「累计登录」是任务；开着它的时候弹出来要验证码、密码的，还是要他自己来，不能去按 Esc。"""
         for name in ("活跃页·日常", "活跃页·周常"):
-            for ask in ("请输入验证码", "请输入密码", "实名认证"):
+            for ask in ("请输入验证码", "请输入密码", "实名认证", "点击登录", "游客登录", "快速登陆", "去登录"):
                 with self.subTest(name=name, ask=ask):
                     self.assertEqual(p.recognise(real(name, (ask, .50, .45))).scene, "login")
 
@@ -256,6 +285,22 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual((.12, .60), tuple(round(at, 2) for at in p.find(real("奇波介绍页"), button)[:2]))
         self.assertIsNone(p.find(real("奇波介绍页·刚出来"), button))
         self.assertIsNone(p.find(real("奇波介绍页", ("选择小屋", .15, .65)), button))
+
+    def test_a_wide_ocr_box_can_cover_the_intro_click_even_with_its_centre_outside(self):
+        from types import SimpleNamespace as Box
+        button = s.SCENES["kibo_new"].edges[0].send
+        page = real("奇波介绍页")
+        source = [Box(name=w.text, x=1000*w.x - 25, y=1000*w.y - 10, width=50, height=20) for w in page.words]
+        for name, x, allowed in (("按钮", 110, False), ("", 110, False), ("按钮", 180, True)):
+            words = p.read([*source, Box(name=name, x=x, y=580, width=400, height=50)], 1000, 1000)
+            self.assertEqual(allowed, bool(p.find(p.Look(words), button)))
+
+    def test_split_blank_hint_only_keeps_unread_boxes_at_the_click(self):
+        from types import SimpleNamespace as Box
+        hint = [Box(name=part, x=460, y=920, width=80, height=20) for part in ("点击空", "白区域关闭")]
+        for x, covered in ((30, False), (110, True)):
+            words = p.read([*hint, Box(name="", x=x, y=580, width=20, height=30)], 1000, 1000)
+            self.assertEqual(2 + int(covered), len(words))
 
     def test_only_one_of_the_three_buttons_was_read(self):
         """抓奇波那边凭「一键放生」加「空白」就当是这一页，这里也认：那排按钮常漏一两个。光有其中一样的不算。"""

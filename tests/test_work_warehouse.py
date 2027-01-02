@@ -47,6 +47,7 @@ class GameHands(FakeHands):
 
 class WarehouseErrandTests(unittest.TestCase):
     def setUp(self):
+        self.version = self.enterContext(mock.patch("src.kibo.guard11.current", return_value=("zh-CN", 36930472)))
         self.folder, self.went, self.tag, self.sieve = Path(self.enterContext(tempfile.TemporaryDirectory())), [], "一号", read.HOUSE
         real, self.path = store.Store, self.folder / "petbox.sqlite"
         self.real = real
@@ -84,6 +85,11 @@ class WarehouseErrandTests(unittest.TestCase):
 
     RARE = {(1, 2): {"special": 1}, (2, 9): {"special": 2, "level": 5}, (1, 3): {}}
     PLAIN = {(1, 2): {}, (2, 9): {"level": 5}, (1, 3): {"locked": True}}
+
+    def test_new_version_after_entering_house_does_not_lock(self):
+        self.house("lock", self.RARE)
+        self.version.side_effect = lambda: ("zh-CN", None if self.went else 36930472)
+        self.assertIn("版本", self.untouched(*self.go(), went=("kibo_house",)))
 
     def test_locks_everyone_on_the_list_and_goes_back(self):
         game = self.house("lock", self.RARE)

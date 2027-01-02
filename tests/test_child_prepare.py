@@ -294,6 +294,67 @@ class Desk:
 
 
 class EnterWorldTests(unittest.TestCase):
+    def test_sign_in_rewards_are_not_credentials(self):
+        for phrase in ("每日登录", "累计登录3天", "连续登录", "登录第3天", "登录即可", "七日登录", "首日登录", "初次登录", "每曰登录", "每日登录1"):
+            for ask in ("", "一键登录", "请输入验证码", "登录", "立即登录", "请输入密码"):
+                view = page("星临旅记", phrase, "第3天", "已领取", ask)
+                with self.subTest(phrase=phrase, ask=ask):
+                    self.assertEqual(bool(ask), launch.decision(view.boxes, False)[0] == "需要手动登录")
+                    self.assertEqual(bool(ask), pages.recognise(Desk.look_at(NS(), view, view.boxes)).scene == "login")
+
+    def test_login_button_cannot_join_the_next_reward_label(self):
+        for button in ("点击登录", "游客登录", "快速登录", "去登录", "快速登陆", "游客登录G", "快速登录（推荐）",
+                       "请重新登录", "再次登录", "继续登录", "请登录", "手机登录", "邮箱登录", "哔哩哔哩登录", "使用微信登录", "请使用微信登录", "登录已过期，请重新登录", "先登录", "G登录"):
+            for names in (("签到", button, "第3天", "已领取"), (button, "7天奖励", "签到"),
+                          ("日常活跃", "周常活跃", "每日登录", button, "第3天", "已领取")):
+                view = page(*names)
+                with self.subTest(names):
+                    self.assertEqual(("需要手动登录", None), launch.decision(view.boxes, False))
+                    self.assertEqual("login", pages.recognise(Desk.look_at(NS(), view, view.boxes)).scene)
+
+    def test_first_catch_must_not_take_the_daily_reward_shortcut(self):
+        for names in (("选择小屋", "查看详情"), ("一键放生",), ("月卡", "一键放生"), ("选择小屋",), ("查看详情",), ("奇波图鉴已解锁",)):
+            mixed = page("获得", *names, "点击下方空白处关闭")
+            self.assertIsNone(launch.decision(mixed.boxes, False, close_monthly=True)[1])
+            self.assertIn(pages.recognise(Desk.look_at(NS(), mixed, mixed.boxes)).scene, ("popup", "paid"))
+
+    def test_sign_in_goes_back_without_claiming(self):
+        for line in ("游客登录即可获得奖励", "游客登录第3天获得奖励"):
+            prompt = page(line, "点击下方空白处关闭")
+            self.assertEqual(("需要手动登录", None), launch.decision(prompt.boxes, False, close_monthly=True))
+            self.assertEqual("login", pages.recognise(Desk.look_at(NS(), prompt, prompt.boxes)).scene)
+        reward = page("每日登录", "奖励", "获得", "可领取", "点击下方空白处关闭")
+        self.assertNotIn(pages.recognise(Desk.look_at(NS(), reward, reward.boxes)).scene, ("reward", "monthly_card"))
+        self.assertIsNone(launch.decision(reward.boxes, False, close_monthly=True)[1])
+        sign = page("星临旅记", "每日登录", "第3天", "已领取")
+        desk = Desk(self, until(sign, ESC), WORLD, opened=True)
+        desk.enter()
+        self.assertEqual([ESC], desk.sent)
+
+    def test_extra_title_requires_real_stable_button_and_review(self):
+        def title(word="新篇启程", at=(.15, .07)):
+            return page("AppVer:1.1", "适龄提示", "开始旅程", word, at={"开始旅程": (.52, .82), word: at})
+
+        extra, action = title(), ("click", .52, .82)
+        self.assertEqual((launch._TITLE_UNCLEAR, None), launch.decision(extra.boxes, False))
+        with patch.object(launch, "EXTRA_TITLE", True):
+            desk = Desk(self, until(extra, action), WORLD, opened=True)
+            opened = Mock()
+            desk.enter(opening=opened)
+            self.assertEqual([action], desk.sent)
+            self.assertGreaterEqual(desk.now, 8.)
+            opened.assert_called()
+            for bad in (title(at=(.5, .5)), title("×"), title("购买"), title("确认"), title("立即更新"),
+                        title("开始旅程"), title("登录"), title("重新连接"), title("公告")):
+                self.assertIsNone(launch.loose_entry(bad.boxes, bad.shape[:2]))
+            changed = Desk(self, *([extra] * 6), page("购买"), WORLD, opened=True)
+            changed.game["foreground"] = True
+            changed.enter()
+            self.assertEqual([], changed.sent)
+            self.assertIsNone(launch.loose_entry(title("立即领取").boxes, extra.shape[:2]))
+            extra.boxes[2].name = "开始 旅程"
+            self.assertIsNone(launch.loose_entry(extra.boxes, extra.shape[:2]))
+
     def test_from_nothing_to_the_world_presses_each_button_once(self):
         """启动器不在前台、标题页淡入时认错、点完以后标题还停着几眼：都不耽误，也不多点。"""
         desk = Desk(self, BLACK, CHECKING, HALF, HALF, ON_TITLE, TITLE, TITLE, TITLE, LOADING, WORLD)
@@ -416,6 +477,13 @@ class EnterWorldTests(unittest.TestCase):
             desk.enter()
             self.assertEqual([press], desk.sent)
             self.assertLess(desk.now, 15)
+
+    def test_mail_can_mention_logging_in_without_stopping_startup(self):
+        for text in ("更新完成后请重新登录游戏即可", "活动期间前往登录即可领取", "使用手机登录的玩家"):
+            mail = shown(seen_as(("邮件", .06, .04), (text, .52, .32)))
+            desk = Desk(self, until(mail, ESC), WORLD, opened=True)
+            desk.enter()
+            self.assertEqual([ESC], desk.sent)
 
     def test_capture_screen_and_the_page_after_a_first_catch(self):
         """停在星结界面、头一次抓到的介绍页，也自己退出来，正被追着打的时候一样。介绍页上的图标会认成「￥」，不是付费画面。"""
@@ -668,6 +736,11 @@ class EnterWorldTests(unittest.TestCase):
         desk = Desk(self, real_one, opened=True)                                # 真的公告照旧交给他关
         with self.assertRaisesRegex(launch.LaunchPaused, "请手动关闭公告"):
             desk.enter()
+        self.assertEqual([], desk.sent)
+
+    def test_a_notice_after_two_different_prompts(self):
+        desk = Desk(self, page("请输入密码"), page("请输入密码"), page("公告", "关闭", "活动说明"), WORLD, opened=True)
+        desk.enter()
         self.assertEqual([], desk.sent)
 
     def test_a_notice_that_flashes_by_is_not_a_notice(self):
@@ -1547,7 +1620,7 @@ class SoftwareOpenTests(unittest.TestCase):
         controller = NS(is_task_pending=lambda task: task in self.pending)
         self.enterContext(patch("ok.og.app", NS(start_controller=controller), create=True))
         self.enterContext(patch.dict(sys.modules, {
-            "time": NS(**{**vars(time), "sleep": self.sleep, "monotonic": lambda: self.now}), "threading": NS(Thread=thread),      # 写日期要用到真的那些
+            "time": NS(**{**vars(time), "sleep": self.sleep, "monotonic": lambda: self.now}), "threading": NS(**{**vars(sys.modules["threading"]), "Thread": thread}),      # 写日期要用到真的那些
             "ok.child_session": NS(host=NS(project_dir=lambda: "synthetic")),
             "ok.ui.qt.child_session.child_session_tab": NS(ChildSessionTab=Tab),
             "ok.ui.qt.child_session.rdp_view": NS(RdpView=type("RdpView", (), {"_sync_native_window": lambda self: None})),

@@ -240,6 +240,23 @@ class LoadingTests(unittest.TestCase):
         """他切走时写进日志的那几句，首页照它认。"""
         return [call.args[0] for call in self.task.log_info.call_args_list if call.args[0].startswith("游戏不在前台：")]
 
+    @mock.patch("src.kibo.game_launcher.EXTRA_TITLE", True)
+    def test_extra_line_on_own_title(self):
+        extra = words(("新篇启程", .85, .08))
+        self.assertTrue(self.run_it((999, TITLE + extra)))
+        self.assertEqual(1, len(self.clicks))
+        self.assertGreaterEqual(self.clicks[0], 8)
+        for unsafe in (UNREAD + extra, TITLE + words(("新篇启程", .5, .5)), LOGIN + extra, TITLE + extra * 2):
+            self.run_it((999, unsafe))
+            self.assertEqual([], self.clicks)
+
+    def test_notice_after_login_does_not_end_wait(self):
+        notice = words(("公告", .5, .3), ("关闭", .8, .2), ("活动说明", .5, .4))
+        self.assertTrue(self.run_it((4, LOGIN), (6, notice), (999, TITLE)))
+        self.assertEqual(1, len(self.clicks))
+        self.assertTrue(self.run_it((999, TITLE), later=((5, LOGIN), (7, notice), (999, WORLD))))
+        self.assertGreater(self.now - self.clicks[0], 8)
+
     def test_waits_for_the_title_and_goes_in(self):
         self.assertTrue(self.run_it((10, BLACK), (50, LOADING), (58, CHECK), (999, TITLE)))
         self.assertEqual(1, len(self.clicks))
@@ -456,6 +473,12 @@ class LoadingTests(unittest.TestCase):
     def test_not_a_single_click_when_he_said_no(self):
         self.assertTrue(self.run_it((20, LOADING), (999, TITLE), config={ENTER: False}))
         self.assertEqual(([], 0), (self.clicks, self.asked))
+
+    def test_short_sign_in_page_yields_to_navigation_without_a_click(self):
+        sign = words(("星临旅记", .3, .2), ("每日登录", .4, .6), ("第3天", .45, .3), ("已领取", .6, .5))
+        self.assertTrue(self.run_it((999, sign)))
+        self.assertLess(self.now, 8)
+        self.assertEqual([], self.clicks)
 
     def test_a_page_in_the_game_does_not_wait(self):
         self.assertTrue(self.run_it((999, BAG)))

@@ -44,6 +44,7 @@ class Panel(Board):
         from src.ui import actions
         from src.ui.panels import p_grab
         on_paper(self)
+        self.enterContext(patch("src.kibo.guard11.current", return_value=("zh-CN", 36930472)))    # 假游戏用核对过的版本
         self.plan, self.actions, self.ui = capture_plan, actions, p_grab
         self.task, self.route = Task(), env.make_task("KiboRouteTask", "自动跑图", **{CAP: "蓝卡", DAY: 10, EACH: 3})
         self.assertIn("蓝卡", capture_plan.TINTS)
@@ -132,6 +133,94 @@ class Asks(Panel):
             self.assertEqual(n, len(self.task.asked))
             self.task.done(text="抓到了。")
             self.look()
+
+    def test_unanswered_offscreen_dialog_is_reported(self):
+        from PySide6.QtCore import QTimer
+        from PySide6.QtWidgets import QDialog
+        dialog = QDialog(self.panel)
+        QTimer.singleShot(500, dialog.reject)      # 没装看门的也不会卡住
+        with patch.object(env, "MODAL_MS", 10, create=True):
+            dialog.exec()
+        self.assertEqual(["QDialog"], self.unanswered)
+        self.unanswered.clear()
+
+    def test_confirmation_has_one_nondefault_button_and_can_be_closed(self):
+        from PySide6.QtWidgets import QDialog, QLabel, QPushButton
+        from src.ui import guard11_ui
+
+        def answer(dialog):
+            self.assertEqual(["测试提醒"], [line.text() for line in dialog.findChildren(QLabel)])
+            yes, = dialog.findChildren(QPushButton)
+            self.assertEqual("我知道了", yes.text())
+            self.assertFalse(yes.autoDefault() or yes.isDefault())
+            yes.clicked.emit() if accept else dialog.reject()
+            return dialog.result()
+
+        with patch.object(self.panel, "isActiveWindow", return_value=True), patch.object(QDialog, "exec", answer):
+            for accept in (False, True):
+                self.assertEqual(accept, guard11_ui._ask(self.panel, "测试提醒", "我知道了"))
+
+    def test_stop_during_confirmation_invalidates_late_yes(self):
+        from PySide6.QtWidgets import QDialog
+        from src.ui import guard11_ui
+        with patch.object(self.panel, "isActiveWindow", return_value=True), patch.object(QDialog, "exec", return_value=QDialog.DialogCode.Accepted), \
+                patch("src.ui.actions.stopped_at", side_effect=(1, 2)):
+            self.assertFalse(guard11_ui._ask(self.panel, "要继续吗？", "继续使用"))
+
+    def test_confirmation_uses_the_detached_window(self):
+        from PySide6.QtWidgets import QApplication, QDialog, QWidget
+        from src.ui import guard11_ui, floating
+        other = QWidget()
+        self.addCleanup(other.deleteLater)
+        with patch.object(self.panel, "isActiveWindow", return_value=False), patch.object(QApplication, "activeWindow", return_value=other), \
+                patch.object(floating, "FloatingWindow", QWidget), patch.object(QDialog, "exec", lambda dialog: int(dialog.parent() is other)):
+            self.assertTrue(guard11_ui._ask(self.panel, "测试", "我知道了"))
+
+    def test_detached_dialog_is_visible_to_its_window(self):
+        from PySide6.QtWidgets import QApplication, QDialog, QWidget
+        from src.ui import guard11_ui, floating
+        other = QWidget()
+        self.addCleanup(other.deleteLater)
+        dialogs = floating.FloatingWindow.dialogs
+
+        def opened(dialog):
+            dialog.show()
+            try:
+                self.assertIn(dialog, dialogs(other))
+            finally:
+                dialog.reject()
+            return dialog.result()
+
+        with patch.object(self.panel, "isActiveWindow", return_value=False), patch.object(QApplication, "activeWindow", return_value=other), \
+                patch.object(floating, "FloatingWindow", QWidget), patch.object(QDialog, "exec", opened):
+            self.assertFalse(guard11_ui._ask(self.panel, "测试", "我知道了"))
+
+    def test_closing_the_owner_during_a_question_never_confirms(self):
+        from PySide6.QtWidgets import QApplication, QDialog, QWidget
+        from shiboken6 import delete
+        from src.ui import guard11_ui
+        owner = QWidget()
+
+        def close_owner(_):
+            delete(owner)
+            return QDialog.DialogCode.Accepted
+
+        with patch.object(owner, "isActiveWindow", return_value=True), patch.object(QApplication, "activeWindow", return_value=owner), \
+                patch.object(QDialog, "exec", close_owner):
+            self.assertFalse(guard11_ui._ask(owner, "测试", "我知道了"))
+
+    def test_offer_replaced_while_confirming_game_update(self):
+        self.tap()
+
+        def confirm(*_):
+            self.route.config[EACH] = 1
+            self.panel.sync()
+            return True
+
+        with patch("src.ui.guard11_ui.permit", side_effect=confirm):
+            self.tap()
+        self.assertEqual([], self.task.asked)
+        self.assertEqual({}, self.plan._tickets)
 
     def test_the_list_changed_while_he_was_reading(self):
         """看着的时候调低了一档：换成新的给他看，说一声，刚换过的那一下点了不算。"""

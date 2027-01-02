@@ -78,10 +78,10 @@ class GameLauncherTests(unittest.TestCase):
         self.assertEqual(decision(boxes(*notice, "确定"), False)[0], "需要人工确认弹窗")
         self.assertEqual(decision(boxes("警告", "确定"), False)[0], "需要人工确认弹窗")
         # 12-31 实机：游戏里开着活跃页，「累计登录 5 天」被当成停在登录画面，白等 10 分钟
-        for row in ("每日登录", "累计登录5天"):
+        for row in ("每日登录", "累计登录5天", "每曰登录", "每日登录1", "镜花洲登录", "七日登录", "首日登录", "初次登录"):
             self.assertEqual(decision(boxes("日常活跃", "周常活跃", row, "领取"), False), ("未知", None))
         self.assertEqual(decision(boxes("周常活跃", "累计登录5天"), False)[0], "需要手动登录", "两个页签都在才算活跃页")
-        for ask in ("请输入验证码", "请输入密码", "实名认证"):       # 开着活跃页的时候弹出来的，是真要他自己填
+        for ask in ("请输入验证码", "请输入密码", "实名认证", "游客登录", "点击登录", "登录"):       # 开着活跃页的时候弹出来的，是真要他自己填
             self.assertEqual(decision(boxes("日常活跃", "周常活跃", "累计登录5天", ask), False)[0], "需要手动登录")
         self.assertEqual(decision(boxes(*notice, "立即更新"), False)[0], "需要手动处理游戏更新")
 

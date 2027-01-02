@@ -21,6 +21,13 @@ class Starts(Running):
         self.mine, self.his = dict(self.task.config), []
         self.start_task.side_effect = lambda task, parent: (self.his.append(not kicked._not_him), self.launch(task, parent))
 
+    def test_restore_borrows_no_permission_to_farm(self):
+        with patch("src.kibo.guard11.current", return_value=("zh-CN", None)), patch("src.kibo.pause_notice.blocked", side_effect=lambda *jobs: "farm" in jobs):
+            with actions.lending(ALSO, auto=True, restore=True):
+                self.assertEqual("", actions._start(None, 1, {actions.SOURCE: actions.HUNT}))
+            self.assertTrue(self.task.guard_restore)
+            self.assertFalse(actions._run.restore)
+
     def test_only_the_map_on_the_list_from_the_start(self):
         with actions.lending(ALSO, auto=True):
             self.assertEqual("", actions.fly_maps("弗利斯城邦"))

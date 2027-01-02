@@ -560,6 +560,7 @@ class Wired(Shelled):
     def setUp(self):
         from src.ui import chain_run
         self.enterContext(patch.object(chain_run, "_runner", chain_run.Runner()))
+        self.enterContext(patch("src.kibo.guard11.current", return_value=("zh-CN", 36930472)))
         super().setUp()
         self.runner = chain_run.runner()
         from src.kibo import power
@@ -874,6 +875,39 @@ class Wired(Shelled):
         with patch.object(actions, "stop_all", lambda *_a, **_k: setattr(actions._run, "stopped_at", time.monotonic())), patch.object(type(self.window), "tray_quit"):
             self.shell.quit()
             self.assertEqual(("stopped",), link.did[-1])
+
+    def test_notice_action_never_prompts_for_a_game_version(self):
+        from src.ui import guard11_ui
+        self.shell._from_notice = object()
+        with patch.object(self.shell, "open_main"), patch.object(self.shell, "do", side_effect=lambda _: guard11_ui.permit(self.window, "farm")), \
+                patch("src.kibo.guard11.current", return_value=("zh-CN", None)), patch("src.kibo.game_launcher.look_once") as look, \
+                patch.object(guard11_ui, "_ask", return_value=False) as ask:
+            self.shell.open_notice()
+            ask.assert_not_called()
+            look.assert_not_called()
+
+    def test_stop_and_guardian_and_list_still_work_during_local_question(self):
+        from PySide6.QtCore import QTimer
+        from PySide6.QtWidgets import QApplication
+        from src.ui import guard11_ui
+        link = self.reopened()
+        before, seen = link.beats, []
+
+        def tick():
+            dialog = QApplication.activeModalWidget()
+            try:
+                self.shell._mind_chain()
+                seen.append(link.beats)
+                self.window.run_bar.toggle_requested.emit()
+            finally:
+                dialog.reject()
+
+        with patch.object(self.window, "isActiveWindow", return_value=True), patch.object(self.runner, "beat", wraps=self.runner.beat) as beat:
+            QTimer.singleShot(10, tick)
+            self.assertFalse(guard11_ui._ask(self.window, "请确认。", "继续使用"))
+            beat.assert_called()
+        self.assertGreater(seen[0], before)
+        self.assertEqual(("stopped",), link.did[-1])
 
     def test_the_stop_key_is_heard_off_the_window(self):
         """听键的那条线程里按的停止，界面还没轮到就已经告诉小程序了。"""

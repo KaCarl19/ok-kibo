@@ -66,6 +66,7 @@ class Walk(unittest.TestCase):
     """一样要做的事只有两步：叫开始（starts 里记着），过一会儿停好（end）。"""
 
     def setUp(self):
+        self.enterContext(patch("src.kibo.guard11.current", return_value=("zh-CN", 36930472)))    # 假游戏用核对过的版本
         self.clock, self.lacks, self.starts, self.why = 1000., (), [], ""
         self.host = Host()
         self.enterContext(patch.object(actions, "_run", actions._Run()))

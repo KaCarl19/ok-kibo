@@ -1607,6 +1607,7 @@ class Letting(Board):
         super().setUp()
         from src.kibo import nod
         from src.kibo.petbox import hands
+        self.enterContext(patch("src.kibo.guard11.current", return_value=("zh-CN", 36930472)))    # 假游戏用核对过的版本
         self.nod, self.hands = nod, hands
         self.enterContext(patch.object(nod, "_given", {}))
         self.enterContext(patch.object(hands, "PROVEN", True))

@@ -597,6 +597,7 @@ class SummaryTests(unittest.TestCase):
 
     def run_two_maps(self, early=False, lose_after_bend=False, bend_error=None, bend_stop=False, broken=None, eggs=None, rig=None, many=1, setup=lambda task: None, **kind):
         """rig(task)：开跑之前再改几样；many：一段有几个点。"""
+        self.enterContext(patch("src.kibo.guard11.current", return_value=("zh-CN", 36930472)))    # 已点头用卡的假游戏
         task = Mock(config={"我已了解键鼠模拟的封号风险": True, "路线来源": FULL_MAP,
                     "画面预判撞墙": False, "骑乘方式": "不骑乘", SENSITIVITY: 8, "从第几段开始": 1,
                     "受阻灵敏度": .35, "纠偏间隔(秒)": .35, "到点半径(米)": 10}, _child=None, _ai_on=False)

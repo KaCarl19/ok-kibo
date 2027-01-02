@@ -444,6 +444,34 @@ LAYOUT, PREFS = Path("configs/kibo_layout.json"), Path("configs/kibo_ui.json")
 FIRST = Path("configs/window_layout.json")       # 第 1 版的小窗记录，现在只读
 
 
+MODAL_MS = 3000
+
+
+def guard_dialogs(case):
+    """信号里的异常可能只印在控制台。意外弹了模态框就关掉，收尾时让这一条测试失败。"""
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QDialog
+    case.unanswered = []
+    case.addCleanup(case.assertEqual, [], case.unanswered, "离屏测试没有回答弹窗")
+    run = QDialog.exec
+
+    def checked(dialog):
+        def reject():
+            case.unanswered.append(type(dialog).__name__)
+            dialog.reject()
+
+        timer = QTimer()
+        timer.setSingleShot(True)
+        timer.timeout.connect(reject)
+        timer.start(MODAL_MS)
+        try:
+            return run(dialog)
+        finally:
+            timer.stop()
+
+    case.enterContext(patch.object(QDialog, "exec", checked))
+
+
 class Case(unittest.TestCase):
     """每条一个新主窗口。默认装首页、大地图、AI 接入三页，进阶模式，小窗由 setUp 手动装上。
 
@@ -463,6 +491,8 @@ class Case(unittest.TestCase):
 
     def setUp(self):
         app()
+        guard_dialogs(self)
+        self.enterContext(patch("src.kibo.guard11.current", return_value=("zh-CN", 36930472)))    # 假游戏用核对过的版本
         self.task = make_task("KiboRouteTask", "自动跑图")
         self.ai = make_task("AIControlTask", "AI 操控通道")
         self.stub_pages()

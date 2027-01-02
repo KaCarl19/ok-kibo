@@ -320,6 +320,26 @@ class Pressed(Linked):
         self.assertEqual([(self.shell.state.view.main, self.window, True)], said, "同一个按钮、同一个函数，但不算他在电脑上亲手点的")
         self.assertEqual(1, press.call_count)
 
+    def test_phone_start_and_resume_explain_the_version_without_a_popup(self):
+        from src.ui import guard11_ui
+        def check(*args):
+            return "" if guard11_ui.permit(self.window, "farm") else "guard11"
+
+        with patch("src.kibo.guard11.current", return_value=("zh-CN", None)), patch("src.kibo.game_launcher.look_once") as look, \
+                patch.object(guard11_ui, "_ask", return_value=False) as ask, patch.object(self.actions, "press", side_effect=check):
+            self.now()
+            started = self.press("start")
+            with patch.object(self.actions, "on_hold", return_value=True), patch.object(self.actions, "resume_run", side_effect=check):
+                self.now(**(self.RUN | dict(phase="pause", keys_up=True)))
+                resumed = self.press("resume")
+            for ok, words in (started, resumed):
+                self.assertFalse(ok)
+                self.assertIn("电脑", words)
+                self.assertIn("确认", words)
+            self.assertIn("暂停", self.ui.refused("guard11_pause"))
+            ask.assert_not_called()
+            look.assert_not_called()
+
     def test_every_refusal_is_said(self):
         """actions 说得出来的每一种没开始，手机上都有话，要点头的都叫他去电脑上。"""
         for why in ("risk", "hotkey", "day", "soon", "busy", "owner", "none", "admin", "tested", "cards", "abroad", "first", "first_chest", "first_egg", "first_new_egg", "first_ok_chest", "nothing", "wait", "far", "update"):
